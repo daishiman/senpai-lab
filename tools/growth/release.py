@@ -115,11 +115,15 @@ def publication(history, identifier, item):
     record = _record(history / 'releases' / f'{identifier}-daily.json')
     proof = _record(history / 'search-cycle' / 'publication' / f'{identifier}.json')
     verified = _moment(record.get('verified_at')) if record.get('status') == 'published' else None
+    body = {}
     if item.get('path') and all(proof.get(key) == item.get(key) for key in ('origin', 'path')):
-        verified = verified or _moment(proof.get('verified_at'))
+        proof_at = _moment(proof.get('verified_at'))
+        verified = verified or proof_at
+        if proof.get('body_fingerprint') and verified == proof_at:
+            body = {'body_fingerprint': proof['body_fingerprint']}
     state = 'verified' if verified else 'withdrawn' if record.get('resolution') else 'waiting'
     ended = record['resolution'].get('status') if state == 'withdrawn' else None
-    return dict(state=state, label=ENDED.get(ended, PUBLICATION[state]), **(dict(verified_at=verified) if verified else dict()))
+    return dict(state=state, label=ENDED.get(ended, PUBLICATION[state]), **(dict(verified_at=verified, **body) if verified else dict()))
 
 
 def reading_state(record):

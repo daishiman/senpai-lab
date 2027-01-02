@@ -5,28 +5,35 @@ from datetime import date, timedelta
 import rank_notes as notes
 
 
-ORDERS = {'spread-4': '通知集中時に待機・送信前後の残高を照合', 'spread-3': '通知集中時に待機・非課金のみ再確認', 'spread-1': '2語ずつ', 'spread-2': '2語ずつ・通知集中時に待機'}
+ORDERS = {'spread-5': '通知集中時に待機・15秒以上空けて同じ回と予備回で再送・日320回まで',
+          'spread-4': '通知集中時に待機・送信前後の残高を照合', 'spread-3': '通知集中時に待機・非課金のみ再確認', 'spread-1': '2語ずつ', 'spread-2': '2語ずつ・通知集中時に待機'}
 
 
 def outcome(day):
     # 送信数には旧版の再確認も含む。比較は初回の語と地点で一意にする。
     sent = [tuple(p) for p in day.get('sent', [])]
     focus = {tuple(p) for p in day.get('focus', [])}
-    issues = {(x['term'], x['city']):x for x in day.get('issues', []) if x.get('recheck') != 'ok'}
+    noted = {(x['term'], x['city']):x for x in day.get('issues', [])}
+    issues = {pair:x for pair,x in noted.items() if x.get('recheck') != 'ok'}
     # 旧再確認は別の通し番号。送信のたびに保存した結果から待機中だけを除く。
     traces = day.get('timings', {})
     waiting = {tuple(pair) for i,pair in enumerate(sent,1)
-               if traces.get(str(i),{}).get('outcome') == 'pending'} - issues.keys()
+               if traces.get(str(i),{}).get('outcome') == 'pending'} - noted.keys()
     available = set(sent) - waiting
-    if not issues.keys() <= available or len(available - issues.keys()) != day.get('checked',0):
-        # 旧記録に送信条件がない場合、成功した語の推定はできない。
-        return None
+    if ((not sent and day.get('used')) or not issues.keys() <= available
+            or len(available - issues.keys()) != day.get('checked',0)):
+        # 旧記録に送信条件がない場合、成功した語の推定はできない。件数だけを残し、条件別の比較には使わない。
+        return {'goal':len(focus),'used':day.get('used',0),'checked':day.get('checked',0),
+                'unknown':notes.missing_conditions(day,len(issues)) + len(issues),
+                'order':ORDERS.get(day.get('order'), '変更前' if sent else '記録なし')}, None, None
     core = available & focus
     held = core & issues.keys()
     times = [item['ms'] for item in traces.values()
              if item.get('outcome') != 'pending' and type(item.get('ms')) is int and item['ms'] >= 0]
     adjacent = sum(a[0] == b[0] for a,b in zip(sent,sent[1:]))
-    row = {'goal':len(focus),'sent':len(core),'decided':len(core-held),'held':len(held),
+    # 送信した条件の記録がない分は、重点の保留と混ぜずに件数だけ残す。
+    unknown = notes.missing_conditions(day, len(issues))
+    row = {**({'unknown':unknown} if unknown else {}), 'goal':len(focus),'sent':len(core),'decided':len(core-held),'held':len(held),
            'notices':sum(bool(issues[p].get('provider_flag')) for p in held),
            'elapsed_ms':round(sum(times)/len(times)) if times else None,
            'adjacent':adjacent,'order':ORDERS.get(day.get('order'), '変更前' if sent else '記録なし')}
@@ -43,8 +50,12 @@ def compare(previous, current):
 
 
 def suggestion(today, held):
+    unsent = max(0, today.get('quota', 0) - today.get('used', 0))
+    if (today.get('status') in ('paused','partial','limit','blocked') and not notes.next_slot(today)
+            and (held or unsent)):
+        return f'当日の取得は終了。重点条件の判定保留{len(held)}件、未送信{unsent}件は、次回の朝の観測で優先して調べます。'
     if today.get('status') in ('running','paused'):
-        return '取得状況と未送信の条件を確認。予備回は未送信分だけを扱います。'
+        return '取得状況と未送信の条件を確認してください。'
     if today.get('status') == 'blocked':
         return '停止箇所を確認し、接続設定と取得元の制限を点検してください。'
     if today.get('status') == 'limit':
@@ -74,7 +85,7 @@ def suggestion(today, held):
     return f'重点の保留で最多は「{notes.WHY[cause]}」{n}件。{notes.ACTIONS.get(cause,"応答形式を確認")}。'
 
 
-def summary(state, daily, cities):
+def summary(state, daily, cities, notice=''):
     today = state['current']
     if not today.get('day') or today.get('status')=='unset':
         return {}
@@ -83,29 +94,24 @@ def summary(state, daily, cities):
     data = {}
     for when, item in sorted(events.items(),reverse=True):
         if start <= when <= today['day']:
-            result = outcome({**item,'focus':item.get('focus') or [(t,c) for t in daily for c in cities]})
-            if result:
-                data[when]=result
-    current = data.get(today['day'])
-    if current is None:
-        return {}
+            data[when] = outcome({**item,'focus':item.get('focus') or [(t,c) for t in daily for c in cities]})
+    current = data[today['day']]
     days = [{'day':stamp,**row} for stamp, (row,_,_) in data.items()]
+    if current[1] is None:
+        return {'days':days, 'next':'送信した条件の記録がそろわないため、次回の朝の観測で確かめます。'}
     output={'days': days, 'next': suggestion(today,current[2])}
-    if current[2] and today.get('status') == 'partial' and today.get('order') in ('spread-2','spread-3','spread-4'):
-        queue = notes.queued(today)
-        waiting = sum(notes.non_billable(item) for item in queue)
-        if waiting < len(queue):
-            output['next'] += f' 残高の反映待ち{len(queue)-waiting}件は15分以上後に消費分を照合し、減少なしと判定できれば1回だけ再送します。'
-        if waiting:
-            output['next'] += f' 一時障害{waiting}件は15分以上空けて予備回で残高を照合し、条件がそろえば各1回まで再送します。'
-        elif not queue:
-            output['next'] += ' 保留分の追加送信なし。次回は明石・兵庫の先頭8語を確保し、残りは各枠内で未取得の語から調べます。'
     if days[0]['goal'] > days[0]['sent'] and today.get('status') not in ('running','paused','blocked','limit'):
         output['next']='未送信の条件と、実行時刻・残枠を確認してください。'
+    if notice:
+        output['next'] += notice
+    elif current[2] and today.get('status') == 'partial' and today.get('order') in ORDERS and today['order'] != 'spread-1':
+        output['next'] += ' 保留分の追加送信なし。次回は明石・兵庫の先頭8語を確保し、残りは各枠内で未取得の語から調べます。'
     if today.get('status')=='blocked' and today.get('step') in STEPS:
         output['stop']=STEPS[today['step']]
     # 新しい語や未送信条件で見かけの改善を作らず、実施日が一致しない昔の順位は使わない。
     for stamp, previous in list(data.items())[1:]:
+        if previous[1] is None:
+            continue
         result = compare(previous, current)
         if not result['count']:
             continue

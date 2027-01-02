@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import date, datetime, timedelta
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -389,7 +390,7 @@ def save_source(name, output, load):
     except ConnectionError:
         print(f"{name} は接続に失敗しました。Googleの読み取り用資格情報を確認してください。既存の記録を保持しました。", file=sys.stderr)
         return False
-    except (ImportError, OSError, URLError, KeyError, ValueError, TimeoutError) as error:
+    except (ImportError, OSError, HTTPException, URLError, KeyError, ValueError, TimeoutError) as error:
         print(f"{name} は集計・保存に失敗しました（{type(error).__name__}）。既存の記録を保持しました。", file=sys.stderr)
         return False
     print(f"{name} の集計を保存しました。")

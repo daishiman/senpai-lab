@@ -4,6 +4,7 @@
 import argparse
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -246,7 +247,7 @@ def collect(args, fetch, start, end):
             results[name] = load()
         except HTTPError as error:
             errors.append(f"{name} は取得できませんでした（HTTP {error.code}）。")
-        except (OSError, URLError, TimeoutError, ValueError, KeyError) as error:
+        except (OSError, HTTPException, URLError, TimeoutError, ValueError, KeyError) as error:
             errors.append(f"{name} は取得できませんでした（{type(error).__name__}）。")
     return results, errors
 

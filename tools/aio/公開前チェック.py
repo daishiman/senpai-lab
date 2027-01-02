@@ -416,13 +416,19 @@ def site_name_issues(page, origin):
     return [] if actual == expected else ["/ 検索結果に出すサイト名が、構造化データと共有情報でそろっていません。"]
 
 
+def entities(value):
+    """構造化データの入れ子をたどり、親から順に返す。"""
+    if isinstance(value, dict):
+        yield value
+        value = value.values()
+    elif not isinstance(value, list):
+        return
+    for item in value:
+        yield from entities(item)
+
+
 def entities_of(value, kind):
-    """構造化データの入れ子をたどり、指定した種類をすべて返す。"""
-    if isinstance(value, list):
-        return [found for item in value for found in entities_of(item, kind)]
-    if not isinstance(value, dict):
-        return []
-    return ([value] if value.get("@type") == kind else []) + entities_of(list(value.values()), kind)
+    return (item for item in entities(value) if item.get("@type") == kind)
 
 
 def article_citation_issues(page, route):
@@ -528,6 +534,27 @@ def public_language_issues(page, route):
         issues.append(f"{route} 公開しないGitHubプロフィール・リポジトリへのリンクがあります。")
     if page.fixed_footer:
         issues.append(f"{route} 固定フッターの帯が残っています。")
+    return issues
+
+
+def structured_identity_issues(pages, brand):
+    """同じ@idが全ページで同じ名前・URLを指し、屋号が設定と一致することを確かめる。"""
+    known, described, referenced = {}, set(), {}
+    for route, page in pages.items():
+        for entity in entities(page.entities):
+            if "@id" not in entity:
+                continue
+            referenced.setdefault(entity["@id"], route)
+            if set(entity) - {"@id", "@type", "@context"}:
+                described.add(entity["@id"])
+            for key in ("name", "url"):
+                if key in entity:
+                    known.setdefault((entity["@id"], key), set()).add(entity[key])
+    issues = [f"構造化データの{identity}の{key}がページによって違います。" for (identity, key), values in known.items() if len(values) > 1]
+    issues.extend(f"{route} 構造化データの{identity}を説明する項目がどのページにもありません。"
+                  for identity, route in referenced.items() if identity not in described)
+    issues.extend(f"{route} 構造化データの屋号を、サイトの設定と一致させてください。" for route, page in pages.items()
+                  if any(item.get("name") != brand for item in entities_of(page.entities, "Brand")))
     return issues
 
 
@@ -921,7 +948,10 @@ def manual_sitemap_dates(updates):
 
 
 def sitemap_entries(content):
-    root = ElementTree.fromstring(content)
+    try:
+        root = ElementTree.fromstring(content)
+    except (ElementTree.ParseError, LookupError) as error:
+        raise ValueError("サイトマップのXML形式と文字コードを確認してください。") from error
     if root.tag.split("}")[-1] != "urlset":
         raise ValueError("サイトマップのルート要素がurlsetではありません。")
     entries = {}
@@ -1063,6 +1093,7 @@ def verify(dist, origin, expected_routes=("/",), *, measurement_id=None):
         config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
         load_rules(Path(__file__).resolve().parents[2], "site")
         failures.extend(service_content_issues(pages, config["services"], config["toolPolicy"]["usageFeeNote"], config["contact"]["initialConsultation"], require_offers=bool(origin), operation_support=config["operationSupport"]))
+        failures.extend(structured_identity_issues(pages, config["brand"]))
         for route, page in pages.items():
             if page.favicons != [SITE_FAVICON]:
                 failures.append(f"{route} 180×180の共通ファビコンを1件指定してください。")
@@ -1096,7 +1127,7 @@ def verify(dist, origin, expected_routes=("/",), *, measurement_id=None):
 
     try:
         entries = sitemap_entries(sitemap.read_bytes())
-    except (ElementTree.ParseError, ValueError) as error:
+    except ValueError as error:
         failures.append(f"サイトマップを読み込めません。{error}")
     else:
         expected = [origin + route for route in pages] if origin else []
@@ -1120,6 +1151,37 @@ def verify(dist, origin, expected_routes=("/",), *, measurement_id=None):
     return failures, len(pages)
 
 
+def not_found_issues(dist, origin):
+    """存在しないURLの案内ページと、配信元のpages.devだけを検索対象から外す設定を確かめる。"""
+    issues = []
+    try:
+        page = Page((dist / "404.html").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # 404.htmlが無いと、Cloudflare Pagesは存在しないURLにもトップページをHTTP 200で返す。
+        return ["404.htmlがありません。存在しないURLがトップページとして扱われます。"]
+    if page.robots != ["noindex"] or page.canonicals:
+        issues.append("404.htmlは検索対象から外し、正規URLを持たせないでください。")
+    if page.measurement_ids:
+        issues.append("404.htmlにアクセス計測を入れないでください。入力されたURLがそのまま計測先へ送られます。")
+    if not origin:
+        return issues
+    rules, target = {}, None
+    headers = dist / "_headers"
+    for line in headers.read_text(encoding="utf-8").splitlines() if headers.is_file() else []:
+        if line.strip() and not line[0].isspace():
+            target = line.strip()
+        elif line.strip().lower().startswith("x-robots-tag:"):
+            rules[target] = line.split(":", 1)[1].strip()
+    aliases = ("https://:project.pages.dev/*", "https://:version.:project.pages.dev/*")
+    if any(rules.get(alias) != "noindex" for alias in aliases):
+        issues.append("_headersにpages.devのnoindexがありません。公開ページが別ドメインでも検索対象になります。")
+    # ページではなく、画面や点検が読むデータだけを外してよい。
+    data_files = ("/content-journey.json", "/build-info.json", "/search-index.json", "/search-choices.json")
+    if set(rules) - {*aliases, *data_files}:
+        issues.append("_headersが公開ページを検索対象から外しています。")
+    return issues
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--dist", type=Path, default=Path("site/dist"))
@@ -1141,6 +1203,7 @@ def main():
         if measurement_id and not re.fullmatch(r"G-[A-Z0-9]+", measurement_id):
             cli.error("GA4測定IDはG-に続く英大文字と数字で指定してください。")
     issues, count = verify(args.dist, args.origin, expected_routes, measurement_id=measurement_id)
+    issues += not_found_issues(args.dist, args.origin)
     if issues:
         print("\n".join(issues), file=sys.stderr)
         return 1

@@ -1,7 +1,16 @@
 """確定した計測条件の切替日を、管理画面と改善判断で共通に使う。"""
 
-from datetime import date
+from datetime import date, timedelta
 import json
+
+SETTLING_DAYS = 3
+
+
+def unsettled(day, end, reports):
+    """ほかの集計に実績があれば、直近の3日を過ぎても検索全体の空を0件としない。"""
+    if reports and reports['overall']['rows']:
+        return False
+    return day > end - timedelta(days=SETTLING_DAYS) or any(report['rows'] for report in reports.values())
 
 
 def _comparison_start(history, origin, name):

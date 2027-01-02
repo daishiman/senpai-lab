@@ -423,8 +423,10 @@ def verify_daily_publication(record_path, record, wait=None):
     prior = json.loads(publication.read_text()) if publication.is_file() else {}
     evidence = {'origin': origin, 'path': item['path'], 'commit': record['commit'], 'after': item['after']}
     verified = prior.get('verified_at') if all(prior.get(key) == value for key, value in evidence.items()) else None
-    if not verified:
-        if not shown_or_ended(record_path, record, item['path'], lambda: published_change(item, origin),
+    if verified:
+        evidence = prior
+    else:
+        if not shown_or_ended(record_path, record, item['path'], lambda: published_change(item, origin, evidence),
                               lambda head: replaced_by(item, origin, site_text.current_copy(committed(head, daily_file(record)), item)), wait):
             return
         verified = datetime.now(JST).isoformat()

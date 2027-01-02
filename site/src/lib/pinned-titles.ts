@@ -12,7 +12,7 @@ const titles = [
 /** 見出しの文字だけを返す。読みがな・件数・矢印・手順の番号は除く。 */
 function headingText(heading: Element) {
   const copy = heading.cloneNode(true) as Element
-  copy.querySelectorAll('rt, rp, [aria-hidden="true"], .visually-hidden, .category-count, legend > span').forEach(part => part.remove())
+  copy.querySelectorAll('rt, rp, [aria-hidden="true"], .visually-hidden, .heading-count, legend > span').forEach(part => part.remove())
   return copy.textContent?.replace(/\s+/g, ' ').trim() ?? ''
 }
 

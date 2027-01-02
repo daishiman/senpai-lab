@@ -408,7 +408,7 @@ class ReviewEventTests(TestCase):
                     'items':[{'label':'媒体','url':'https://media.example/','status':state,'detail':'照合'} for state in states]}))
                 return resolve_review(history, insights, {**event, **(changes or {})})
             self.assertIn('1件', resolve('matched','not_permitted')['evidence'])
-            for states in ((),('unconfirmed',),('matched','missing'),('matched','gone')):
+            for states in ((),('unconfirmed',),('matched','missing'),('matched','gone'),('matched','不明'),('matched',None),('matched','unconfirmed')):
                 with self.subTest(states):
                     self.assertIsNone(resolve(*states))
             self.assertIsNone(resolve('matched', insights={**known,'aio':{}}))

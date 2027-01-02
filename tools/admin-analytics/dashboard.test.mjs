@@ -226,6 +226,19 @@ test('検索登録状態の表示で NEUTRAL の区別と未登録理由別の�
   const index = input.insights.aio.visibility.index;
   index.registration_waiting = true;
   assert.match(page(input, 'search'), /登録待ち/);
+  index.public_checks[0].response_checks = [
+    { path: '存在しないURL', status: 'fail', detail: 'HTTP 200（ソフト404）' },
+    { path: 'www', status: 'unknown', detail: '応答を取得できません。' },
+    { path: 'senpai-lab.pages.dev', status: 'ok', detail: 'HTTP 200・noindex' },
+  ];
+  const failed = page(input, 'search');
+  assert.match(failed, /公開に要対応/);
+  assert.match(failed, /存在しないURL<\/th><td>要対応<\/td><td>HTTP 200（ソフト404）/);
+  assert.match(failed, /www<\/th><td>未確認<\/td><td>応答を取得できません。/);
+  assert.match(failed, /senpai-lab\.pages\.dev<\/th><td>確認済み<\/td><td>HTTP 200・noindex/);
+  index.public_checks[0].response_checks[0] = { path: '存在しないURL', status: 'ok', detail: 'HTTP 404' };
+  assert.doesNotMatch(page(input, 'search'), /公開に要対応/);
+  assert.match(page(input, 'search'), /登録待ち/);
   index.checks[2].indexing_state = 'INDEXING_STATE_UNSPECIFIED';
   index.checks[2].robots_txt_state = 'DISALLOWED';
   index.checks[2].page_fetch_state = 'PAGE_FETCH_STATE_UNSPECIFIED';
@@ -1119,4 +1132,24 @@ test('比較基準日の注記は各指標で除外がなくなった時点で�
   const html = page(input,'overview');
   assert.match(html, /検索の表示・クリックの比較基準日 2026-12-26/);
   assert.doesNotMatch(html,/GA4の訪問・クリックの比較基準日/);
+});
+
+test('検索の推移は比較基準日前の記録を残し、増減とグラフの判定を保留する', () => {
+  const input = structuredClone(snapshotV2);
+  const days = Array.from({ length: 28 }, (_, i) => `2026-12-${String(i + 4).padStart(2, '0')}`);
+  input.scopes.overall.comparison_start = '2026-12-26';
+  const values = days.map(day => day < '2026-12-26' ? 200 : 100);
+  input.trend = { days, search_end: days.at(-1), ga_end: days.at(-1), impressions: values, sessions: values };
+  const render = (range, metric = 'impressions') => page(input, 'trend', {range, metric}).split('class="history-main"')[1];
+  for (const range of ['7', '28', 'all']) {
+    const html = render(range);
+    assert.doesNotMatch(html, /-600回|減っている/);
+    assert.match(html, /2026-12-26より前.*比較を保留/);
+    assert.match(html, /12\/25 検索表示の推移 200/);
+  }
+  assert.match(render('7', 'sessions'), /減っている.*-600回/);
+  input.scopes.overall.comparison_start = '2026-12-19';
+  assert.doesNotMatch(render('7'), /-600回/);
+  input.scopes.overall.comparison_start = '2026-12-18';
+  assert.match(render('7'), /減っている.*-600回/);
 });

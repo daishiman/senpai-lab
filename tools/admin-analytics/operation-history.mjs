@@ -1,5 +1,5 @@
 import { loadPagesHealth, renderPagesHealth } from './pages-health.mjs';
-import { escape, dataTable } from './charts.mjs';
+import { dataTable, escape, fold } from './charts.mjs';
 
 async function loadRuns(db, kind) {
   try {
@@ -86,5 +86,5 @@ export function renderOperationHistory(value, { showAlert = true } = {}) {
   } else {
     detail = monitoringIssue(value) ? '' : `<p class="muted">${value.health?.status==='unavailable'?'Cloudflareの定期点検の詳細を読み込めません。':'Cloudflareの初回定期点検を待っています。'}</p>`;
   }
-  return `<section id="operation-history"><h2>配信と定期監視の記録</h2>${showAlert ? renderOperationAlert(value) : ''}${renderPagesHealth(value.pages)}${detail}<p class="muted">管理者ページの点検対象は未認証時のアクセス制限です。管理者本人のログインは公開時の確認対象です。</p><details class="more"><summary>配信の実行履歴（直近30件）</summary>${renderRuns(value.deployment,'deployment')}${link}</details><details class="more"><summary>定期監視の実行履歴（直近30件）</summary>${renderRuns(value.monitor,'health')}</details></section>`;
+  return `<section id="operation-history"><h2>配信と定期監視の記録</h2>${showAlert ? renderOperationAlert(value) : ''}${renderPagesHealth(value.pages)}${detail}<p class="muted">管理者ページの点検対象は未認証時のアクセス制限です。管理者本人のログインは公開時の確認対象です。</p>${fold('配信の実行履歴（直近30件）', `${renderRuns(value.deployment,'deployment')}${link}`)}${fold('定期監視の実行履歴（直近30件）', renderRuns(value.monitor,'health'))}</section>`;
 }

@@ -26,9 +26,14 @@ main :where(.group-card, .section-band, .content-column > .bottom-actions) {
   border-radius: var(--card-radius);
   box-shadow: var(--shadow-rest);
 }
-/* 最後の相談の面だけは濃い色にする。ボタンと同じ濃い緑を使う。 */
-main :is(.contact-panel, .section-band:has(.contact-panel)) { background: var(--deep); }
+/* 相談の面だけは濃い色にし、どのページでも一番目立たせる。中のボタンは白、文字とリンクは白抜きにする。 */
+main :is(.contact-panel, .section-band:has(.contact-panel), .content-column > .bottom-actions) { background: var(--deep); color: var(--accent-text); }
 main .section-band .contact-panel { background: none; }
+main .contact-panel h2 { margin: 0 0 .85rem; }
+main :is(.contact-panel, .content-column > .bottom-actions) :is(h2, a) { color: var(--accent-text); }
+main :is(.contact-panel, .content-column > .bottom-actions) a:focus-visible { outline-color: var(--accent-text); }
+main :is(.contact-panel, .content-column > .bottom-actions) .action { background: var(--surface); color: var(--accent-hover); }
+main :is(.contact-panel, .content-column > .bottom-actions) .action:hover { background: var(--surface-alt); }
 main :where(section section, .group-card section) {
   padding-block: var(--space-group);
   border-top: var(--row-rule);
@@ -69,9 +74,6 @@ main .group-head p { margin: 0; font-size: var(--type-small); }
 main section.content-split:not(section section):has(> .group-head) { row-gap: clamp(.75rem, 1.4vw, 1.1rem); }
 main section.content-split:not(section section) > .group-head { grid-column: 1 / -1; margin-block-end: 0; }
 
-/* 次に押してほしい相談の面は、濃いめの枠で見分ける。 */
-main :is(.group-card-action, .content-column > .bottom-actions) { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
-
 /* 携帯でも囲いを残す。面を画面の端の手前（--card-edge）まで広げ、その分だけ内側の余白を減らして文字の幅を狭めない。 */
 @media (max-width: 719px) {
   main {
@@ -85,7 +87,109 @@ main :is(.group-card-action, .content-column > .bottom-actions) { border-color: 
 /* 色を利用者の設定に合わせる画面では、淡い色を使わず枠だけで区切る。 */
 @media (forced-colors: active) {
   main { --head-face: Canvas; }
+  main :is(.contact-panel, .content-column > .bottom-actions) { border: 1px solid CanvasText; }
 }
+
+/* 「項目名と内容」を並べる表（dl）の見た目は全ページ共通。項目名は左の淡い緑の列、行の間は細い線にする。
+   列の幅をそろえ、表が並んでも内容の書き出しが縦に一直線になるようにする。
+   表そのものが狭いときは、画面の幅にかかわらず項目名を内容の上に置く。項目名が長い表には.fact-list-wideを足す。 */
+main .fact-list {
+  --fact-label: 6.2rem;
+  container-type: inline-size;
+  justify-self: stretch;
+  display: flex;
+  flex-direction: column;
+  margin: .6rem 0 0;
+  border: var(--card-line);
+  border-radius: var(--radius-control);
+  overflow: clip;
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--type-body);
+  font-weight: 400;
+}
+main .fact-list > div { display: grid; grid-template-columns: var(--fact-label) minmax(0, 1fr); grid-template-rows: auto 1fr; }
+main .fact-list > div + div { border-top: var(--row-rule); }
+main .fact-list > div:last-child { flex: 1; }
+/* 行の高さを同じ長さにし、小さめの項目名と内容の1行目をそろえる。 */
+main .fact-list dt, main .fact-list dd { margin: 0; padding: .5rem .8rem; line-height: calc(var(--type-body) * 1.6); }
+main .fact-list dt { grid-row: 1 / -1; padding-inline-start: var(--fact-pad, .8rem); background: var(--surface-alt); color: var(--accent); font-size: var(--type-small); font-weight: 700; word-break: auto-phrase; }
+main .fact-list dd { grid-column: 2; }
+main .fact-list dd > p:first-child { margin-top: 0; }
+main .fact-list dd > p:last-child { margin-bottom: 0; }
+main .fact-list dd + dd { padding-top: 0; }
+/* 日付と時刻は、1行に入る限り途中で折り返さない。 */
+main .fact-list time { display: inline-block; }
+main .fact-list-wide { --fact-label: 12rem; }
+@container (max-width: 16rem) {
+  main .fact-list:not(.fact-list-wide) > div { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  main .fact-list:not(.fact-list-wide) :is(dt, dd) { grid-area: auto; padding-inline-start: var(--fact-pad, .8rem); }
+  main .fact-list:not(.fact-list-wide) dt { padding-block: .2rem; }
+}
+@container (max-width: 34rem) {
+  main .fact-list-wide > div { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  main .fact-list-wide :is(dt, dd) { grid-area: auto; }
+  main .fact-list-wide dt { padding-block: .3rem; }
+}
+
+/* 事例や相談例の1件は1つの枠にし、題名の下で表を枠の端まで広げる。表の枠を重ねない。 */
+main .fact-card {
+  --fact-pad: clamp(.9rem, 1.6vw, 1.15rem);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding: var(--fact-pad);
+  background: var(--surface);
+  border: var(--card-line);
+  border-radius: var(--radius-group);
+  box-shadow: var(--shadow-rest);
+  overflow: clip;
+}
+main .fact-card > .fact-list {
+  flex: 1;
+  margin: .75rem calc(var(--fact-pad) * -1) 0;
+  border-inline: 0;
+  border-radius: 0;
+}
+main .fact-card .eyebrow { margin: 0 0 .15rem; }
+main .fact-card h3 { margin: 0; font-size: var(--type-h4); }
+main .fact-card h3 .text-link { align-content: start; font-weight: 700; text-wrap: balance; }
+main .fact-card > .fact-list:last-child { margin-bottom: calc(var(--fact-pad) * -1); border-bottom: 0; }
+/* 事例や相談例を並べる一覧。入る幅があれば2列以上にする。 */
+main .fact-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; margin: 1rem 0 0; padding: 0; list-style: none; }
+
+/* 題名がリンクのときは下線を付け、押せることを色だけに頼らず示す。 */
+main .title-link .phrase-text {
+  color: var(--accent);
+  text-decoration: underline 1px var(--title-underline, color-mix(in srgb, var(--accent) 40%, transparent));
+}
+main a:is(:hover, :focus) { --title-underline: currentColor; }
+
+/* 題名のリンクに短い説明を添えて、縦に並べる一覧。 */
+main .topic-list { margin: 0; padding: 0; list-style: none; }
+main .topic-list > li { margin: 0; padding-block: .4rem .7rem; }
+main .topic-list > li + li { border-top: var(--row-rule); }
+main .topic-list > li > p { margin: 0; color: var(--muted); }
+
+/* 見出しに添える件数。画面の上に残す題名（lib/pinned-titles.ts）では省く。 */
+main .heading-count { color: var(--muted); font-size: var(--type-small); font-weight: 500; white-space: nowrap; }
+
+/* 語の途中で折り返さない見出しのまとまり。 */
+main .title-part { display: inline-block; }
+
+/* 地名の途中で折り返さない。 */
+main .area-places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  font-weight: 650;
+  line-height: 1.7;
+}
+main .area-places > * { margin: 0; }
 
 /* 章の見出しは続く段落に寄せる。 */
 main :is(.content-column, .group-card) > section > :is(h2, h3):first-child + :where(p, ul, ol, dl) {
@@ -112,7 +216,7 @@ main :is(.link-row, .bottom-actions) {
   gap: var(--link-row-gap) 1.5rem;
 }
 main .content-column > .bottom-actions { padding-block: var(--space-group); }
-main :is(.group-card, .group-card-action) > .bottom-actions { margin-block-start: 1rem; }
+main :is(.group-card, .contact-panel) > .bottom-actions { margin-block-start: 1rem; }
 main .bottom-actions > .action { margin-top: 0; max-width: 100%; }
 main .bottom-actions > .text-link { min-height: 44px; }
 main .bottom-actions > a { text-wrap: var(--tidy-wrap); }
@@ -145,6 +249,7 @@ main :is(.text-fold, .price-conditions, .related-sources) > summary {
   padding-block: .55rem;
   color: var(--accent);
   font-weight: 650;
+  word-break: auto-phrase;
 }
 
 /* 長い回答でも先頭を見分けられるよう、開いた質問の見出しも淡い緑にする。 */

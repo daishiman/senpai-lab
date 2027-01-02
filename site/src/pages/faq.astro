@@ -59,7 +59,7 @@ const total = topics.reduce((sum, [, group]) => sum + group.questions.length, 0)
       {categories.map(category => <section class="faq-category" id={`faq-category-${category.id}`} aria-labelledby={`faq-category-title-${category.id}`}>
         <details class="faq-fold">
           <summary>
-            <h2 id={`faq-category-title-${category.id}`}>{category.title} <span class="category-count">（{category.groups.reduce((sum, group) => sum + group.questions.length, 0)}件）</span></h2>
+            <h2 id={`faq-category-title-${category.id}`}>{category.title} <span class="heading-count">（{category.groups.reduce((sum, group) => sum + group.questions.length, 0)}件）</span></h2>
             <span class="fold-mark" aria-hidden="true"></span>
           </summary>
           {category.groups.map(group => <FaqSection {group} title={group.directoryTitle} directory heading="h3" showCount />)}
@@ -102,7 +102,6 @@ const total = topics.reduce((sum, [, group]) => sum + group.questions.length, 0)
   @media (hover: hover) {
     .faq-fold > summary:hover h2 { color: var(--accent); }
   }
-  .category-count { color: var(--muted); font-size: var(--type-small); font-weight: 500; white-space: nowrap; }
   .faq-directory :global(.faq-section) { padding-block: 1rem 1.25rem; border-top: 0; }
   .faq-directory :global(.faq-section h3) { margin-bottom: .45rem; font-size: var(--type-h3); }
 </style>

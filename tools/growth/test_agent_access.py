@@ -3,7 +3,7 @@ from email.message import Message
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import open_items
 import search_practices
@@ -13,6 +13,7 @@ from monitor_common import JST
 
 NOW = datetime(2026, 12, 29, 7, 30, tzinfo=JST)
 SAMPLE = '/articles/test/'
+REQUIRED = access.required_services
 ROUTES = ('/', '/services/workflows/', SAMPLE)
 
 
@@ -22,14 +23,14 @@ def response(mime, text):
     return Response(200, mime, headers, text)
 
 
-def pages():
+def pages(routes=ROUTES):
     paths = {route: response('text/html',
-        f'<link rel="canonical" href="{ORIGIN}{route}"><main><h1>注文の見直し</h1><p>読み取って確認。</p></main>') for route in ROUTES}
+        f'<link rel="canonical" href="{ORIGIN}{route}"><main><h1>注文の見直し</h1><p>読み取って確認。</p></main>') for route in routes}
     paths['/robots.txt'] = response('text/plain',
         f'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nContent-Signal: search=yes, ai-input=yes\nSitemap: {ORIGIN}/sitemap.xml')
     paths['/sitemap.xml'] = response('application/xml',
-        '<urlset>' + ''.join(f'<url><loc>{ORIGIN}{route}</loc></url>' for route in ROUTES) + '</urlset>')
-    paths['/llms.txt'] = response('text/plain', '\n'.join(f'- [案内]({ORIGIN}{route})' for route in ROUTES))
+        '<urlset>' + ''.join(f'<url><loc>{ORIGIN}{route}</loc></url>' for route in routes) + '</urlset>')
+    paths['/llms.txt'] = response('text/plain', '\n'.join(f'- [案内]({ORIGIN}{route})' for route in routes))
     return paths
 
 
@@ -39,6 +40,7 @@ class AccessTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.history = Path(temp.name)
         self.paths = pages()
+        self.required = self.enterContext(patch.object(access, 'required_services', return_value={'/services/workflows/'}))
         self.get = Mock(side_effect=lambda origin, route, accept: self.paths[route])
 
     def check(self, now=NOW):
@@ -75,6 +77,61 @@ class AccessTest(unittest.TestCase):
         self.paths = pages()
         self.get.side_effect = lambda origin, route, accept: self.paths[route]
 
+    def test_all_services_and_one_daily_article(self):
+        services = ('/services/', '/services/training/', '/services/ai-adoption/')
+        other = '/articles/another/'
+        self.paths = pages((*ROUTES, *services, other, '/contact/'))
+        articles = []
+        for offset in range(2):
+            result = self.check(NOW + timedelta(days=offset))
+            self.assertEqual(result['status'], 'ok')
+            sample = result['samples']
+            self.assertEqual(sample[:-1], ['/', *sorted((*services, '/services/workflows/'))])
+            articles.append(sample[-1])
+        self.assertCountEqual(articles, [SAMPLE, other])
+
+    def test_service_recovery_takes_priority_within_limit(self):
+        route = '/services/workflows/'
+        self.paths['/'].status = 403
+        self.paths[route].status = 503
+        self.assertEqual(self.check()['retry_articles'], ['/', route])
+        extra = [f'/services/a{i}/' for i in range(12)]
+        self.paths = pages(('/', SAMPLE, *extra))
+        self.get.reset_mock()
+        missing = self.check(NOW + timedelta(days=1))
+        self.assertEqual((missing['status'], missing['retry_articles']), ('fail', [route]))
+        self.assertNotIn(route, [call.args[1] for call in self.get.call_args_list])
+        self.paths = pages((*ROUTES, *extra))
+        restored = self.check(NOW + timedelta(days=2))
+        self.assertEqual((restored['status'], restored['retry_articles']), ('ok', []))
+        self.assertIn(route, restored['samples'])
+        self.assertEqual(len(restored['samples']), 12)
+        self.required.return_value = set()
+        self.assertNotIn(route, self.check(NOW + timedelta(days=3))['samples'])
+
+    def test_a_required_service_missing_from_the_sitemap_is_reported_the_first_time(self):
+        extra = [f'/services/a{i:02}/' for i in range(12)]
+        self.paths = pages(('/', SAMPLE, *extra))
+        result = self.check()
+        self.assertEqual((result['status'], result['retry_articles']), ('fail', ['/services/workflows/']))
+        self.assertIn('/services/workflows/ サイトマップ未掲載', result['issues'])
+        self.assertEqual(result['samples'][1:-1], sorted([*extra[:9], '/services/workflows/']))
+
+    def test_required_services_come_from_the_published_source(self):
+        with patch.object(access, 'required_routes', return_value={'/', '/services/', '/services/a/', '/articles/b/'}):
+            self.assertEqual(REQUIRED(), {'/services/a/'})
+        self.assertIn('/services/workflows/', REQUIRED())
+
+    def test_retries_outside_the_daily_sample_and_missing_home(self):
+        self.required.return_value = set()
+        services = [f'/services/a{i:02}/' for i in range(11)]
+        self.paths = pages((SAMPLE, '/contact/', *services))
+        result = access.inspect(ORIGIN, NOW.date(), self.get, retry_articles=[*services, '/contact/'])
+        self.assertEqual(result['retry_articles'], [services[-1], '/'])
+        self.assertIn('/contact/', result['samples'])
+        self.assertNotIn(services[-1], result['samples'])
+        self.assertIn('サイトマップ未掲載', str(result['issues']))
+
     def test_robots_forbidden_keeps_http_status_and_location(self):
         self.paths['/robots.txt'].status = 403
         result = self.check()
@@ -100,6 +157,9 @@ class AccessTest(unittest.TestCase):
                 self.history.joinpath('agent-access.json').unlink()
 
     def test_malformed_and_missing_resources_do_not_pass(self):
+        self.paths['/sitemap.xml'].body = '<?xml version="1.0" encoding="no-such"?><urlset/>'
+        self.assertEqual(self.check()['status'], 'fail')
+        self.history.joinpath('agent-access.json').unlink()
         for route in ('/robots.txt', '/sitemap.xml', '/llms.txt'):
             self.set_live()
             self.paths[route].body = '<broken'

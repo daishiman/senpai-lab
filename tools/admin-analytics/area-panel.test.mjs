@@ -5,6 +5,7 @@ import { searchObservations } from './rank-observations.mjs';
 import { areaPanel } from './area-panel.mjs';
 import { regionalReview } from './regional-discovery.mjs';
 import { places } from './hyogo-areas.mjs';
+import { previewSnapshot } from './preview-snapshot.mjs';
 import { snapshotV2 } from './fixture.mjs';
 import { adminDashboard, document as renderPage } from './dashboard.mjs';
 
@@ -32,7 +33,7 @@ test('検索とAI引用の同じ8地域・80テーマを表示し、閲覧地域
     for (const page of [search,answers]){
       assert.equal(page.match(/<tr><th scope="row">/g).length,10);
       assert.equal(page.match(/aria-current="true"/g).length,1);
-      assert.match(page,/class="area-topics" open/);
+      assert.match(page,/class="area-topics"><summary>/);
       assert.ok(page.includes('area='+encodeURIComponent(area)+'#area-focus" aria-current="true"'));
       assert.ok(themes.every(word=>page.includes('>'+word+'<')));
     }
@@ -55,9 +56,10 @@ test('応答保留、過去の順位、実際の取得深度、未確認を混�
   assert.match(words(html),/7件に掲載なし/);
   assert.match(words(html),/自然検索の結果なし/);
   assert.doesNotMatch(html,/1位|\bundefined\b/);
-  assert.match(html,/検索地点別　判定保留 1件[^]*未確認 16件/);
-  assert.match(html,/class="area-topics" open/);
-  assert.match(html,/明石市<\/strong><span>[^<]*<small>一部未判定<\/small><\/span><small>保留 1件<\/small>/);
+  // 取得0件も、送信済みで順位を決められない地点に含める。
+  assert.match(html,/検索地点別　判定保留 2件[^]*未確認 16件/);
+  assert.match(html,/class="area-topics"><summary>/);
+  assert.match(html,/明石市<\/strong><span>[^<]*<small>一部未判定<\/small><\/span><small>保留 2件<\/small>/);
   assert.match(html,/地域別のGoogle検索順位/);
 });
 
@@ -199,4 +201,60 @@ test('優先語が重複していても要約・地域内訳と順位表の件�
   const html = words(rankProgress({organic_check:data}).body);
   assert.match(html, /優先1語/);
   assert.equal(html.split(daily[0]).length - 1, 1);
+});
+
+test('Googleの概要は明石のAI引用だけに出し、手動記録や自動確認と分ける',()=>{
+  const input=new URLSearchParams({area:'明石'});
+  const manual={...check(0,'cited'),prompt_id:'明石-0'};
+  const auto={day,results:[{...manual,provider:'codex-cli'}]};
+  const review=regionalReview({prompts,auto},[manual]);
+  const data={...report,ai_overview:{[daily[0]]:'cited',[daily[1]]:'shown',[daily[2]]:'absent','明石 <例>':'unknown'}};
+  const html=areaPanel(data,input,review);
+  assert.match(html,/<details class="area-topics"><summary>GoogleのAIによる概要: 確認 3語・表示 2・自社の引用 1（2026-12-31）<\/summary>/);
+  assert.match(html,/概要に自社のリンクあり[^]*概要に自社のリンクなし[^]*概要の表示なし[^]*明石 &lt;例&gt;　判定できず/);
+  assert.match(words(html),/明石市 引用 1問 一部未判定 自動確認は1問中1問で引用/);
+  assert.doesNotMatch(areaPanel(data,params,review),/GoogleのAIによる概要/);
+  assert.doesNotMatch(areaPanel(data,input),/GoogleのAIによる概要/);
+  assert.match(areaPanel(report,input,review),/GoogleのAIによる概要: 次の取得で確認します/);
+  const held=areaPanel({...report,ai_overview:{[daily[0]]:'unknown',[daily[1]]:'不明な値'}},input,ai([]));
+  assert.match(held,/GoogleのAIによる概要: 判定できず/);
+  assert.doesNotMatch(held,/確認 0語|表示 0|自社の引用 0|不明な値/);
+});
+
+test('自動確認は参考値と分かる言葉で出し、手動の引用数には足さない',()=>{
+  const auto=rows=>({day,results:rows.map(row=>({prompt_id:'兵庫-0',provider:'codex-cli',checked_on:day,found:null,...row}))});
+  const view=(rows,checks)=>words(areaPanel(report,params,regionalReview({prompts,focus_topics:themes,auto:auto(rows)},checks)));
+  const only=view([{outcome:'cited'},{outcome:'absent',provider:'claude-cli'},{prompt_id:'兵庫-1',outcome:'absent'}],[]);
+  assert.match(only,/兵庫県 自動確認は2問中1問で引用/);
+  assert.match(only,/自動確認：Codex（ウェブ検索）で引用/);
+  assert.match(only,/自動確認：掲載なし/);
+  assert.match(only,new RegExp(`自動確認 2問（${day}まで）`));
+  assert.doesNotMatch(only,/未判定です|undefined/);
+  const mixed=view([{outcome:'cited',checked_on:'2026-12-10'},{outcome:'absent',provider:'claude-cli'}],[]);
+  assert.match(mixed,/自動確認：Codex（ウェブ検索）で引用（2026-12-10）/);
+  assert.doesNotMatch(mixed,/自動確認 1問（2026-12-31まで）/);
+  const both=view([{outcome:'absent'}],[check(0,'cited')]);
+  assert.match(both,/引用 1問 一部未判定 自動確認は1問中0問で引用/);
+  assert.match(both,/Geminiで引用/);
+  assert.match(view([{outcome:'cited'}],null),/兵庫県 自動確認は1問中1問で引用/);
+  const broken=view([{outcome:'invalid'},{outcome:'cited',provider:'other'}],[]);
+  assert.match(broken,/兵庫県 未記録/);
+  assert.doesNotMatch(broken,/自動確認[はあ：]/);
+});
+
+test('少数取得の未確定を掲載0語や未送信にせず、実際の順位は数える',()=>{
+  const data={...report,daily:[daily[0]],related:[],rows:cities.map(city=>({term:daily[0],city,day,position:null,depth:2,results:[]}))};
+  assert.match(words(areaPanel(data,params)),/明石市 判定保留[^]*取得2件のため順位は未確定/);
+  assert.match(words(rankProgress({organic_check:data}).body),/明石市 1 0 0 1 2 0/);
+  data.rows[0].position=2;
+  assert.match(words(areaPanel(data,params)),/明石市 掲載 1語 一部未判定/);
+  assert.match(words(rankProgress({organic_check:data}).body),/明石市 1 0 1 0 1 0/);
+});
+
+test('見本も1日20問を2媒体で確認し、当日回答だけで取得数を数える',()=>{
+  const {auto}=previewSnapshot().regional_ai;
+  assert.equal(auto.target,40);
+  assert.equal(auto.done,auto.results.filter(row=>row.checked_on===auto.day).length);
+  assert.equal(auto.done+auto.issues.reduce((sum,row)=>sum+row.count,0),auto.target);
+  assert.ok(auto.results.every(row=>row.provider!=='claude-cli'||row.found===null));
 });

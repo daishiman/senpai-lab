@@ -1,6 +1,7 @@
 ---
 import SiteLink from './SiteLink.astro'
 import ActivityPhoto from './ActivityPhoto.astro'
+import FactList from './FactList.astro'
 import EvidenceDisclosure from './EvidenceDisclosure.astro'
 import EvidenceLinks from './EvidenceLinks.astro'
 import PhraseText from './PhraseText.astro'
@@ -19,6 +20,8 @@ const { work, heading: Heading = 'h2', highlight = false } = Astro.props
 const hasPhotos = Boolean(work.photos?.length)
 const services = site.services.filter(service => work.services.includes(service.slug))
 const summary = work.description ?? work.details?.context
+// 事例が並ぶ一覧（h3）では要点の表だけを先に見せ、全文は「取り組みの詳細を見る」に入れる。
+const brief = Heading === 'h3' ? work.brief : undefined
 const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
 ---
 
@@ -33,15 +36,18 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
   </div>
   <div class:list={['record-grid', { 'content-split': hasPhotos }]}>
     <div class="record-copy">
-      {summary && <p><PhraseText text={summary} /></p>}
-      {work.details?.outcome && <div class="record-outcome"><strong>確認した変化</strong><p><PhraseText text={work.details.outcome} emphasis={highlight ? 'change' : undefined} /></p>{work.details.outcomeNote && <p class="record-note"><PhraseText text={work.details.outcomeNote} /></p>}</div>}
+      {brief && <FactList rows={brief} {highlight} />}
+      {!brief && summary && <p><PhraseText text={summary} /></p>}
+      {!brief && work.details?.outcome && <div class="record-outcome"><strong>確認した変化</strong><p><PhraseText text={work.details.outcome} emphasis={highlight ? 'change' : undefined} /></p>{work.details.outcomeNote && <p class="record-note"><PhraseText text={work.details.outcomeNote} /></p>}</div>}
       {reading && <p><SiteLink class="text-link" href={reading.href}><PhraseText text={reading.label} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>}
-      {work.details && (
+      {(work.details || brief) && (
         <details class="related-sources" data-motion-disclosure>
-          <summary>取り組みの詳細を見る</summary>
-          <dl class="case-details">
-            {work.description && <><dt>紹介した背景</dt><dd><PhraseText text={work.details.context} /></dd></>}
-            <dt>紹介した進め方</dt><dd><PhraseText text={work.details.approach} /></dd>
+          <summary aria-describedby={`${work.id}-title`}>取り組みの詳細を見る</summary>
+          <dl class="fact-list fact-list-wide case-details">
+            {brief && work.description && <div><dt>取り組みの内容</dt><dd><PhraseText text={work.description} /></dd></div>}
+            {work.details && (brief || work.description) && <div><dt>紹介した背景</dt><dd><PhraseText text={work.details.context} /></dd></div>}
+            {work.details && <div><dt>紹介した進め方</dt><dd><PhraseText text={work.details.approach} /></dd></div>}
+            {brief && work.details?.outcome && <div><dt>確認した変化</dt><dd><PhraseText text={work.details.outcome} /></dd>{work.details.outcomeNote && <dd><PhraseText text={work.details.outcomeNote} /></dd>}</div>}
           </dl>
         </details>
       )}
@@ -78,14 +84,13 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
   .record-outcome strong { font-size: var(--type-small); color: var(--accent); }
   .record-outcome p { margin: .25rem 0 0; }
   .record-outcome .record-note { color: var(--muted); font-size: var(--type-small); }
+  /* 1件の中は線で区切らず、要点の表の続きとして開けるようにする。 */
+  .record-copy :global(.related-sources:not([open])) { margin-top: .35rem; border-top: 0; }
   .record-photos { display: grid; gap: 1rem; }
   .record-references h3 {margin: 0 0 .35rem; font-size: var(--type-h4); }
   .record-copy .record-references { margin-top: 1.1rem; }
-  .case-details { margin: 0 0 .75rem; }
-  .case-details dt { font-weight: 700; }
-  .case-details dt:not(:first-child) { margin-top: .85rem; }
-  .case-details dd { margin: .12rem 0 0; color: var(--muted); }
-  .record-services { display: flex; flex-wrap: wrap; gap: 0 .8rem; margin-top: .8rem; }
+  .case-details { margin-bottom: .75rem; }
+  .record-services { display: flex; flex-wrap: wrap; gap: 0 1.5rem; margin-top: .35rem; }
   @media (max-width: 1023px) {
     .record-grid { gap: 1rem; }
     .record-photos { max-width: 36rem; }

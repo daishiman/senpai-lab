@@ -5,18 +5,32 @@ import { phraseSegments, sentenceSegments } from '../lib/phrase-text'
 interface Props {
   text: string
   sentenceBreaks?: boolean
+  arrow?: '→' | '↓'
   /** 要点の一文に動きを付ける。種類と使ってよい場所は data/emphasis-motion.ts。 */
   emphasis?: PhraseKind
 }
-const { text, sentenceBreaks = false, emphasis } = Astro.props
-const sentences = sentenceSegments(text).map(phraseSegments)
+const { text, sentenceBreaks = false, arrow, emphasis } = Astro.props
+/** 「AI質問会 No.11」のような催しの名前と回の番号を、行の変わり目で離さない。 */
+const keepNumber = (phrase: string) => /(?:No|vol)\.\d/.test(phrase) ? phrase.replaceAll(' ', '\u00a0') : phrase
+const sentences = sentenceSegments(text).map(sentence => phraseSegments(sentence).map(keepNumber))
 const keyPhrase = emphasis && (phraseMotions[emphasis].entry ? 'entry' : 'scroll')
 ---
 
-<span class:list={['phrase-text', { 'sentence-breaks': sentenceBreaks }]} data-key-phrase={keyPhrase}>{sentences.map((segments, index) => <>{index > 0 && <wbr />}<span class="sentence">{segments.map((phrase, phraseIndex) => <>{phraseIndex > 0 && <wbr />}{phrase}</>)}</span></>)}</span>
+<span class:list={['phrase-text', { 'sentence-breaks': sentenceBreaks }]} data-key-phrase={keyPhrase}>{sentences.map((segments, index) => <>
+  {index > 0 && <wbr />}
+  <span class="sentence">{segments.map((phrase, phraseIndex) => <>
+    {phraseIndex > 0 && <wbr />}
+    {arrow && index === sentences.length - 1 && phraseIndex === segments.length - 1
+      ? <>{phrase.slice(0, -1)}<span class="title-end">{phrase.slice(-1)}<span aria-hidden="true" class:list={{ 'motion-arrow': arrow === '→' }}>{arrow}</span></span></>
+      : phrase}
+  </>)}</span>
+</>)}</span>
 
 <style>
   .phrase-text { word-break: keep-all; overflow-wrap: anywhere; }
+  /* 矢印だけが次の行に落ちないよう、最後の1文字とまとめる。 */
+  .title-end { white-space: nowrap; }
+  .title-end > span { display: inline-block; margin-inline-start: .3em; }
   /* 本文は文ごとにブロック表示するため、文の間の折り返し候補が空行を作らないようにする。 */
   :global(:is(p, dd, li)) > .phrase-text > wbr,
   .sentence-breaks > wbr { display: none; }

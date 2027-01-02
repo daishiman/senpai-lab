@@ -14,7 +14,7 @@ import unicodedata
 from knowledge import ROOT, HISTORY, save
 from ai_review import AIReviewUnavailable
 from insights import (EDITORIAL, EFFECT_REVIEW_DAYS, IMPROVABLE_PATHS, REREVIEW, SEARCH_LABELS,
-                      decided_signals, improvement_targets, rank)
+                      decided_signals, improvement_targets, next_evaluation, rank)
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
 sys.path.insert(0, str(ROOT / 'tools/aio'))
 from public_language import validate_public_copy
@@ -24,6 +24,8 @@ import editorial_feedback
 import site_consistency
 import daily_top_pages
 import official_signals
+import page_changes
+import page_comparisons
 import open_items
 import owner_interview
 import paired_review
@@ -293,11 +295,15 @@ def publication_days(row, state, release, today):
     return days
 
 
-def published_change(item, origin):
+def published_change(item, origin, evidence=None):
     """ローカル更新だけで検索改善の効果を判定しない。実際の公開HTMLと変更値を照合する。"""
     changed = site_text.changed_copy(item)
     page, source = live_page(item, origin) if changed else None, item.get('baseline') or {}
-    return page is not None and page_matches_override(page, changed, {source.get('faq_id'): source.get('question')})
+    if page is None or not page_matches_override(page, changed, {source.get('faq_id'): source.get('question')}):
+        return False
+    if evidence is not None and changed.keys() - {'title', 'description'}:
+        evidence['body_fingerprint'] = page_changes.body_fingerprint(page.html)
+    return True
 
 
 def reading_path(row):
@@ -426,11 +432,11 @@ def settle_owner_changes(origin, end):
             continue
         item.update({side: {row['field']: {source['faq_id']: row[side]} if row['field'] == 'faq' else row[side] for row in item['owner_change']}
                      for side in ('before', 'after')})
-        if not published_change(item, origin) or not complete_supplement(HISTORY, item, origin, now):
+        evidence = {'origin': origin, 'path': item['path'], 'verified_at': now, 'recommendation_id': item['recommendation_id']}
+        if not published_change(item, origin, evidence) or not complete_supplement(HISTORY, item, origin, now):
             continue
-        save(HISTORY / 'search-cycle/publication' / f'{name}.json', {
-            'origin': origin, 'path': item['path'], 'verified_at': now, 'recommendation_id': item['recommendation_id']})
-        save(file, {**item, 'status': 'updated', 'recorded_at': now, 'next_evaluation': evaluation_date(end),
+        save(HISTORY / 'search-cycle/publication' / f'{name}.json', evidence)
+        save(file, {**item, 'status': 'updated', 'recorded_at': now, 'next_evaluation': next_evaluation(evidence, source, evaluation_date(end)),
                     'detail': '本人が承認した文を編集で反映し、公開ページに載ったことを確かめました。'})
 
 
@@ -454,7 +460,10 @@ def run(origin, end, *, prepare_only=False, daily):
     status_file = run_dir / 'status.json'
     settle_owner_changes(origin, end)
     asked = open_items.owner_changes(HISTORY)
-    prior_status = owner_interview.read(status_file, {})
+    records = open_items.improvement_records(HISTORY)
+    prior_status = records.pop(identifier, {})
+    if not prior_status and status_file.exists():
+        return  # 読めない回の原本を上書きしない。
     if prior_status.get('owner_change') and prior_status.get('recommendation_id') in asked:
         return  # 本人の確認か編集での反映を待つ文を、同じ回で作り直さない。
     version = daily.get('observation_version')
@@ -471,69 +480,55 @@ def run(origin, end, *, prepare_only=False, daily):
                           **({'cycle_id': identifier, 'slot': slot} if slot is not None else {}), **extra})
 
     history = []
-    for file in sorted((HISTORY / 'improvements').glob('*/status.json'), reverse=True):
-        if file != status_file:
-            history.append(json.loads(file.read_text()))
-    def overlapping(item):
-        # 同じページに後から重ねた更新。効果の数値をこの変更だけの成果と読まないための記録。
-        key = item.get('cycle_id', item['period_end'])
-        return sorted(row.get('cycle_id', row['period_end']) for row in history
-                      if row.get('status') == 'updated' and row.get('path') == item.get('path')
-                      and key < row.get('cycle_id', row.get('period_end', '')))
+    for name, item in reversed(records.items()):
+        if not item:
+            continue
+        item.setdefault('period_end', name[:10])
+        if state := publication_state(HISTORY, name, item):
+            item['publication'] = state
+            if state['state'] == 'withdrawn':
+                item['status'] = 'skipped'
+            elif state['state'] == 'verified':
+                item['effect'] = page_comparisons.saved_effect(HISTORY, name)
+        history.append(item)
 
-    for item in history:
-        if item.get('status') != 'updated' or 'baseline' not in item:
+    search_end = date.fromisoformat(analysis['scopes'].get('overall', {}).get('end') or analysis.get('end') or end.isoformat())
+    page_comparisons.build(HISTORY, origin, ROOT, history, search_end, end, records=records, effects_only=True)
+
+    for name, item in records.items():
+        published_at = (item.get('publication') or {}).get('verified_at')
+        baseline = item.get('baseline') or {}
+        if not published_at or not baseline or item.get('next_evaluation', '') > end.isoformat():
             continue
-        baseline = item['baseline']
-        publication = HISTORY / 'search-cycle' / 'publication' / f"{item.get('cycle_id', item['period_end'])}.json"
-        published_at = json.loads(publication.read_text()).get('verified_at') if publication.is_file() else None
-        # 後から同じページを変えた変更は、本番の文がもう一致しない。確かめた記録があれば「更新の重なりあり」として比べる。
-        if (not published_at or item.get('next_evaluation', '') <= end.isoformat()) and not (published_at and overlapping(item)) and not published_change(item, origin):
-            continue
-        if not published_at:
-            published_at = datetime.now(JST).isoformat()
-            save(publication, {'origin': origin, 'path':item['path'], 'verified_at':published_at})
-        if item.get('next_evaluation', '') > end.isoformat():
-            continue
-        if baseline['scope'] != 'ga4':
-            # 公開した日の前後28日を、同じページで1回だけ比べる。記録が足りなければ「測定不能」と残す。
-            compared = official_signals.compare(HISTORY, origin, item['path'], published_at, date.fromisoformat(analysis['scopes']['overall'].get('end', end.isoformat())))
-            if compared:
-                file = HISTORY / 'effects' / item.get('cycle_id', item['period_end']) / f'{compared["observation_end"]}.json'
-                effect = {'path': item['path'], 'scope': baseline['scope'], 'change_date': item['period_end'], 'overlapping_updates': overlapping(item),
-                          'recommendation_id': item.get('recommendation_id'), **compared}
-                if not file.is_file():
-                    save(file, effect)
-                item['subsequent_observation'] = effect
-            continue
-        data = analysis['scopes'][baseline['scope']]
-        if (date.fromisoformat(data.get('end', end.isoformat())) - timedelta(days=6)).isoformat() < published_at[:10]:
-            continue
-        if data['missing']:
-            continue
-        from knowledge import home_cta_key
-        key = baseline.get('link_key', '/ / interest_view_home_contact')
-        if key != home_cta_key(date.fromisoformat(data.get('end', end.isoformat()))):
-            continue
-        link = data['current']['link_rates'].get(key, {})
-        views, clicks = link.get('views', 0), link.get('actions', 0)
-        if views >= 100:
+        if baseline['scope'] == 'ga4':
+            from knowledge import home_cta_key
+            data = analysis['scopes']['ga4']
+            last = date.fromisoformat(data.get('end', end.isoformat()))
+            key = baseline.get('link_key', '/ / interest_view_home_contact')
+            if data['missing'] or last - timedelta(days=6) < official_signals.change_day(published_at, JST) or key != home_cta_key(last):
+                continue
+            link = data['current']['link_rates'].get(key, {})
+            views, clicks = link.get('views', 0), link.get('actions', 0)
+            if views < 100:
+                continue
             before_rate = baseline['clicks'] / baseline['views']
-            effect = {'path': item['path'], 'scope': baseline['scope'], 'baseline_rate': before_rate,
+            effect = {'path': item['path'], 'scope': 'ga4', 'baseline_rate': before_rate,
                       'observed_rate': clicks / views, 'difference': clicks / views - before_rate, 'views': views,
-                      'change_date': item['period_end'], 'observation_end': analysis.get('end', end.isoformat()),
-                      'overlapping_updates': overlapping(item), 'recommendation_id': item.get('recommendation_id')}
-            save(HISTORY / 'effects' / item.get('cycle_id', item['period_end']) / f'{end.isoformat()}.json', effect)
-            item['subsequent_observation'] = effect
-    # 公開せずに終えた変更は、更新に数えない。ページはすぐ候補に戻し、同じ候補は見送りと同じく後ろへ回す。
-    history = [{**row, 'status': 'skipped'} if (publication_state(HISTORY, row.get('cycle_id') or row.get('period_end'), row) or {}).get('state') == 'withdrawn'
-               else row for row in history]
+                      'change_date': item['period_end'], 'observation_end': last.isoformat(),
+                      'recommendation_id': item.get('recommendation_id')}
+            day = end.isoformat()
+        elif (effect := item.get('effect')) and effect.get('observation_end'):
+            day = effect['observation_end']
+        else:
+            continue
+        file = HISTORY / 'effects' / name / f'{day}.json'
+        if not file.exists():
+            save(file, effect)
     # 管理画面の推奨と同じ関数・同じ順位付け（rank）で候補を作り、更新できる最優先の1件を選ぶ。
     # 更新直後の待ちは、管理画面と同じく本番で確認できた日時から数える。
-    changes = [{**item, 'publication': publication_state(HISTORY, item.get('cycle_id') or item.get('period_end'), item)} for item in history]
-    memory = search_memory.collect(HISTORY, origin, end, date.fromisoformat(str(analysis.get('end') or end)), ROOT, changes)
+    memory = search_memory.collect(HISTORY, origin, end, search_end, ROOT, history)
     # 反映点・既存FAQの補足・公開した後の見直しも候補にする。
-    targets = improvement_targets(analysis['opportunities'], decided_signals(HISTORY, end), changes, end,
+    targets = improvement_targets(analysis['opportunities'], decided_signals(HISTORY, end), history, end,
                                   unpublished=unpublished_paths(HISTORY), asked=asked)
     by_recommendation = {id(target['recommendation']): target for target in targets}
     ordered = [by_recommendation[id(row)] for row in rank([target['recommendation'] for target in targets])]
@@ -544,9 +539,9 @@ def run(origin, end, *, prepare_only=False, daily):
         'gone': open_items.gone_candidates(HISTORY, origin, end, analysis, targets)})
     candidates = [target for target in ordered if target['executable']]
     first, last = (day.isoformat() for day in publication_week(end))
-    published = next((row for name, row in open_items.published_records(HISTORY).items()
-                      if any(first <= day <= last for day in publication_days(row, open_items.publication(HISTORY, name, row),
-                                                                                      read_json(HISTORY / 'releases' / f'{name}-daily.json', {}), end))), None)
+    published = next((row for name, row in records.items() if row.get('status') == 'updated'
+                      and any(first <= day <= last for day in publication_days(row, row['publication'],
+                                                                               read_json(HISTORY / 'releases' / f'{name}-daily.json', {}), end))), None)
     if published and candidates and not (candidates := [target for target in candidates if target['scope'] == 'rereview']):
         # 効果を1件ずつ確かめるため、公開は週に1件まで。公開した変更の見直しだけは、誤った説明を残さないよう同じ週でも進める。
         status('skipped', f'今週（{first}〜{last}）の公開は {published["path"]} で済んでいます。ほかの候補は記録し、次の週に選び直します。')

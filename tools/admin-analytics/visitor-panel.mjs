@@ -1,5 +1,5 @@
 // GA4の同意済み匿名集計と、Search Consoleの検索実績をそれぞれ表示する。
-import { averageRate, dataTable, escape, finite, number, rate, rateCell, rankedBars } from './charts.mjs';
+import { averageRate, dataTable, escape, finite, fold, number, rankedBars, rate, rateCell } from './charts.mjs';
 import { pageLabel } from './analytics-pages.mjs';
 
 const countryNames = { Japan: '日本', JPN: '日本', 'United States': '米国', USA: '米国', China: '中国', CHN: '中国', Taiwan: '台湾', TWN: '台湾', 'South Korea': '韓国', KOR: '韓国' };
@@ -58,8 +58,7 @@ export function visitorSummary(profile, catalog, { range = '7', detail = false }
 
 function moreTable(columns, values, title, rowCount, options = {}) {
   const first = dataTable(columns, values.slice(0,10), {...options,caption:title,empty:'取得済みの集計行はありません。'});
-  const rest = values.length > 10 ? `<details class="more"><summary>残り${number(values.length-10)}件を見る</summary>
-    ${dataTable(columns,values.slice(10),{...options,caption:title+'（続き）'})}</details>` : '';
+  const rest = values.length > 10 ? fold(`残り${number(values.length-10)}件を見る`, dataTable(columns,values.slice(10),{...options,caption:title+'（続き）'})) : '';
   const limit = rowCount > values.length ? `<p class="muted">上位${number(values.length)}区分を表示しています。</p>` : '';
   return first + rest + limit;
 }
@@ -116,7 +115,7 @@ function timingPanel(period) {
   const names = ['月','火','水','木','金','土','日'];
   return `<section id="visitor-timing"><h2>訪問される時間と曜日</h2>${coverage(hours,period.length)}
     ${timing.timezone ? `<p class="muted">GA4のタイムゾーン ${escape(timing.timezone)}。取得できた日の session_start イベントを集計しています。</p>
-    <figure class="visitor-hours"><figcaption>時間帯別の訪問開始</figcaption><div class="visitor-hours-scroll" tabindex="0" role="region" aria-label="時間帯別の訪問開始"><div class="visitor-hour-chart">${values.map(([hour,count])=>`<div class="visitor-hour" title="${hour}時台 ${number(count)}件"><span class="visitor-hour-count">${number(count)}</span><span class="visitor-hour-bar"><i style="height:${(count/maximum*100).toFixed(1)}%"></i></span><small>${hour}</small></div>`).join('')}</div></div><details class="more"><summary>時間ごとの数値を見る</summary>${dataTable(['時間帯','訪問開始'],values.map(([hour,count])=>[hourLabel(hour),number(count)]),{caption:'時間ごとの訪問開始数'})}</details></figure>
+    <figure class="visitor-hours"><figcaption>時間帯別の訪問開始</figcaption><div class="visitor-hours-scroll" tabindex="0" role="region" aria-label="時間帯別の訪問開始"><div class="visitor-hour-chart">${values.map(([hour,count])=>`<div class="visitor-hour" title="${hour}時台 ${number(count)}件"><span class="visitor-hour-count">${number(count)}</span><span class="visitor-hour-bar"><i style="height:${(count/maximum*100).toFixed(1)}%"></i></span><small>${hour}</small></div>`).join('')}</div></div>${fold('時間ごとの数値を見る', dataTable(['時間帯','訪問開始'],values.map(([hour,count])=>[hourLabel(hour),number(count)]),{caption:'時間ごとの訪問開始数'}))}</figure>
     <h3>曜日・時間帯別の訪問開始（実測日あたり平均）</h3><p class="muted">曜日によって観測の日数が違うため、実測日の平均で比較します。</p>
     ${dataTable(['曜日','実測日数','0〜5時','6〜11時','12〜17時','18〜23時'],(timing.weekdays ?? []).map(row=>[`${names[row.weekday]}曜`,number(row.days),...row.slots.map(count=>row.days ? number(count/row.days):'—')]),{caption:'曜日別の平均訪問開始数'})}` : '<p class="notice">時間帯の実測とタイムゾーンの確認を待っています。</p>'}</section>`;
 }
@@ -155,7 +154,7 @@ export function visitorDetails(profile, catalog, params = new URLSearchParams())
   return control + visitorSummary(profile,catalog,{range,detail:true}) + index + timingPanel(period) +
     `<section id="visitor-region"><h2>地域と利用環境</h2><p class="muted">GA4が推定した地域と、同意済みの訪問セッションの集計です。</p>
       <div class="split">${gaTable(ga.regions,count,'都道府県・州',geographic,{chart:true})}${gaTable(ga.cities,count,'市区町村',geographic,{chart:true})}</div>
-      <details class="more"><summary>国・地域別の内訳を見る</summary>${gaTable(ga.countries,count,'国・地域',geographic)}</details>
+      ${fold('国・地域別の内訳を見る', gaTable(ga.countries,count,'国・地域',geographic))}
       <div class="split">${gaTable(ga.browsers,count,'ブラウザ',keys=>unknown(keys[0]))}${gaTable(ga.operating_systems,count,'OS',keys=>unknown(keys[0]))}</div></section>
     <section id="visitor-source"><h2>流入元と関心を持たれたページ</h2><p class="muted">入口ページは訪問で最初に開いたページです。</p>
       ${referralTable(ga.referrals, count, catalog)}
@@ -163,7 +162,7 @@ export function visitorDetails(profile, catalog, params = new URLSearchParams())
       ${gaTable(ga.landings,count,'入口ページ',keys=>landing(keys[0], catalog))}
       ${gaTable(ga.region_landings,count,'地域別の入口ページ',keys=>`${geographic(keys.slice(0,2))} / ${landing(keys[2], catalog)}`,{column:'地域 / ページ'})}
       ${gaTable(ga.source_landings,count,'流入元別の入口ページ',keys=>`${source(keys.slice(0,2))} / ${landing(keys[2], catalog)}`,{column:'流入元 / ページ'})}
-      <details class="more"><summary>チャネル別の入口ページを見る</summary>${gaTable(ga.channel_landings,count,'チャネル別の入口ページ',keys=>`${channel(keys)} / ${landing(keys[1], catalog)}`)}</details>
+      ${fold('チャネル別の入口ページを見る', gaTable(ga.channel_landings,count,'チャネル別の入口ページ',keys=>`${channel(keys)} / ${landing(keys[1], catalog)}`))}
       <p><a href="/admin/analytics/?view=traffic">ページ別の閲覧・本文への反応を見る →</a></p></section>
     ${qualityPanel(period)}
     <section id="visitor-search"><h2>Google検索で届いた地域・検索語</h2><p class="muted">Search Console・通常Web検索の確定日 ${escape(period.search_start)}〜${escape(period.search_end)}。検索元は国・端末の集計です。匿名化された検索語は含まれません。</p>

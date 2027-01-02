@@ -1,8 +1,18 @@
+import { tokyoDate as todayInJapan, validDay } from './case-store.mjs';
+
 // 自動集計のKVを更新しても、管理者が確認した回答の履歴は上書きされない。
 export const providers = new Map([
   ['chatgpt-web', 'ChatGPT'], ['gemini-web', 'Gemini'], ['claude-web', 'Claude'],
   ['grok-web', 'Grok'], ['google-ai-mode', 'Google AIモード'], ['copilot-web', 'Copilot'],
 ]);
+// 契約中の公式CLIで毎日確かめる参考値。画面で見る回答とは条件が違うため、手動の記録とは足さない。
+export const autoProviders = new Map([
+  ['codex-cli', 'Codex（ウェブ検索）'], ['claude-cli', 'Claude Code（ウェブ検索）'],
+]);
+export function autoChecks(report, id) {
+  return (report?.auto?.results ?? []).filter(row => row.prompt_id === id
+    && autoProviders.has(row.provider) && ['cited', 'named', 'absent'].includes(row.outcome));
+}
 export const outcomes = new Map([
   ['cited', '公式サイトを引用'], ['linked', '公式リンクのみ'], ['named', '社名のみ'],
   ['absent', '掲載なし'], ['unclear', '引用元を判定できず'],
@@ -18,7 +28,7 @@ export function citationCounts(answers) {
   return { known, cited, ratio };
 }
 
-export const todayInJapan = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
+export { todayInJapan };
 
 export async function readChecks(db) {
   if (!db) return null;
@@ -40,8 +50,7 @@ export async function recordCheck(form, db, prompts, origin, today = todayInJapa
   const result = form.get('outcome');
   const day = form.get('checked_on');
   if (!prompts.some(row => row.id === key) || !providers.has(provider) || !outcomes.has(result) ||
-      typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day > today || day < '2026-12-26' ||
-      !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0,10) !== day) return 400;
+      !validDay(day) || day > today || day < '2026-12-26') return 400;
   const link = String(form.get('page') ?? '').trim();
   let path = null;
   if (['cited','linked'].includes(result)) {

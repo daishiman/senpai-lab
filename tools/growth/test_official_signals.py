@@ -30,7 +30,8 @@ class OfficialSignalsTest(unittest.TestCase):
         self.history = self.root / 'history'
         self.write(self.root / 'site/src/data/search-intents.json', INTENTS)
         self.data = {}
-        for target in (patch.object(official, 'daily_report', self.report), patch.object(official, 'search_comparison_start', return_value=START)):
+        for target in (patch.object(official, 'daily_report', self.report), patch('knowledge.daily_report', self.report),
+                       patch.object(official, 'search_comparison_start', return_value=START)):
             target.start()
             self.addCleanup(target.stop)
 
@@ -49,7 +50,7 @@ class OfficialSignalsTest(unittest.TestCase):
             self.data[(first + timedelta(days=offset), scope)] = deepcopy({'rows': rows, **extra})
 
     def ranks(self, *rows, scope='overall', kind='web'):
-        return [{'scope': scope, 'dimensions': ['page', 'query'], 'searchType': kind,
+        return [{'property': 'website', 'status': 'ok', 'scope': scope, 'dimensions': ['page', 'query'], 'searchType': kind,
                  'rows': [{'keys': [ORIGIN + path, query], 'impressions': views, 'position': position} for path, query, views, position in rows]}]
 
     def refresh(self, references=(), end=END, allowed=ALLOWED):
@@ -81,12 +82,14 @@ class OfficialSignalsTest(unittest.TestCase):
                     self.assertNotIn(('citation', path), self.kinds(self.refresh()))
 
     def test_days_with_our_own_automatic_searches_are_never_used(self):
-        self.fill('overall', date(2026, 12, 1), date(2026, 12, 27), {'/services/': [900, 0]})
+        self.complete(date(2026, 12, 1), date(2026, 12, 27), {'/services/': [900, 0]})
         found = self.refresh(end=date(2026, 12, 25))
         self.assertEqual((found['days'], found['from']), (0, None))
         self.assertEqual({kind for kind, _ in self.kinds(found)}, {'rotation'})
         found = self.refresh(end=date(2026, 12, 27))
         self.assertEqual((found['days'], found['from']), (2, '2026-12-26'))
+        self.complete(date(2026, 12, 28), date(2026, 12, 28), {})
+        self.assertEqual(self.refresh(end=date(2026, 12, 28))['days'], 2)
         with patch.object(official, 'search_comparison_start', return_value=None):
             self.assertEqual(len(official.usable_days(self.history, ORIGIN, date(2026, 12, 1), date(2026, 12, 3))), 3)
 
@@ -98,6 +101,7 @@ class OfficialSignalsTest(unittest.TestCase):
             *self.ranks(('/services/', '兵庫 転記', 1, 4), ('/services/', '兵庫 転記', 3, 8), ('/services/', '業務 相談', 1, 3), ('/services/', '圏外 語', 1, 40), ('/services/', '一日 だけ', 1, 3),
                         ('/services/', '順位不明 語', 1, None)),
             *self.ranks(('/services/', '順位不明 語', 1, 3), kind='image'), '壊れた行'])
+        self.data[(END, 'overall')]['extended'][0]['rows'].append(None)
         found = [row for row in self.refresh()['signals'] if row['kind'] == 'query']
         self.assertEqual([row['path'] for row in found], ['/services/'])
         self.assertEqual(found[0]['evidence'], ['「兵庫 転記」表示 4回・クリック 2回・2日・平均順位 7.0'])
@@ -363,29 +367,59 @@ class OfficialSignalsTest(unittest.TestCase):
         self.assertEqual(official.signals(self.history, day), saved['signals'])
         self.assertEqual(official.latest(self.history, day + timedelta(days=official.KEEP_DAYS)), {})
 
+    def complete(self, first, last, rows):
+        self.fill('overall', first, last, rows)
+        for scope in ('queries', 'generativeAi'):
+            self.fill(scope, first, last, {})
+
     def test_effect_waits_for_28_days_then_compares_the_same_page(self):
         verified, changed = '2027-01-23T11:00:00+09:00', date(2027, 1, 22)
         compare = lambda end=changed + timedelta(days=28): official.compare(self.history, ORIGIN, '/services/', verified, end)
         self.assertIsNone(compare(changed + timedelta(days=27)))
-        self.fill('overall', changed - timedelta(days=10), changed - timedelta(days=1), {'/services/': [10, 1]})
-        self.fill('overall', changed, changed, {'/services/': [999, 999]})
-        self.fill('overall', changed + timedelta(days=1), changed + timedelta(days=10), {'/services/': [20, 4]})
+        self.complete(changed - timedelta(days=10), changed - timedelta(days=1), {'/services/': [10, 1]})
+        self.complete(changed, changed, {'/services/': [999, 999]})
+        self.complete(changed + timedelta(days=1), changed + timedelta(days=10), {'/services/': [20, 4]})
         found = compare()
         self.assertEqual((found['baseline_days'], found['observed_days'], found['baseline_views'], found['views']), (10, 10, 100, 200))
         self.assertAlmostEqual(found['difference'], 0.1)
         self.assertNotIn('status', found)
 
+    def test_recent_empty_days_are_not_counted_as_zero_views(self):
+        verified, changed = '2027-01-23T11:00:00+09:00', date(2027, 1, 22)
+        end = changed + timedelta(days=28)
+        self.complete(changed - timedelta(days=10), changed - timedelta(days=1), {'/services/': [10, 1]})
+        self.complete(changed + timedelta(days=1), end - timedelta(days=5), {'/services/': [10, 2]})
+        for scope in ('overall', 'generativeAi', 'queries'):
+            self.fill(scope, end - timedelta(days=4), end, {})
+        days = lambda until: official.compare(self.history, ORIGIN, '/services/', verified, until)['observed_days']
+        # 直近3日の空は数えない。それより前の空と、3日たった後の空は0回として数える。
+        self.assertEqual((days(end), days(end + timedelta(days=3))), (25, 28))
+        self.fill('generativeAi', end, end, {'/services/': [1, 0]})
+        # 生成AI面の表示だけがあり検索全体が空の日も未確定。
+        self.assertEqual((days(end), days(end + timedelta(days=3))), (25, 27))
+        self.fill('overall', end, end, {'/services/': [1, 0]})
+        self.assertEqual(days(end), 26)
+
+    def test_partial_empty_day_cannot_complete_a_comparison(self):
+        changed = END - timedelta(days=28)
+        self.complete(changed - timedelta(days=7), changed - timedelta(days=1), {'/': [10, 2]})
+        self.complete(changed + timedelta(days=1), changed + timedelta(days=6), {'/': [10, 1]})
+        self.fill('overall', END, END, {})
+        result = official.compare(self.history, ORIGIN, '/', str(changed), END)
+        self.assertEqual((result['observed_days'], result.get('status')), (6, official.UNMEASURABLE))
+        self.assertNotIn('difference', result)
+
     def test_effect_without_enough_records_is_unmeasurable_not_zero(self):
         verified, changed = '2027-01-23T11:00:00+09:00', date(2027, 1, 22)
         end = changed + timedelta(days=28)
-        self.fill('overall', changed + timedelta(days=1), end, {'/services/': [10, 1]})
-        self.fill('overall', changed - timedelta(days=3), changed - timedelta(days=1), {'/services/': [100, 1]})
+        self.complete(changed + timedelta(days=1), end, {'/services/': [10, 1]})
+        self.complete(changed - timedelta(days=3), changed - timedelta(days=1), {'/services/': [100, 1]})
         found = official.compare(self.history, ORIGIN, '/services/', verified, end)
         self.assertEqual(found['status'], official.UNMEASURABLE)
         self.assertIn('変更前 3日・300表示', found['reason'])
         self.assertNotIn('difference', found)
         # 集計はあるがページの行がない日は、0回として日数に数える。
-        self.fill('overall', changed - timedelta(days=10), changed - timedelta(days=1), {})
+        self.complete(changed - timedelta(days=10), changed - timedelta(days=1), {})
         found = official.compare(self.history, ORIGIN, '/services/', verified, end)
         self.assertEqual((found['baseline_days'], found['baseline_views'], found['status']), (10, 0, official.UNMEASURABLE))
 

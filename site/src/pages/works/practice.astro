@@ -51,7 +51,7 @@ const outline = [
       <section id="community-cases" class="practice-category" aria-labelledby="community-cases-title">
         <h2 id="community-cases-title">明石でのAI勉強会と地域活動</h2>
         {communityCases.map(work => <ActivityRecord {work} heading="h3" />)}
-        <SiteLink class="text-link" href="/works/akashi-ai-lab/#next-lab-title">これから参加できる明石AIラボの勉強会を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href="/works/akashi-ai-lab/#next-lab-title"><PhraseText text="これから参加できる明石AIラボの勉強会を見る" arrow="→" /></SiteLink>
       </section>
       <section id="own-tools" aria-labelledby="own-tools-title">
         <h2 id="own-tools-title">自社で開発・活用している仕組み</h2>
@@ -65,12 +65,12 @@ const outline = [
                 {capability.examples.map(example => <li><PhraseText text={example} /></li>)}
               </ul>
               <p class="practice-consultation"><strong>ご相談例</strong> <PhraseText text={capability.consultation} /></p>
-              {capability.related.map(workById).map(work => <p class="related-practice"><SiteLink class="text-link" href={workPath(work)}><PhraseText text={work.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>)}
+              {capability.related.map(workById).map(work => <p class="related-practice"><SiteLink class="text-link title-link" href={workPath(work)}><PhraseText text={work.title} arrow="→" /></SiteLink></p>)}
             </section>)}
           </div>
           return group === 0 ? list : capabilities.length > 0 && <MoreFold label={`ほかの仕組みも見る（${capabilities.length}件）`}>{list}</MoreFold>
         })}
-        <SiteLink class="text-link" href="/services/workflows/">AI業務自動化・アプリ開発の相談を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href="/services/workflows/"><PhraseText text="AI業務自動化・アプリ開発の相談を見る" arrow="→" /></SiteLink>
       </section>
       <section id="own-cases" class="practice-category" aria-labelledby="own-cases-title">
         <h2 id="own-cases-title">自社の実践・公開検証</h2>

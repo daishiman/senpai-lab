@@ -264,10 +264,8 @@ class ImprovementFlowTest(unittest.TestCase):
         """最初の変更が本番に載ったことを確かめた記録を置く。効果は、確かめた後の観測だけで測る。"""
         publication = self.history / 'search-cycle/publication' / f'{self.end}.json'
         publication.parent.mkdir(parents=True, exist_ok=True)
-        publication.write_text(json.dumps({'origin': self.origin, 'path': self.path, 'verified_at': f'{self.end}T10:00:00+09:00'}))
-        patcher = patch('improve.published_change', return_value=True)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        item = json.loads(self.status_file.read_text())
+        publication.write_text(json.dumps({'origin': item['origin'], 'path': item['path'], 'verified_at': f'{self.end}T10:00:00+09:00'}))
 
     def compared(self, day, **result):
         """公開した日の前後28日を比べた結果を置く。"""
@@ -1044,11 +1042,43 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertIn('current_intro',generated.call_args_list[0].args[1])
         self.assertEqual(publish.call_args.args[2][self.path]['intro'],intro)
 
+    def test_only_matching_publication_evidence_starts_the_comparison(self):
+        self.analysis['opportunities'] = []
+        item = {'origin': self.origin, 'period_end': str(self.end), 'status': 'updated', 'path': self.path,
+                'baseline': self.candidate, 'after': {'description': '公開した説明'}}
+        knowledge.save(self.status_file, item)
+        proof = self.history / 'search-cycle/publication' / f'{self.end}.json'
+        at = '2026-12-13T22:00:00+00:00'
+        knowledge.save(proof, {'origin': self.origin, 'path': '/other/', 'verified_at': at})
+        later = self.end + timedelta(days=32)
+        folder = self.history / 'effects' / str(self.end)
+        with patch('improve.published_change', return_value=True):
+            self.improve(later)
+        self.assertFalse(folder.exists())
+        proof.write_text('{')
+        knowledge.save(self.history / 'releases' / f'{self.end}-daily.json', {'status': 'published', 'verified_at': at})
+        self.improve(later + timedelta(days=1))
+        saved, = folder.glob('*.json')
+        self.assertEqual(json.loads(saved.read_text())['change_date'], str(self.end))
+
+    def test_unreadable_status_does_not_stop_the_next_round(self):
+        self.status_file.parent.mkdir(parents=True)
+        self.status_file.write_text('{')
+        self.analysis['opportunities'] = []
+        previous = '2026-12-10'
+        knowledge.save(self.history / f'improvements/{previous}/status.json', {
+            'origin': self.origin, 'status': 'updated', 'path': self.path, 'period_end': previous, 'baseline': self.candidate})
+        knowledge.save(self.history / f'releases/{previous}-daily.json', {'status': 'published', 'verified_at': f'{previous}T20:00:00+09:00'})
+        self.improve(self.end + timedelta(days=30))
+        self.assertEqual(self.status_file.read_text(), '{')
+        saved, = (self.history / 'effects' / previous).glob('*.json')
+        self.assertIn('未確認', json.loads(saved.read_text())['reference'])
+
     def test_daily_effect_waits_for_real_publication_and_full_period(self):
         old=self.history/'improvements'/self.end.isoformat()/'status.json'
         old.parent.mkdir(parents=True)
         baseline={**self.candidate}
-        old.write_text(json.dumps({'scope':'overall','period_end':self.end.isoformat(),'status':'updated','path':self.path,
+        old.write_text(json.dumps({'origin':self.origin,'scope':'overall','period_end':self.end.isoformat(),'status':'updated','path':self.path,
                                    'baseline':baseline,'after':{'title':'実際の公開タイトル'},'next_evaluation':(self.end+timedelta(days=21)).isoformat()}))
         later=self.end+timedelta(days=35)
         self.analysis['opportunities']=[]
@@ -1060,16 +1090,27 @@ class ImprovementFlowTest(unittest.TestCase):
         next_day=later+timedelta(days=1)
         publish=self.history/'search-cycle'/'publication'/f'{self.end.isoformat()}.json'
         publish.parent.mkdir(parents=True)
-        publish.write_text(json.dumps({'verified_at':'2026-12-21T08:00:00+09:00'}))
-        with patch('improve.published_change',return_value=True):
-            improve.run(self.origin,next_day,daily=daily)
+        publish.write_text(json.dumps({'origin':self.origin,'path':self.path,'verified_at':'2026-12-21T08:00:00+09:00'}))
+        improve.run(self.origin,next_day,daily=daily)
         # 検索の数字から選んだ以前の変更も、公式データの前後28日で比べる。記録がなければ「測定不能」と残す。
         self.assertEqual([json.loads(file.read_text())['status'] for file in effect.parent.glob('*.json')], ['unmeasurable'])
+
+    def test_ga4_effect_ends_on_the_last_ga4_day(self):
+        last = date(2027, 3, 4)
+        key = knowledge.home_cta_key(last)
+        knowledge.save(self.status_file, {'origin': self.origin, 'period_end': str(self.end), 'status': 'updated', 'path': '/',
+                                          'baseline': {'scope': 'ga4', 'link_key': key, 'views': 200, 'clicks': 10}})
+        self.published()
+        self.analysis.update(end='2027-03-01', opportunities=[])
+        self.analysis['scopes']['ga4'].update(end=str(last), current={'link_rates': {key: {'views': 200, 'actions': 5}}})
+        self.improve(last + timedelta(days=1), prepare_only=True)
+        file, = (self.history / 'effects' / str(self.end)).glob('*.json')
+        self.assertEqual(json.loads(file.read_text())['observation_end'], str(last))
 
     def test_official_effect_is_saved_once_and_shortage_is_not_success(self):
         """公式データで選んだ変更は、前後28日を1回だけ比べる。足りない記録は「測定不能」のまま残す。"""
         self.status_file.parent.mkdir(parents=True)
-        self.status_file.write_text(json.dumps({'scope': 'official', 'period_end': self.end.isoformat(), 'status': 'updated', 'path': self.path,
+        self.status_file.write_text(json.dumps({'origin': self.origin, 'scope': 'official', 'period_end': self.end.isoformat(), 'status': 'updated', 'path': self.path,
                                                 'baseline': {'scope': 'official', 'path': self.path}, 'after': {'description': '公開した説明'},
                                                 'recommendation_id': 'R1', 'next_evaluation': (self.end + timedelta(days=21)).isoformat()}))
         self.published()
@@ -1607,14 +1648,20 @@ class ImprovementFlowTest(unittest.TestCase):
         second = self.history / 'improvements' / after / 'status.json'
         second.parent.mkdir(parents=True)
         second.write_text(json.dumps({**first, 'period_end': after, 'cycle_id': after, 'next_evaluation': '2099-01-01'}))
+        knowledge.save(self.history / 'search-cycle/publication' / f'{after}.json',
+                       {'origin': self.origin, 'path': self.path, 'verified_at': f'{after}T10:00:00+09:00'})
         # 後の変更で文が置き換わり、本番の文とは一致しなくなっている。
         with patch('improve.published_change', return_value=False):
             self.improve(later, prepare_only=True)
         effect = json.loads((self.history / 'effects' / self.end.isoformat() / f'{later}.json').read_text())
-        self.assertEqual(effect['overlapping_updates'], [after])
+        # 公開を確認した後の更新は、ページ比較と同じ理由で参考にする。
+        self.assertIn('ほかの変更と重なるため参考', effect['reference'])
 
     def test_effect_measurement_keeps_the_same_recommendation_id(self):
         """T15: 提案・判断・変更・効果測定を同じ施策IDで追える。"""
+        # 自社の検索停止と手動変更が前後28日に入らない時期に、低下時の見直しを確かめる。
+        self.end = date(2027, 2, 10)
+        self.status_file = self.history / 'improvements' / self.end.isoformat() / 'status.json'
         self.enabled()
         self.shared_fixture()
         self.analysis['opportunities'] = [self.candidate]
@@ -1629,9 +1676,13 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertFalse(any(row['id'] == f'revisit-{self.end}' for row in self.dashboard(later)))
         self.published()
         self.compared(later, baseline_rate=0.06, observed_rate=0.005, difference=-0.055)
+        # 同じページの8日後の編集は、まだ公開していない。
+        pending = str(self.end + timedelta(days=8))
+        knowledge.save(self.history / 'improvements' / pending / 'status.json', {**record, 'period_end': pending})
         self.improve(later)
         effect = json.loads((self.history / 'effects' / self.end.isoformat() / f'{later}.json').read_text())
         self.assertEqual(effect['recommendation_id'], record['recommendation_id'])
+        self.assertFalse(effect.get('overlapping_updates'))
         rows = self.dashboard(later)
         revisit = next(row for row in rows if row['id'] == f'revisit-{self.end}')
         self.assertEqual(revisit['recommendation_id'], record['recommendation_id'])
@@ -1639,6 +1690,34 @@ class ImprovementFlowTest(unittest.TestCase):
         tracked = next(item for item in saved['improvements'] if item['period_end'] == self.end.isoformat())
         self.assertEqual((tracked['recommendation_id'], tracked['effect']['recommendation_id']),
                          (record['recommendation_id'], record['recommendation_id']))
+
+    def test_reference_only_effect_does_not_recommend_reverting(self):
+        self.enabled()
+        self.shared_fixture()
+        self.improve_round()
+        self.published()
+        later = self.end + timedelta(days=31)
+        self.compared(later, baseline_rate=0.06, observed_rate=0.005, difference=-0.055)
+        self.analysis['opportunities'] = []
+        self.signals = []
+        self.improve(later)
+        effect = json.loads((self.history / 'effects' / self.end.isoformat() / f'{later}.json').read_text())
+        self.assertIn('自社の検索を止める前を含むため参考', effect['reference'])
+        self.assertFalse(any(row['id'] == f'revisit-{self.end}' for row in self.dashboard(later)))
+
+    def test_manual_edit_after_publication_keeps_the_comparison_as_reference(self):
+        self.enabled()
+        self.improve_round()
+        self.published()
+        later = self.end + timedelta(days=31)
+        self.compared(later, baseline_rate=.06, observed_rate=.01, difference=-.05)
+        self.analysis['opportunities'] = []
+        (self.root / 'site/src/data/search-intents.json').write_text(json.dumps({
+            'manualPageUpdates': [{'path': self.path, 'date': '2026-12-17', 'fields': ['body']}]}))
+        with patch('improve.published_change', return_value=False):
+            self.improve(later, prepare_only=True)
+        effect = json.loads((self.history / 'effects' / self.end.isoformat() / f'{later}.json').read_text())
+        self.assertIn('ほかの変更と重なるため参考', effect['reference'])
 
     def test_recorded_change_fields_reach_the_dashboard_records(self):
         """T15: improve.run が保存した変更前・記録日時・基準・変更日・前後の比較を、管理画面の改善記録へ渡す。"""

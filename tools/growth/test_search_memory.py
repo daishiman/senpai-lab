@@ -27,7 +27,7 @@ class SearchMemoryTest(unittest.TestCase):
         self.addCleanup(quality.stop)
         self.addCleanup(context.stop)
 
-    def test_web_gap_requires_consistent_destination_and_rechecks_after_publication(self):
+    def test_web_gap_requires_consistent_destination(self):
         sources = [{'official': False, 'url': f'https://{host}.example/blog/'} for host in ('a', 'b', 'c')]
         today = dict(self.row, hit=True, target_hit=False, web_sources=sources)
         prior = dict(today, date='2026-12-25', web_sources=[sources[1], sources[1], dict(sources[2], page_confirmed=False)])
@@ -35,17 +35,6 @@ class SearchMemoryTest(unittest.TestCase):
         self.assertFalse(review)
         self.assertEqual((active[0]['placement'], active[0]['shared_hosts']), ('other', 1))
         self.assertNotIn('example', str(active))
-        checks = memory.confirmed_web({'active': active})
-        baseline = {'question_id': today['id'], 'observations': [{'provider': 'bing'}],
-                    'web_check': {'condition': active[0]['condition'], 'placement': 'outside'}}
-        for publication in ('2026-12-25', '2026-12-26'):
-            self.assertIsNone(memory.follow_up(checks, baseline, today['path'], publication))
-        published = '2026-12-24'
-        self.assertIsNone(memory.follow_up(checks, baseline, '/other/', published))
-        self.assertIsNone(memory.follow_up(checks, dict(baseline, web_check={'condition':'別の地域'}), today['path'], published))
-        later = memory.follow_up(checks, baseline, today['path'], published)
-        self.assertTrue(later['official_hit'])
-        self.assertFalse(later['target_cited'])
         for field in (dict(hit=False), dict(target_hit=True), dict(query='別の語'), dict(target_hit=None)):
             good, pending = memory.search_results([prior, dict(today, **field)], DAY, {})
             self.assertFalse(good)
@@ -59,7 +48,6 @@ class SearchMemoryTest(unittest.TestCase):
         active, review = memory.search_results([prior, today], DAY, {today['path']:today['date']})
         self.assertFalse(active)
         self.assertEqual((review[0]['state'], review[0]['placement']), ('waiting', 'other'))
-        self.assertFalse(memory.confirmed_web({'active': active}))
 
     def test_latest_two_distinct_days_and_retirement(self):
         today = self.row
@@ -128,25 +116,27 @@ class SearchMemoryTest(unittest.TestCase):
         self.assertEqual(label(difference=0), '同率')
         self.assertEqual(label(difference=.02), '上昇')
         for fields in ({'path': '/other/'}, {'difference': None}, {'difference': True}, {'difference': float('nan')},
-                       {'overlapping_updates': ['other']}, {'scope': 'ga4'}):
+                       {'overlapping_updates': ['other']}, {'reference': '自社の検索を止める前を含むため参考'}, {'scope': 'ga4'}):
             self.assertIsNone(label(**fields))
         item = {'status': 'rejected', 'path': '/', 'checks': {'任意の文字列': False}, 'feedback_checks': {}}
         self.assertNotIn('failed_checks', memory.previous_changes([item] * 15, '/', checks=['readability'])[0])
         self.assertEqual(len(memory.previous_changes([item] * 15, '/')), 12)
 
     def test_fresh_periods_do_not_add_ai_to_overall(self):
-        with patch.object(memory, 'daily_report', return_value={'rows': {'/': [100, 5], '/faq/': [1, 0]}}):
+        with patch('knowledge.daily_report', return_value={'rows': {'/': [100, 5], '/faq/': [1, 0]}}):
             rows, missing = memory.search_metrics(None, DAY, ORIGIN, {})
             self.assertEqual(len(rows), 2)
             self.assertFalse(missing)
             for row in rows:
                 self.assertEqual(row['current'], [700, 35])
             self.assertFalse(memory.search_metrics(None, DAY, ORIGIN, {'/': DAY.isoformat()})[0])
-        with patch.object(memory, 'daily_report', side_effect=ValueError):
+        with patch('knowledge.daily_report', return_value={'rows': {}}):
+            self.assertEqual(memory.search_metrics(Path('.'), DAY, ORIGIN, {})[1], ['overall', 'generativeAi'])
+        with patch('knowledge.daily_report', side_effect=ValueError):
             self.assertEqual(len(memory.search_metrics(None, DAY, ORIGIN, {})[1]), 2)
 
     def test_both_weeks_must_follow_the_search_policy(self):
-        with TemporaryDirectory() as tmp, patch.object(memory, 'daily_report', return_value={'rows': {'/': [100, 5]}}) as report:
+        with TemporaryDirectory() as tmp, patch('knowledge.daily_report', return_value={'rows': {'/': [100, 5]}}) as report:
             root = Path(tmp)
             history = root / 'history'
             (root / 'monitoring').mkdir()
@@ -166,8 +156,8 @@ class SearchMemoryTest(unittest.TestCase):
             'bing': [self.row['id'], 'bad'], 'other': ['invalid']}}
         root = Path('missing-fixture')
         with patch.object(memory.rounds, 'round_records', return_value=[(None, plan)]), patch.object(
-                memory.rounds, 'observations', return_value=rows), patch.object(
-                memory, 'daily_report', return_value={'rows': {'/faq/': [100, 0], '/hidden/?a=1': [1, 1]}}):
+                memory.rounds, 'observations', return_value=rows), patch(
+                'knowledge.daily_report', return_value={'rows': {'/faq/': [100, 0], '/hidden/?a=1': [1, 1]}}):
             live = memory.collect(root, ORIGIN, DAY, DAY, root, [])
             self.assertEqual(len(live['active']), 1)
             self.assertTrue(memory.for_page(live, '/faq/'))
@@ -191,7 +181,7 @@ class SearchMemoryTest(unittest.TestCase):
                                                                    'period_end': 'invalid'}])
             self.assertFalse(limited['metrics'])
             self.assertTrue(memory.report(limited))
-        with patch.object(memory, 'daily_report', return_value={'rows': {'/': [0, 22]}}):
+        with patch('knowledge.daily_report', return_value={'rows': {'/': [0, 22]}}):
             self.assertFalse(memory.search_metrics(root, DAY, ORIGIN, {})[0])
 
     def test_new_public_url_without_a_ga_row_is_visible(self):

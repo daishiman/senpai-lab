@@ -1,6 +1,6 @@
 import io
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -12,10 +12,19 @@ from urllib.error import HTTPError
 import os
 
 import bing_webmaster as bing
+import bing_pages
 
 
 NOW = datetime(2026, 12, 21, 7, 0, tzinfo=timezone.utc)
 ORIGIN = bing.ORIGIN
+NEVER = '/Date(-62135596800000)/'
+HOME = {'DiscoveryDate': '/Date(1775199600000)/', 'LastCrawledDate': '/Date(1794943549000)/',
+        'DocumentSize': 3160, 'HttpStatus': 0}
+
+
+def sitemap(*paths):
+    entries = ''.join(f'<url><loc>{ORIGIN}{path}</loc></url>' for path in paths)
+    return f'<urlset>{entries}</urlset>'.encode(), 'application/xml', []
 
 
 class BingWebmasterTest(unittest.TestCase):
@@ -26,10 +35,15 @@ class BingWebmasterTest(unittest.TestCase):
         self.history = self.root / 'history'
         self.private = self.root / 'private'
         self.private.mkdir()
+        self.fetch = self.enterContext(patch.object(bing_pages, 'fetch', return_value=sitemap('/')))
+        self.clock = self.enterContext(patch.object(bing_pages, 'datetime'))
+        self.clock.now.return_value = NOW
+        self.sleep = self.enterContext(patch.object(bing_pages, 'sleep'))
 
     def test_utc_milliseconds_and_independent_search_failure(self):
         self.assertEqual(bing.api_day('/Date(1797724800000)/'), '2026-12-20')
         records = {'GetUserSites': [{'Url': ORIGIN, 'IsVerified': True}],
+                   'GetUrlInfo': HOME,
                    'GetFeeds': [{'Url': ORIGIN + '/sitemap.xml', 'Status': 'Success'}],
                    'GetRankAndTrafficStats': [{'Date': 'invalid', 'Clicks': 2, 'Impressions': 5}]}
         def opener(request, timeout):
@@ -94,6 +108,7 @@ class BingWebmasterTest(unittest.TestCase):
         calls = []
         records = {'GetUserSites': [{'Url': 'https://other.invalid/', 'IsVerified': True, 'AuthenticationCode': 'PRIVATE_CODE'},
                                     {'Url': ORIGIN + '/', 'IsVerified': True, 'AuthenticationCode': 'PRIVATE_CODE'}],
+                   'GetUrlInfo': HOME,
                    'GetFeeds': [{'Url': ORIGIN + '/sitemap.xml', 'Status': 'Success'}],
                    'GetRankAndTrafficStats': [{'Date': '/Date(1316156400000-0700)/', 'Clicks': 1, 'Impressions': 9},
                                               {'Date': '2011-09-18', 'Clicks': 0, 'Impressions': 2}]}
@@ -110,7 +125,8 @@ class BingWebmasterTest(unittest.TestCase):
 
         with patch.dict(os.environ, {'BING_WEBMASTER_API_KEY': '', 'BING_WEBMASTER_ACCESS_TOKEN': ''}):
             result = bing.refresh(self.history, self.private, ORIGIN, NOW, opener)
-        self.assertEqual(calls, ['GetUserSites', 'GetFeeds', 'GetRankAndTrafficStats'])
+        # 所有権を確認した後、公開サイトマップの1ページも読み取る。
+        self.assertEqual(calls, ['GetUserSites', 'GetFeeds', 'GetRankAndTrafficStats', 'GetUrlInfo'])
         self.assertEqual(result['sitemap']['status'], 'observed')
         self.assertEqual(result['search']['scope'], 'all_verticals')
         self.assertEqual(result['search']['start'], '2011-09-16')
@@ -122,6 +138,202 @@ class BingWebmasterTest(unittest.TestCase):
         self.assertNotIn('PRIVATE_CODE', stored)
         self.assertNotIn('other.invalid', stored)
         self.assertNotIn('SYNTHETIC_KEY', stored)
+
+    def pages(self, responses, now=NOW):
+        calls = []
+
+        def opener(request, timeout):
+            parts = urlsplit(request.full_url)
+            method = parts.path.rsplit('/', 1)[-1]
+            self.assertEqual(request.get_method(), 'GET')
+            if method == 'GetUrlInfo':
+                params = parse_qs(parts.query)
+                self.assertEqual(params['siteUrl'], [ORIGIN])
+                url = params['url'][0]
+                path = url.removeprefix(ORIGIN)
+                calls.append(path)
+                data = responses[path]
+                if isinstance(data, KeyboardInterrupt):
+                    raise data
+                if isinstance(data, dict):
+                    data = {'Url': url, **data}
+                if data == 429:
+                    raise HTTPError(request.full_url, 429, request.full_url, {}, None)
+                if data == 'timeout':
+                    raise TimeoutError(request.full_url)
+            else:
+                data = {'GetUserSites': [{'Url': ORIGIN, 'IsVerified': True}], 'GetFeeds': [],
+                        'GetRankAndTrafficStats': [{'Date': '2026-12-20', 'Impressions': 0, 'Clicks': 0}]}[method]
+            return io.BytesIO(json.dumps({'d': data}).encode())
+
+        self.clock.now.return_value = now.astimezone(bing_pages.JST)
+        with patch.object(bing, 'credential', return_value=('key', 'SYNTHETIC_KEY')):
+            record = bing.refresh(self.history, self.private, ORIGIN, now, opener)
+        self.assertEqual(record['search']['impressions'], 0)
+        self.assertEqual(record['api_connection']['status'], 'observed')
+        return record['url_info'], calls
+
+    def test_page_dates_and_same_day_resume_after_limit(self):
+        self.fetch.return_value = sitemap('/', '/a/', '/b/', '/c/', '/d/')
+        responses = {'/': HOME, '/a/': {**HOME, 'LastCrawledDate': NEVER},
+                     '/b/': {'DiscoveryDate': NEVER, 'LastCrawledDate': NEVER}, '/c/': 429,
+                     '/d/': {'DiscoveryDate': '/Date(1798790400000)/', 'LastCrawledDate': '/Date(1798822999000)/',
+                             'HttpStatus': 0, 'DocumentSize': 0}}
+        report, calls = self.pages(responses)
+        self.fetch.assert_called_once_with(ORIGIN + '/sitemap.xml')
+        self.assertEqual(calls, ['/', '/a/', '/b/', '/c/'])
+        self.assertEqual(self.sleep.call_count, 3)
+        self.assertTrue(all(call.args == (1,) for call in self.sleep.call_args_list))
+        self.assertEqual(report['counts'], {'crawled': 1, 'discovered': 1, 'unseen': 1, 'unavailable': 2})
+        self.assertEqual(report['pages']['/']['last'], {'day': '2026-12-21', 'status': 'crawled',
+                                                      'discovered': '2026-04-03', 'crawled': '2026-11-17'})
+        self.assertIsNone(report['pages']['/b/']['last']['discovered'])
+        self.assertIsNone(report['pages']['/d/']['last'])
+        self.assertEqual(report['resume'], '/c/')
+        bing.record_ui(self.history, ORIGIN, {'ai_performance': {'status': 'unavailable', 'detail': '集計待ち'}}, NOW)
+        responses['/c/'] = HOME
+        report, calls = self.pages(responses)
+        # 同日は未送信のページを再試行より先にする。
+        self.assertEqual(calls, ['/d/', '/c/'])
+        self.assertEqual(report['counts'], {'crawled': 3, 'discovered': 1, 'unseen': 1, 'unavailable': 0})
+        self.assertIsNone(report['resume'])
+        self.assertEqual(self.pages(responses)[1], [])
+        for path in self.history.rglob('*.json'):
+            self.assertNotRegex(path.read_text(), 'SYNTHETIC_KEY|ssl.bing.com|apikey|siteUrl=')
+
+    def test_interrupted_request_keeps_results_and_retries_after_unsent_pages(self):
+        paths = ['/', *[f'/p{i:02}/' for i in range(37)]]
+        self.fetch.return_value = sitemap(*paths)
+        responses = dict.fromkeys(paths, HOME)
+        with self.assertRaises(KeyboardInterrupt):
+            self.pages({**responses, paths[30]: KeyboardInterrupt()})
+        report, calls = self.pages(responses)
+        self.assertEqual(calls, paths[31:] + [paths[30]])
+        self.assertEqual((report['attempts'], report['counts']['crawled']), (39, 38))
+
+    def test_next_day_restarts_at_interruption_and_preserves_last_success(self):
+        self.fetch.return_value = sitemap('/', '/a/', '/b/')
+        responses = {'/': HOME, '/a/': HOME, '/b/': HOME}
+        prior, _ = self.pages(responses, NOW.replace(hour=14, minute=59))
+        report, calls = self.pages({**responses, '/a/': 'timeout'}, NOW.replace(hour=15))
+        self.assertEqual(calls, ['/', '/a/'])
+        self.assertEqual(report['checked_on'], '2026-12-22')
+        self.assertEqual(report['counts']['unavailable'], 2)
+        for path in ('/a/', '/b/'):
+            self.assertEqual(report['pages'][path]['last'], prior['pages'][path]['last'])
+            self.assertEqual(report['pages'][path]['status'], 'unavailable')
+        report, calls = self.pages(responses, NOW + timedelta(days=2))
+        self.assertEqual(calls, ['/a/', '/b/', '/'])
+        self.assertEqual(report['counts']['crawled'], 3)
+
+    def test_midnight_during_wait_or_reservation_stops_before_sending(self):
+        self.fetch.return_value = sitemap('/', '/a/')
+        now = NOW.replace(hour=14, minute=59, second=59)
+        def midnight(*_):
+            self.clock.now.return_value = (now + timedelta(seconds=1)).astimezone(bing_pages.JST)
+        self.sleep.side_effect = midnight
+        report, calls = self.pages({'/': HOME, '/a/': HOME}, now)
+        self.assertEqual((calls, report['resume'], report['attempts']), (['/'], '/a/', 1))
+        self.sleep.side_effect = None
+        with patch.object(bing_pages, 'store_json', side_effect=midnight):
+            self.assertEqual(self.pages({'/a/': HOME}, now)[1], [])
+
+    def test_broken_quota_does_not_restart_from_zero(self):
+        for i, data in enumerate(('{', '{"day":"不明","attempts":59}')):
+            with self.subTest(data=data):
+                self.history = self.root / str(i)
+                quota = self.history / 'bing-webmaster/page-attempts.json'
+                quota.parent.mkdir(parents=True)
+                quota.write_text(data)
+                self.assertEqual(self.pages({'/': HOME})[1], [])
+                self.assertEqual(quota.read_text(), data)
+
+    def test_daily_limit_keeps_every_public_page_in_counts(self):
+        paths = ['/', *[f'/p{i:02}/' for i in range(61)]]
+        self.fetch.return_value = sitemap(*paths)
+        responses = dict.fromkeys(paths, HOME)
+        report, calls = self.pages(responses)
+        self.assertEqual(calls, paths[:60])
+        self.assertEqual(sum(report['counts'].values()), len(paths))
+        self.assertEqual(report['counts']['unavailable'], 2)
+        self.assertEqual(self.pages(responses)[1], [])
+        self.assertEqual(self.pages(responses, NOW + timedelta(days=1))[1], paths[60:] + paths[:58])
+
+    def test_invalid_page_data_or_sitemap_is_not_an_unseen_page(self):
+        for data in ([], {}, {**HOME, 'DiscoveryDate': None}, {**HOME, 'Url': 'https://other.invalid/'},
+                     {**HOME, 'DiscoveryDate': NEVER}):
+            with self.subTest(data=data):
+                report, _ = self.pages({'/': data})
+                self.assertEqual(report['counts']['unavailable'], 1)
+                self.assertIsNone(report['checked_on'])
+        self.pages({'/': HOME})
+        for invalid in (sitemap('/admin/'), sitemap('/a/'), (b'<', 'application/xml', [])):
+            self.fetch.return_value = invalid
+            report, calls = self.pages({}, NOW + timedelta(days=1))
+            self.assertEqual(calls, [])
+            self.assertFalse(report['sitemap_current'])
+            self.assertEqual(report['counts']['unavailable'], 1)
+            self.assertEqual(report['checked_on'], '2026-12-21')
+
+    def test_one_unreadable_page_does_not_stop_the_rest(self):
+        self.fetch.return_value = sitemap('/', '/a/', '/b/', '/c/')
+        report, calls = self.pages({'/': [], '/a/': {**HOME, 'DiscoveryDate': None}, '/b/': HOME, '/c/': HOME})
+        self.assertEqual(calls, ['/', '/a/', '/b/', '/c/'])
+        self.assertEqual(report['counts'], {'crawled': 2, 'discovered': 0, 'unseen': 0, 'unavailable': 2})
+
+    def test_attempts_are_counted_even_when_results_could_not_be_saved(self):
+        paths = ['/', *[f'/p{i:02}/' for i in range(61)]]
+        self.fetch.return_value = sitemap(*paths)
+        responses = dict.fromkeys(paths, HOME)
+        with patch.object(bing, 'save_result', side_effect=lambda history, record, now: record):
+            self.assertEqual(len(self.pages(responses)[1]), 60)
+        self.assertEqual(self.pages(responses)[1], [])
+        # 送った回数を残せないときは、送らない。
+        with patch.object(bing_pages, 'store_json', side_effect=OSError('保存できない')):
+            self.assertEqual(self.pages(responses, NOW + timedelta(days=1))[1], [])
+
+    def test_broken_saved_pages_become_unconfirmed_and_are_read_again(self):
+        self.fetch.return_value = sitemap('/', '/a/', '/b/')
+        responses = dict.fromkeys(('/', '/a/', '/b/'), HOME)
+        good, _ = self.pages(responses)
+        path = self.history / 'bing-webmaster/latest.json'
+
+        def damage(**change):
+            record = json.loads(path.read_text())
+            record['url_info'] = {**good, **change}
+            path.write_text(json.dumps(record))
+        last = good['pages']['/a/']['last']
+        for broken in ({'status': 'unseen', 'last': {**last, 'status': 'unseen'}},
+                       {'status': 'crawled', 'last': {**last, 'day': '2026-12-20'}},
+                       {'status': 'crawled', 'last': {**last, 'discovered': None, 'crawled': None}},
+                       None, '不正', {'status': 'crawled', 'last': None},
+                       {'status': 'unseen', 'last': {**good['pages']['/a/']['last'], 'day': '不明'}},
+                       {'status': 'crawled', 'last': {**good['pages']['/a/']['last'], 'crawled': 5}}):
+            with self.subTest(broken=broken):
+                damage(pages={**good['pages'], '/a/': broken})
+                loaded = bing.load_summary(self.history, ORIGIN)['url_info']
+                self.assertEqual(loaded['counts'], {'crawled': 2, 'discovered': 0, 'unseen': 0, 'unavailable': 1})
+                self.assertEqual(loaded['checked_on'], '2026-12-21')
+                report, calls = self.pages(responses)
+                self.assertEqual((calls, report['counts']['crawled']), (['/a/'], 3))
+        damage(pages=None, attempts='不明', resume=3)
+        self.assertEqual(self.pages(responses)[1], [])
+        self.assertEqual(self.pages(responses, NOW + timedelta(days=1))[1], ['/', '/a/', '/b/'])
+
+    def test_unknown_sitemap_encoding_keeps_the_search_results(self):
+        self.fetch.return_value = (b'<?xml version="1.0" encoding="no-such"?><urlset/>', 'application/xml', [])
+        report, calls = self.pages({})
+        self.assertEqual((calls, report['sitemap_current']), ([], False))
+
+    def test_url_info_rejects_other_methods_and_hides_request_on_failure(self):
+        for method in ('GetCrawlStats', 'GetCrawlIssues', 'GetUrlInfo'):
+            with self.assertRaises(ValueError):
+                bing.api_get(method, ('key', 'synthetic'), ORIGIN, self.fail, url='https://other.invalid/')
+        def error(request, timeout):
+            raise HTTPError(request.full_url, 429, request.full_url, {}, None)
+        with self.assertRaises(HTTPError) as caught:
+            bing.api_get('GetUrlInfo', ('key', 'synthetic'), ORIGIN, error, url=ORIGIN + '/')
+        self.assertNotRegex(str(caught.exception), 'synthetic|ssl.bing.com|siteUrl')
 
     def test_api_failure_never_exposes_request_or_secret_and_empty_rows_are_missing(self):
         def error(request, timeout):

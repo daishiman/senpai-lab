@@ -11,9 +11,10 @@ from pathlib import Path
 import unicodedata
 from zoneinfo import ZoneInfo
 
-from knowledge import ROOT, daily_report, save
-from measurement_policy import search_comparison_start
+from knowledge import ROOT, daily_report, save, settled_search
+from measurement_policy import SETTLING_DAYS, search_comparison_start
 from monitor_common import read_json
+import open_items
 from hyogo_areas import FIRST, NAMES as REGION_NAMES, PLACES as REGIONS, PREFECTURE_KEY, remove_prefecture
 from operating_schedule import SCREEN_SEARCH_STOP
 from owner_interview import OWNER_CONFIRMATION
@@ -70,21 +71,35 @@ def reports(history, origin, days, scope):
     return result
 
 
+def position_rows(report):
+    """ページと検索語の明細。読めない順位があっても通常の集計は使う。"""
+    extended = report.get('extended')
+    if not isinstance(extended, list):
+        return None
+    block = next((row for row in extended if isinstance(row, dict) and row.get('dimensions') == ['page', 'query']
+                  and row.get('searchType') == 'web' and row.get('scope') == 'overall' and row.get('property') == 'website'), None)
+    if not block or block.get('limited') or block.get('status') not in ('ok', 'no_rows') or not isinstance(block.get('rows'), list):
+        return None
+    found = []
+    for row in block['rows']:
+        keys = row.get('keys') if isinstance(row, dict) else None
+        if not isinstance(keys, list) or len(keys) != 2 or not all(isinstance(key, str) for key in keys):
+            continue
+        views, rank = row.get('impressions'), row.get('position')
+        if type(views) in (int, float) and views > 0 and type(rank) in (int, float) and rank >= 1:
+            found.append((*keys, views, rank))
+    return found if found or block['status'] == 'no_rows' else None
+
+
 def positions(report, origin):
     """検索語別の平均順位（表示回数で加重）。分からない語は含めない。"""
     totals = {}
-    extended = report.get('extended')
-    for block in extended if isinstance(extended, list) else []:
-        if not isinstance(block, dict) or (block.get('scope'), block.get('dimensions')) != ('overall', ['page', 'query']) or block.get('searchType') != 'web':
-            continue
-        for row in block.get('rows') or []:
-            url, query = row['keys']
-            views, position = row.get('impressions') or 0, row.get('position')
-            if views and position and url.startswith(origin.rstrip('/') + '/'):
-                path = '/' + url.partition('://')[2].partition('/')[2].partition('?')[0].partition('#')[0]
-                total = totals.setdefault((path, query), [0, 0])
-                total[0] += views
-                total[1] += views * position
+    for url, query, views, position in position_rows(report) or []:
+        if url.startswith(origin.rstrip('/') + '/'):
+            path = '/' + url.partition('://')[2].partition('/')[2].partition('?')[0].partition('#')[0]
+            total = totals.setdefault((path, query), [0, 0])
+            total[0] += views
+            total[1] += views * position
     return {key: weighted / views for key, (views, weighted) in totals.items()}
 
 
@@ -307,8 +322,8 @@ def set_aside(row):
 def last_checked(history, root=ROOT):
     """ページごとの、最後に変更か見送りを決めた日。決着しなかった日も、確かめた日に数える。"""
     result = {}
-    rows = [(row.get('path'), (row.get('recorded_at') or row.get('period_end') or '')[:10]) for file in (Path(history) / 'improvements').glob('*/status.json')
-            if (row := read_json(file, {})).get('status') in ('updated', 'skipped', 'rejected') or set_aside(row)]
+    rows = [(row.get('path'), (row.get('recorded_at') or row.get('period_end') or '')[:10])
+            for row in open_items.improvement_records(history).values() if row.get('status') in open_items.DONE or set_aside(row)]
     manual = read_json(root / 'site/src/data/search-intents.json', {}).get('manualPageUpdates', [])
     for path, day in [*rows, *((row['path'], row['date']) for row in manual)]:
         if path:
@@ -368,8 +383,9 @@ def refresh(history, origin, day, end, pages, allowed, references=(), root=ROOT)
     found = [*query_signals(history, origin, days, pages, allowed, references, entries, routes), *page_signals(history, origin, days, allowed, entries)]
     found += citation_signals(history, origin, day, allowed, entries)
     found += rotation_signals(history, day, allowed, {row['path'] for row in found}, entries, root)
+    read = settled_search(history, origin, end)
     result = {'date': day.isoformat(), 'end': end.isoformat(), 'from': days[0].isoformat() if days else None,
-              'days': len(reports(history, origin, days, 'overall')), 'signals': found, 'regional_routes': routes}
+              'days': sum(bool(read(day)) for day in days), 'signals': found, 'regional_routes': routes}
     save(folder(history) / f'{day.isoformat()}.json', result)
     return result
 
@@ -400,23 +416,47 @@ def focus(source):
     return {'aim': aim, 'intents': source.get('intents', [])}
 
 
-def totals(history, origin, path, days):
-    """(表示, クリック, 取得できた日数)。集計にそのページの行がない日は0回、集計自体がない日は数えない。"""
-    found = [report['rows'].get(path, (0, 0)) for report in reports(history, origin, days, 'overall').values()]
+def comparison_days(history, origin, changed, read, exclude=()):
+    def period(first, last):
+        return [reports for day in usable_days(history, origin, first, last)
+                if day not in exclude and (reports := read(day))]
+
+    return (period(changed - timedelta(days=WINDOW), changed - timedelta(days=1)),
+            period(changed + timedelta(days=1), changed + timedelta(days=WINDOW)))
+
+
+def totals(path, days):
+    found = [reports['overall']['rows'].get(path, (0, 0)) for reports in days]
     return sum(row[0] for row in found), sum(row[1] for row in found), len(found)
 
 
-def compare(history, origin, path, verified_at, end):
+def change_day(verified_at, zone=PACIFIC):
+    # 時刻のない手動変更は、記載日をそのまま使う。
+    if len(verified_at) == 10:
+        return date.fromisoformat(verified_at)
+    return datetime.fromisoformat(verified_at).astimezone(zone).date()
+
+
+def evaluation_date(verified_at):
+    # 確定は太平洋時間の3日後。日本の朝の収集では翌日になる。
+    return (change_day(verified_at) + timedelta(days=WINDOW + SETTLING_DAYS + 1)).isoformat()
+
+
+def compare(history, origin, path, verified_at, end, *, periods=None):
     """公開を確かめた日の前後28日を、同じページの検索の表示とクリックで比べる。28日後までの集計が確定する前は None。"""
-    changed = datetime.fromisoformat(verified_at).astimezone(PACIFIC).date()
+    changed = change_day(verified_at)
     last = changed + timedelta(days=WINDOW)
     if end < last:
         return None
-    before = totals(history, origin, path, usable_days(history, origin, changed - timedelta(days=WINDOW), changed - timedelta(days=1)))
-    after = totals(history, origin, path, usable_days(history, origin, changed + timedelta(days=1), last))
-    result = {'observation_end': last.isoformat(), 'views': after[0], 'baseline_views': before[0], 'baseline_days': before[2], 'observed_days': after[2]}
+    if periods is None:
+        periods = comparison_days(history, origin, changed, settled_search(history, origin, end))
+    before, after = (totals(path, days) for days in periods)
+    result = {'observation_end': last.isoformat(), 'views': after[0] if after[2] else None, 'baseline_views': before[0] if before[2] else None,
+              'baseline_days': before[2], 'observed_days': after[2]}
     if min(before[2], after[2]) < EFFECT_DAYS or min(before[0], after[0]) < EFFECT_VIEWS:
-        return {**result, 'status': UNMEASURABLE, 'reason': f'比べられる記録が足りません（変更前 {before[2]}日・{before[0]:g}表示、変更後 {after[2]}日・{after[0]:g}表示。'
+        def sample(values):
+            return f'{values[2]}日・{values[0]:g}表示' if values[2] else '未確認'
+        return {**result, 'status': UNMEASURABLE, 'reason': f'比べられる記録が足りません（変更前 {sample(before)}、変更後 {sample(after)}。'
                                                             f'どちらも{EFFECT_DAYS}日以上・{EFFECT_VIEWS}表示以上が必要）。'}
     rates = before[1] / before[0], after[1] / after[0]
     return {**result, 'baseline_rate': rates[0], 'observed_rate': rates[1], 'difference': rates[1] - rates[0]}

@@ -1,4 +1,4 @@
-import { escape, number } from './charts.mjs';
+import { escape, fold, number } from './charts.mjs';
 
 const array = value => Array.isArray(value) ? value : [];
 const pagePath = value => {
@@ -44,12 +44,12 @@ export function renderContentJourney(graph, scope) {
     high: '優先度 高', medium: '優先度 中', low: '優先度 低',
   };
   const clusterSection = clusterData.length ? `<section><h2>検索意図と入口ページ</h2><p class="muted">${escape(graph.searchIntents.source ?? '')}　更新 ${escape(graph.searchIntents.updatedOn ?? '')}</p>${
-    clusterData.map(cluster => `<details class="more"><summary>${escape(cluster.intent)}　${escape(cluster.focus ? '重点' : names[cluster.priority] ?? '')}</summary>
+    clusterData.map(cluster => fold(`${cluster.intent}　${cluster.focus ? '重点' : names[cluster.priority] ?? ''}`, `
       ${cluster.focus ? `<p><strong>伝えること</strong>　${escape(cluster.focus.goal)}</p>` : ''}
       <p><strong>検索候補</strong>　${array(cluster.queries).map(escape).join('、')}</p>
       <p><strong>入口</strong>　${byPath.has(cluster.primaryPath) ? `<a href="${escape(cluster.primaryPath)}">${escape(byPath.get(cluster.primaryPath).title)}</a>` : '未設定'}</p>
       <p><strong>関連ページ</strong>　${array(cluster.relatedPaths).filter(path => byPath.has(path)).map(path => `<a href="${escape(path)}">${escape(byPath.get(path).title)}</a>`).join(' ／ ')}</p>
-      <p><strong>次の行動</strong>　${escape(cluster.nextAction ?? '')}</p></details>`).join('')
+      <p><strong>次の行動</strong>　${escape(cluster.nextAction ?? '')}</p>`)).join('')
   }</section>` : '';
   const pageList = stages.map(stage => `<section><h2>${escape(stage)}</h2><div class="journey-pages">${pages.filter(node => node.stage === stage).map(node => {
     const direct = edges.filter(edge => edge.from === node.path);

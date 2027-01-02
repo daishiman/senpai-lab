@@ -23,7 +23,7 @@ main .group-head > [id] { --own-rise: var(--title-rise); scroll-margin-top: calc
       animation-range: cover 0 cover 16rem;
     }
     /* 面の中に並ぶ部品（動画・手順・料金・例・写真）も、面より少し遅れて収まる。追従する右の列の新着は、途中の位置で止まってしまうので動かさない。 */
-    main :is(.service-links > li, .scenarios > li, .video-link-card:not([data-side-news] *),.flow-card, .price-card, .area-steps, .activity-photo, .panel) {
+    main :is(.service-links > li, .scenarios > li, .video-link-card:not([data-side-news] *),.flow-card, .price-card, .activity-photo, .panel) {
       animation: item-rise linear both;
       animation-timeline: var(--by-view);
       animation-range: cover 0 cover 14rem;
@@ -62,6 +62,6 @@ main .group-head > [id] { --own-rise: var(--title-rise); scroll-margin-top: calc
   }
 }
 @media print {
-  main :is(section, .group-card, .section-band, .bottom-actions, .service-links > li, .scenarios > li, .video-link-card, .flow-card, .price-card, .area-steps, .activity-photo, .panel, .photo-stage > img) { animation: none; }
+  main :is(section, .group-card, .section-band, .bottom-actions, .service-links > li, .scenarios > li, .video-link-card, .flow-card, .price-card, .activity-photo, .panel, .photo-stage > img) { animation: none; }
   main :is(.title-text, .group-head > *, .faq-fold > summary h2) { animation: none; }
 }

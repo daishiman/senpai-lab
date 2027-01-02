@@ -1,12 +1,16 @@
 """公開サイトの検索・回答時取得の前提を実配信で検査する。掲載・引用の観測は別途行う。"""
 from http.client import HTTPException
-from xml.etree import ElementTree
 
 from monitor_common import read_json, store_json
 from public_checks import MAX_ROUTES
 from cloudflare_aio_check import CANONICAL_ORIGIN, content_signals_ok, fetch
-from 公開前チェック import (Page, SEARCH_CRAWLERS, llms_issues, public_sitemap_routes, robots_issues, sitemap_urls)
+from 公開前チェック import (Page, SEARCH_CRAWLERS, llms_issues, public_sitemap_routes, required_routes, robots_issues, sitemap_urls)
 from verify_deployed import BLOCKED_ROBOTS
+
+
+def required_services():
+    """公開ソースにあるサービスのページ。サイトマップから消えた場合も、異常として気づけるようにする。"""
+    return {path for path in required_routes() if path.startswith('/services/') and path != '/services/'}
 
 
 def inspect(origin, day, fetcher=fetch, *, retry_articles=()):
@@ -40,7 +44,7 @@ def inspect(origin, day, fetcher=fetch, *, retry_articles=()):
         return {'issues': issues + unavailable, 'unavailable': bool(unavailable)}
     try:
         routes = public_sitemap_routes(sitemap_urls(sitemap.encode()), origin)
-    except (ValueError, ElementTree.ParseError):
+    except ValueError:
         return {'issues': [*issues, '/sitemap.xml 公開URLとXML形式を確認してください']}
     articles = sorted(route for route in routes if route.startswith('/articles/') and route != '/articles/')
     if not articles or not 0 < len(routes) <= MAX_ROUTES:
@@ -51,19 +55,26 @@ def inspect(origin, day, fetcher=fetch, *, retry_articles=()):
     # robots_issues は全UA共通の規則1組・公開許可・管理とAPIの除外を要求する。
     # ここでは配信後のHTMLの検索制限も検査する。実在のエージェントのUAは名乗らない。
     selected = articles[day.toordinal() % len(articles)]
-    # 毎日の標本は継続し、直前の異常記事だけを復旧まで追加でたどる。
-    sample = ['/', '/services/workflows/', selected]
-    outstanding = {path for path in retry_articles if isinstance(path, str)}
-    sample.extend(sorted(outstanding.intersection(articles) - set(sample)))
+    # 以前の記録と同じキーで、記事以外の異常も復旧まで追う。
+    outstanding = {path for path in retry_articles if isinstance(path, str) and path.startswith('/')
+                   and '?' not in path and '#' not in path}
+    required = required_services()
+    services = sorted(required.union(path for path in routes if path.startswith('/services/')),
+                      key=lambda path: (path not in outstanding, path not in required, path))
+    sample = ['/', *sorted(services[:10]), selected]
+    sample.extend(sorted(outstanding.intersection(routes).difference(sample, services)))
     # 消えたURLは再取得せず、復旧か廃止を確認するまで記録を残す。
-    retry = sorted(path for path in outstanding.difference(articles)
-                   if path.startswith('/articles/') and '?' not in path and '#' not in path)
+    retry = sorted(outstanding.difference(sample))
     for path in retry:
-        issues.append(f'{path} 前回の異常記事がサイトマップにありません。復旧か廃止を確認してください')
+        if path in routes:
+            issues.append(f'{path} サービスの確認が上限に達したため、次回に再確認します')
+        else:
+            issues.append(f'{path} 前回異常があったページがサイトマップにありません。復旧か廃止を確認してください')
     for path in sample:
         count = len(issues) + len(unavailable)
         if path not in routes:
             issues.append(f'{path} サイトマップ未掲載')
+            retry.append(path)
             continue
         content = get(path, 'text/html')
         page = None
@@ -82,7 +93,7 @@ def inspect(origin, day, fetcher=fetch, *, retry_articles=()):
             for name, value in page.crawler_robots:
                 if BLOCKED_ROBOTS.search(value):
                     issues.append(f'{path} {name}の掲載・抜粋の制限あり')
-        if len(issues) + len(unavailable) > count and path in articles:
+        if len(issues) + len(unavailable) > count:
             retry.append(path)
     return {'unavailable': bool(unavailable), 'retry_articles': retry, 'routes': len(routes),
             'samples': sample, 'issues': issues + unavailable, 'agents': ['Googlebot', *SEARCH_CRAWLERS.values()]}
@@ -105,7 +116,7 @@ def refresh(history, origin, now, *, fetcher=fetch):
         result['status'] = 'fail' if result['issues'] else 'ok'
         if result.pop('unavailable', False):
             result['status'] = 'unknown'
-    except (OSError, ValueError, ElementTree.ParseError, HTTPException) as error:
+    except (OSError, ValueError, HTTPException) as error:
         # 外部の応答本文・URL・例外メッセージを台帳へ転送しない。
         result.update(status='unknown', issues=[f'公開配信を確認できません（{type(error).__name__}）'])
     if result['status'] != 'ok':

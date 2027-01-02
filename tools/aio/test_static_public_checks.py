@@ -3,7 +3,7 @@ import json
 import unittest
 
 from 公開前チェック import (SITE_CONFIG, Page, article_citation_issues, article_identity_issues, article_lastmod, dock_content_issues, footer_content_issues, llms_issues, manual_sitemap_dates, public_language_issues, public_sitemap_routes, recognition_privacy_issues, required_routes,
-                       robots_issues, monthly_agreement_issues, service_content_issues, service_offer_issues, sitemap_entries, sitemap_urls, workflow_description_issues,
+                       robots_issues, monthly_agreement_issues, service_content_issues, service_offer_issues, sitemap_entries, sitemap_urls, structured_identity_issues, workflow_description_issues,
                        workflow_example_issues)
 
 
@@ -334,6 +334,20 @@ class StaticPublicChecksTest(unittest.TestCase):
         card = card.replace("（税抜）", "（税抜）<p>最低契約期間 3か月</p>")
         self.assertFalse(service_content_issues({"/services/": Page(card)}, [service]))
         self.assertTrue(service_content_issues({"/services/": Page(card.replace("3か月", "1か月"))}, [service]))
+
+    def test_structured_identities_are_defined_and_consistent_across_pages(self):
+        brand = {"@type": "Brand", "@id": "https://example.invalid/#brand", "name": "屋号", "url": "https://example.invalid/"}
+        service = {"@type": "Service", "brand": {"@type": "Brand", "@id": brand["@id"], "name": "屋号"}}
+
+        def issues(*entities):
+            return structured_identity_issues({f"/{index}/": Page(f'<script type="application/ld+json">{json.dumps(entity)}</script>')
+                                               for index, entity in enumerate(entities)}, "屋号")
+
+        self.assertEqual(issues({"@type": "Person", "brand": brand}, service), [])
+        self.assertTrue(any("nameがページによって違います" in issue for issue in issues(brand, {**brand, "name": "別の屋号"})))
+        self.assertTrue(any("urlがページによって違います" in issue for issue in issues(brand, {**brand, "url": "https://example.invalid/other/"})))
+        self.assertTrue(any("説明する項目がどのページにもありません" in issue for issue in issues({"@type": "Article", "author": {"@type": "Person", "@id": "#person"}})))
+        self.assertTrue(any("サイトの設定と一致" in issue for issue in issues({**brand, "name": "別の屋号"})))
 
     def test_training_travel_fee_and_free_initial_meeting_are_both_required(self):
         delivery = "研修は原則として対面で実施します。対面研修では出張費を別途申し受けます。"

@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { Readable } from 'node:stream';
 import test from 'node:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { onRequest } from '../../functions/api/ai-estimate.js';
-import { estimate, version } from '../../site/src/lib/ai-estimate.mjs';
-import { readEstimateInsights, readEstimates } from './estimate-store.mjs';
+import { estimate } from '../../site/src/lib/ai-estimate.mjs';
+import { estimateKind, readEstimateInsights, readEstimates, visibleEstimates } from './estimate-store.mjs';
 import { onRequest as admin } from '../../functions/admin/analytics.js';
 import { request as signedRequest, fetchKeys, mockEnv } from './fixture.mjs';
 import { createContactFixtureDb } from './contact-fixture.mjs';
@@ -15,13 +13,15 @@ import { createContactFixtureDb } from './contact-fixture.mjs';
 const origin = 'https://senpai-lab.com';
 const schema = readFileSync(new URL('../../migrations/contacts/0007_estimates.sql', import.meta.url), 'utf8');
 const retentionSchema = readFileSync(new URL('../../migrations/contacts/0008_estimate_retention.sql', import.meta.url), 'utf8');
+// 保存を受け付けていた最後の算式の版。
+const version = 5;
 const now = 1800000000000;
 const cutoff = now - 90 * 86400000;
 const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 
 function sample(n = 1) {
   return {
-    id: id(n), version, save: true,
+    id: id(n),
     input: {
       people: 2, days: 20, wage: 2000, seats: 1, price: 3000,
       flow: { basis: 'month', fee: 10000, count: 12, focus: 1, concern: 'other', detail: '確認の手間', method: 'manual' },
@@ -64,117 +64,31 @@ function database(t) {
   return { db, sqlite, seed };
 }
 
-function send(db, data, { host = origin, from = host, type = 'application/json', method = 'POST', length } = {}) {
-  const headers = new Headers({ 'Content-Type': type });
-  if (from !== null) headers.set('Origin', from);
-  if (length !== undefined) headers.set('Content-Length', String(length));
-  const body = method === 'GET' ? undefined : data;
-  const request = new Request(host + '/api/ai-estimate', { method, headers, body, duplex: 'half' });
-  return onRequest({ request, env: { ADMIN_CONTACTS: db } });
+// 以前の試算ページが保存した記録と同じ形。受付は終えたため、記録だけを直接用意する。
+function save(sqlite, body, created = Date.now()) {
+  sqlite.prepare(`INSERT INTO estimates (id,created,version,conditions,result,retention,kind) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run(body.id, created, version, JSON.stringify(body.input), JSON.stringify(estimate(body.input)),
+      body.retention ?? '90d', estimateKind(body.input));
 }
 
-const post = (db, body, options) => send(db, JSON.stringify(body), options);
 const read = (db, query = '') => readEstimates(db, new URLSearchParams(query));
 
-test('再送は1件に収め、同じIDでの変更は拒否し、再計算した結果だけを保存する', async t => {
-  const { db } = database(t);
-  const body = sample();
-  const replies = await Promise.all([post(db, body), post(db, body)]);
-  for (const reply of replies) {
-    assert.equal(reply.status, 204);
-    assert.equal(reply.body, null);
-  }
-  Date.now.mock.mockImplementation(() => now + 1000);
-  assert.equal((await post(db, body)).status, 204);
-  const changed = sample();
-  changed.input.wage++;
-  assert.equal((await post(db, changed)).status, 409);
-  const history = await read(db, 'id=' + body.id);
-  assert.equal(history.total, 1);
-  assert.deepEqual({ ...history.selected }, {
-    id: body.id, created: now, version, retention: '90d',
-    conditions: JSON.stringify(body.input), result: JSON.stringify(estimate(body.input)),
-  });
-  assert.deepEqual(history.rows, [history.selected]);
-});
-
-test('公開APIは正規2ホストからの同一OriginのJSON POSTだけを許可する', async t => {
-  const { db } = database(t);
-  const body = sample();
-  for (const [options, status] of [
-    [{ method: 'GET' }, 405], [{ method: 'PUT' }, 405],
-    [{ from: null }, 403], [{ from: 'null' }, 403],
-    [{ from: 'https://senpai-lab.pages.dev' }, 403],
-    [{ host: 'https://preview.senpai-lab.pages.dev' }, 403],
-    [{ host: 'http://senpai-lab.com' }, 403], [{ type: 'text/plain' }, 415],
-  ]) assert.equal((await post(db, body, options)).status, status);
-  assert.equal((await read(db)).total, 0);
-  assert.equal((await post(db, body, { host: 'https://senpai-lab.pages.dev' })).status, 204);
-});
-
-test('申告長によらず8KiBまでを受理し、不正な文字列や途中切断を拒否する', async t => {
-  const { db } = database(t);
-  const json = JSON.stringify(sample());
-  const padding = ' '.repeat(8192 - Buffer.byteLength(json));
-  const full = json + padding;
-  assert.equal((await send(db, '{')).status, 400);
-  assert.equal((await send(db, json, { length: 8193 })).status, 413);
-  for (const length of [undefined, 10]) {
-    const stream = new ReadableStream({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode(full));
-        controller.enqueue(Uint8Array.of(32));
-        controller.close();
-      },
-    });
-    assert.equal((await send(db, stream, { length })).status, 413);
-  }
-  const broken = new ReadableStream({ pull(controller) { controller.error(new Error('切断')); } });
-  assert.equal((await send(db, broken)).status, 400);
-  const invalid = Buffer.from(json);
-  invalid[invalid.indexOf('確認')] = 255;
-  assert.equal((await send(db, invalid)).status, 400);
-  assert.equal((await read(db)).total, 0);
-  assert.equal((await send(db, full, { type: 'application/json; charset=utf-8' })).status, 204);
-});
-
-test('同意、版、UUID、現行画面の固定値、工程と補足の制限を検査する', async t => {
-  const { db } = database(t);
-  for (const change of [
-    b => { b.save = 1; }, b => { b.retention = 'forever'; }, b => { b.retention = true; },
-    b => { b.retention = 'indefinite'; delete b.save; }, b => { delete b.save; }, b => { b.version++; },
-    b => { b.id = '不正'; }, b => { b.result = {}; }, b => { b.input.memo = '不可'; },
-    b => { b.input.days = 20.5; }, b => { delete b.input.flow.basis; },
-    b => { b.input.options.months = 5; }, b => { b.input.options.percent = 90; },
-    b => { b.input.options.tools = 1; }, b => { b.input.jobs[0].count++; },
-    b => { b.input.jobs[0].task = 'A01'; }, b => { b.input.jobs[0].detail = 'あ'.repeat(61); },
-    b => { b.input.flow.concern = 'copy'; }, b => { b.input.flow.detail = '改\n行'; },
-    b => { b.input.flow.detail = 'あ'.repeat(161); },
-    ...[-1, 2, 0.5, '1', null, true].map(n => b => { b.input.flow.target = n; }),
-  ]) {
-    const body = sample();
-    change(body);
-    assert.equal((await post(db, body)).status, 400, String(change));
-  }
-  assert.equal((await read(db)).total, 0);
-});
-
-test('保存確認の欠落、失敗応答、通信例外、未接続では成功を返さない', async () => {
+test('読み込みの欠落、失敗応答、通信例外では、件数0と表示せず失敗として扱う', async () => {
   const ok = { success: true, results: [] };
   const prepare = () => ({ bind: () => ({}) });
   for (const batch of [
-    async () => [ok, ok, {success:true, results:[{}]}],
+    async () => [ok, ok],
     async () => [ok, { success: false }, ok],
     async () => { throw new Error('通信失敗'); },
-  ]) assert.equal((await post({ prepare, batch }, sample())).status, 500);
-  assert.equal((await post(undefined, sample())).status, 503);
+  ]) await assert.rejects(read({ prepare, batch }));
 });
 
 test('旧版の90日保存だけを期限切れで削除し、境界の記録は詳細でも読める', async t => {
   const { db, seed, sqlite } = database(t);
   seed(1, cutoff - 1);
   seed(2, cutoff);
-  assert.equal((await post(db, sample(3))).status, 204);
+  save(sqlite, sample(3));
+  assert.equal((await read(db)).total, 2);
   const ids = () => sqlite.prepare('SELECT id FROM estimates ORDER BY id').all().map(row => row.id);
   assert.deepEqual(ids(), [id(2), id(3)]);
   seed(4, cutoff - 1);
@@ -185,27 +99,26 @@ test('旧版の90日保存だけを期限切れで削除し、境界の記録は
   assert.equal((await read(db, 'id=' + id(2))).selected.created, cutoff);
 });
 
-test('期限なしを明示した入力・結果・集計は10年後の再送、別の保存、閲覧でも保持する', async t => {
+test('期限なしで保存した入力・結果・集計は10年後の閲覧でも保持する', async t => {
   const { db, sqlite } = database(t);
   const old = sample(1);
   const keep = {...sample(2), retention:'indefinite'};
   keep.input.flow.target = 1;
-  assert.equal((await post(db, old)).status, 204);
-  assert.equal((await post(db, keep)).status, 204);
-  assert.equal((await post(db, {...old, retention:'indefinite'})).status, 409);
-  assert.equal((await post(db, sample(2))).status, 409);
+  save(sqlite, old);
+  save(sqlite, keep);
   const selected = (await read(db,'id='+keep.id)).selected;
-  assert.equal(selected.retention, 'indefinite');
+  assert.deepEqual({ ...selected }, {
+    id: keep.id, created: now, version, retention: 'indefinite',
+    conditions: JSON.stringify(keep.input), result: JSON.stringify(estimate(keep.input)),
+  });
   assert.equal((await read(db,'id='+old.id)).selected.retention, '90d');
   Date.now.mock.mockImplementation(() => now + 3653*86400000);
-  assert.equal((await post(db, keep)).status, 204);
-  assert.equal((await post(db, {...sample(3), retention:'indefinite'})).status, 204);
   const history = await read(db,'target=A&id='+keep.id);
   assert.equal(history.total, 1);
   assert.deepEqual(history.selected, selected);
   assert.equal((await read(db,'id='+old.id)).selected, null);
-  assert.equal((await readEstimateInsights(db)).inputs.length, 2);
-  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM estimates').get().n, 2);
+  assert.equal((await readEstimateInsights(db)).inputs.length, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM estimates').get().n, 1);
 });
 
 test('保存月は日本時間。前月末と翌月初を分け、作業・種類・詳細・集計に共通で適用する', async t => {
@@ -215,8 +128,7 @@ test('保存月は日本時間。前月末と翌月初を分け、作業・種�
   for (const [index,created] of [first-1,first,next-1,next].entries()) {
     const body = {...sample(index+1), retention:'indefinite'};
     body.input.flow.target = 1;
-    assert.equal((await post(db, body)).status, 204);
-    sqlite.prepare('UPDATE estimates SET created=? WHERE id=?').run(created, body.id);
+    save(sqlite, body, created);
   }
   const scope = 'month=2026-12&target=A&kind=試算';
   const month = await read(db, scope+'&id='+id(2));
@@ -249,17 +161,6 @@ test('新着順で同時刻はID降順、20件ごとに区切り、別ページ�
   assert.equal(second.selected, null);
 });
 
-test('短時間に集中した新規投稿は制限し、既存の再送・1分後の保存は許可する', async t => {
-  const { db, seed } = database(t);
-  assert.equal((await post(db, sample())).status, 204);
-  for (let n = 2; n <= 60; n++) seed(n, now);
-  assert.equal((await post(db, sample(61))).status, 429);
-  assert.equal((await post(db, sample())).status, 204);
-  assert.equal((await read(db)).total, 60);
-  Date.now.mock.mockImplementation(() => now + 60000);
-  assert.equal((await post(db, sample(61))).status, 204);
-});
-
 test('共通管理画面で認証・一覧・種類・詳細・集計・保存先の障害を確認する', async t => {
   const {db, sqliteDb} = createContactFixtureDb();
   t.after(() => sqliteDb.close());
@@ -268,8 +169,8 @@ test('共通管理画面で認証・一覧・種類・詳細・集計・保存�
   const body = sample();
   body.input.flow.detail = '確認 <b>照合テスト</b>';
   body.input.flow.method = 'measured';
-  assert.equal((await post(db, body)).status, 204);
-  assert.equal((await post(db, sample(2))).status, 204);
+  save(sqliteDb, body);
+  save(sqliteDb, sample(2));
   t.mock.method(globalThis, 'fetch', fetchKeys);
   const get = async (query = '', config = env) =>
     admin({request: await signedRequest({}, {}, url + query), env:config});
@@ -323,9 +224,8 @@ test('短縮希望と負担は別に記録し、分類別集計から該当す�
     if (n !== 5) flow.target = n === 3 ? 0 : 2;
     if (n === 2) flow.method = 'measured';
     if (n === 4) flow.target = 1;
-    assert.equal((await post(db, body)).status, 204);
+    save(sqlite, body, n === 4 ? cutoff - 1 : now);
   }
-  sqlite.prepare('UPDATE estimates SET created=? WHERE id=?').run(cutoff-1, id(4));
   const summary = await readEstimateInsights(db);
   assert.equal(summary.inputs.length, 4);
   assert.equal(summary.demand.find(row => row.task === null).total, 2);
@@ -343,21 +243,18 @@ test('短縮希望と負担は別に記録し、分類別集計から該当す�
 });
 
 test('全1〜10工程で重複作業と未回答を含む全選択位置を、1保存につき1回だけ数える', async t => {
-  const {db} = database(t);
+  const {db, sqlite} = database(t);
   const tasks = ['A01','A01','B11','D06','B11','D06','D06','C02','A01','D06'];
   const expected = new Map();
   let n = 0;
   for (let length = 1; length <= tasks.length; length++) {
-    // 一分間の投稿上限とは独立に、各工程数を一分ずつずらす。
-    Date.now.mock.mockImplementation(() => now + length * 60000);
     for (let target = 0; target <= length; target++) {
       const body = sample(++n);
       body.input.jobs = tasks.slice(0,length).map(task => ({
         task, count:12, before:2, after:1,
       }));
       body.input.flow.target = target;
-      assert.equal((await post(db, body)).status, 204);
-      assert.equal((await post(db, body)).status, 204);
+      save(sqlite, body);
       const code = tasks[target-1] ?? null;
       expected.set(code, (expected.get(code) ?? 0) + 1);
     }
@@ -376,7 +273,7 @@ test('全1〜10工程で重複作業と未回答を含む全選択位置を、1�
   }
 });
 
-test('専用ローカル版の既存記録を保持し、共通管理画面で新規保存と併せて読む', async t => {
+test('専用ローカル版の既存記録を保持し、共通管理画面で新旧の保存区分を併せて読む', async t => {
   const folder = mkdtempSync(join(tmpdir(), 'local-estimate-'));
   const previous = process.env.ESTIMATE_DIR;
   const originalFetch = globalThis.fetch;
@@ -387,7 +284,7 @@ test('専用ローカル版の既存記録を保持し、共通管理画面で�
     globalThis.fetch = originalFetch;
     rmSync(folder, {recursive:true, force:true});
   });
-  const { estimateFile, openEstimates, submitEstimate, previewAdmin } = await import('./local-estimates.mjs');
+  const { estimateFile, openEstimates, previewAdmin } = await import('./local-estimates.mjs');
   const old = new DatabaseSync(estimateFile);
   old.exec('CREATE TABLE estimates (id TEXT PRIMARY KEY, created INTEGER, version INTEGER, conditions TEXT, result TEXT)');
   const row = sample();
@@ -399,17 +296,8 @@ test('専用ローカル版の既存記録を保持し、共通管理画面で�
   t.after(() => db.close());
   assert.deepEqual({...db.prepare('SELECT kind,conditions,result FROM estimates').get()}, {kind:'試算',conditions,result});
   assert.equal(db.prepare('SELECT retention FROM estimates').get().retention, '90d');
-  const { visibleEstimates } = await import('./estimate-store.mjs');
-  const req = Readable.from([Buffer.from(JSON.stringify({...sample(2),retention:'indefinite'}))]);
-  req.method = 'POST';
-  req.headers = {'content-type':'application/json'};
-  req.url = '/api/ai-estimate';
-  assert.equal(await submitEstimate(req), 204);
-  assert.equal(db.prepare('SELECT retention FROM estimates WHERE id=?').get(id(2)).retention, 'indefinite');
-  db.prepare('UPDATE estimates SET created=? WHERE id=?').run(Date.now()-365*86400000, id(2));
+  save(db, {...sample(2), retention:'indefinite'}, Date.now() - 365*86400000);
   assert.equal(visibleEstimates(db).length, 2);
-  req.method = 'GET';
-  assert.equal(await submitEstimate(req), 405);
   const url = new URL(origin + '/admin/analytics/?view=estimates');
   const page = await previewAdmin(url);
   assert.equal(page.status, 200);

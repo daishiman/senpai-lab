@@ -271,7 +271,7 @@ export const visitRegion = '明石・神戸など兵庫県'
 // 対面は選べる方法として案内し、「伺います」と約束する書き方はしない。
 export const [workplaceVisit, onlineConsultation] = site.profile.serviceAreas
 const visitRequest = 'ご希望の場所と日時をもとに、移動時間を確認して日程を調整します。'
-export const otherVisitAreas = `ほかの地域で対面をご希望の場合もご相談ください。${visitRequest}`
+export const otherVisitAreas = 'ほかの地域で対面をご希望の場合もご相談ください。'
 // 移動に時間がかかる市は主な地域に並べず、日程を調整する地域として名前を残す。
 export const arrangedVisitAreas = `伊丹市など、ここにない地域で対面をご希望の場合もご相談ください。${visitRequest}`
 
@@ -280,12 +280,21 @@ export const areasServed = site.profile.serviceAreas.flatMap(area =>
   area.places.map(place => ({ '@type': place.type, name: place.area })),
 )
 
+// 屋号。代表・サービスのどのページから見ても、同じものだと分かるようにする。
+export const brand = {
+  '@type': 'Brand',
+  '@id': canonicalUrl('/#brand'),
+  name: site.brand,
+  url: canonicalUrl('/'),
+}
+
 export const person = {
   '@type': 'Person',
   '@id': canonicalUrl('/about/profile/#person'),
   name: site.profile.name,
   alternateName: site.profile.reading,
   jobTitle: `${site.brand}代表`,
+  brand,
   url: canonicalUrl('/about/profile/'),
   image: canonicalUrl(profilePhoto.src),
   address: {

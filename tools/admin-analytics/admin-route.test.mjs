@@ -64,6 +64,7 @@ test('次の施策は現在の受信状態と古い判定保留案件の詳細�
     fixture.db.prepare("UPDATE contacts SET status='in_progress' WHERE id='c-002'").run();
     const actions=await (await get('view=actions')).text();
     assert.match(actions,/新規連絡 0件・対応中 1件/);
+    assert.match(actions,/2026-12-12〜2026-12-18（日本時間）[\s\S]*→ 受信 2件/);
     assert.match(actions,/status=in_progress">対応中の受信内容を確認する/);
     assert.doesNotMatch(actions,/status=new">新規の受信内容を確認する/);
     const filtered=await (await get('view=contacts&status=in_progress')).text();

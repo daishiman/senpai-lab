@@ -51,6 +51,8 @@ class InsightsTest(unittest.TestCase):
                 'pages': [[['/'], [visits, visits]]], 'entry': [], 'sources': [], 'events': [[['/', 'google_form_click'], [visits]]],
                 'visitor_profile': {'hours': {'status': 'ok', 'rows': [[['12'], [visits]]]}}, 'timezones': ['Asia/Tokyo']})
             write(self.history / 'daily' / label / 'overall.json', {'origin': ORIGIN, 'date': label, 'limited': False, 'rows': {'/': [visits, 1]}})
+            for scope in ('generativeAi', 'queries'):
+                write(self.history / 'daily' / label / f'{scope}.json', {'origin': ORIGIN, 'date': label, 'limited': False, 'rows': {}})
         with patch.object(knowledge, 'HISTORY', self.history):
             analysis = knowledge.analyze(ORIGIN, clean, clean)
         self.assertEqual(analysis['scopes']['ga4']['current']['sessions'], 3)
@@ -112,6 +114,7 @@ class InsightsTest(unittest.TestCase):
             write(self.history / 'daily' / day / 'overall.json', {'date': day, 'origin': ORIGIN, 'limited': False,
                                                                  'rows': {'/': [100, 4], '/articles/': [20, 1]}})
             write(self.history / 'daily' / day / 'generativeAi.json', {'date': day, 'origin': ORIGIN, 'limited': False, 'rows': {'/': [9, 1]}})
+            write(self.history / 'daily' / day / 'queries.json', {'date': day, 'origin': ORIGIN, 'limited': False, 'rows': {}})
         for offset in range(4):
             day = ga_end - timedelta(days=offset)
             write(self.history / 'daily' / day.isoformat() / 'ga4.json', {
@@ -128,7 +131,11 @@ class InsightsTest(unittest.TestCase):
         odd = (END - timedelta(days=4)).isoformat()
         write(self.history / 'daily' / odd / 'ga4.json', {'date': odd, 'origin': ORIGIN, 'totals': [], 'pages': None})
         write(self.history / 'daily' / odd / 'overall.json', 'not json')
+        knowledge.archive_ga(END - timedelta(days=2), ORIGIN, {
+            'totals': [(['20261210'], [3, 2, 1])], 'sources': [], 'entry': [], 'pages': [],
+            'events': [], 'limited': [], 'timezones': {'Asia/Tokyo'}})
         trend = insights.daily_trend(ORIGIN, END, ga_end, history=self.history)
+        self.assertIsNone(trend['views'][-5])
         self.assertEqual(len(trend['days']), 7)
         self.assertEqual(trend['days'][0], (END - timedelta(days=4)).isoformat())
         self.assertEqual(trend['days'][-1], ga_end.isoformat())
@@ -265,21 +272,21 @@ class InsightsTest(unittest.TestCase):
                                                                             'observed_rate': 0.03, 'difference': -0.02, 'views': 300})
         write(self.history / 'improvements' / '2026-11-22' / 'status.json', 'broken')
         improvements = insights.improvement_history(self.history)
-        self.assertEqual(improvements[0]['status'], 'pending')
-        self.assertIsNone(improvements[0]['effect'])
-        self.assertEqual(improvements[1]['after'], {'title': '新しい題'})
+        # 読めない記録は公開待ちの1件に数えない。
+        improvement, = improvements
+        self.assertEqual(improvement['after'], {'title': '新しい題'})
         # よくある質問の補足は、今回変えた質問の文だけを、画面にそのまま出せる文で渡す。
         write(self.history / 'improvements' / '2026-11-08' / 'status.json', {
             'status': 'updated', 'path': '/faq/', 'period_end': '2026-11-08', 'before': {'intro': '冒頭', 'faq': {'a': '元の補足', 'b': '前の補足。'}},
             'after': {'intro': '冒頭', 'faq': {'a': '元の補足', 'b': '前の補足。今回の補足。'}}})
-        supplement = insights.improvement_history(self.history)[2]
+        supplement = insights.improvement_history(self.history)[1]
         self.assertEqual((supplement['before'], supplement['after']),
                          ({'intro': '冒頭', 'faq': '前の補足。'}, {'intro': '冒頭', 'faq': '前の補足。今回の補足。'}))
         # 補足だけを足したページは、説明文など変えていない項目の改善を待たせない。
         for record in (supplement, insights.read_json(self.history / 'improvements/2026-11-08/status.json', {})):
             self.assertEqual(insights.recent_update_dates([record], date(2026, 11, 8)).get('/faq/'), {'faq': '2026-11-08'})
-        self.assertEqual(improvements[1]['ai']['checks'], {'evidence': True})
-        self.assertEqual(improvements[1]['effect']['difference'], -0.02)
+        self.assertEqual(improvement['ai']['checks'], {'evidence': True})
+        self.assertEqual(improvement['effect']['difference'], -0.02)
 
         core = insights.essence(self.root, readings)
         self.assertEqual(core['main_service'], 'AIハーネス構築')
@@ -914,6 +921,18 @@ class InsightsTest(unittest.TestCase):
         write(folder / 'status.json', {'origin': ORIGIN, 'status': 'skipped', 'path': '/services/'})
         self.assertNotIn('publication', insights.improvement_history(self.history)[0])
 
+    def test_search_evaluation_follows_verified_publication_like_page_comparison(self):
+        day = '2027-02-01'
+        write(self.history / 'improvements' / day / 'status.json', {
+            'origin': ORIGIN, 'status': 'updated', 'path': '/', 'baseline': {'scope': 'overall'},
+            'next_evaluation': '2027-03-04', 'after': {'description': '公開した説明'}})
+        write(self.history / 'search-cycle/publication' / f'{day}.json', {
+            'origin': ORIGIN, 'path': '/', 'verified_at': '2027-02-06T20:30:00+09:00'})
+        items = insights.improvement_history(self.history)
+        report = insights.page_comparisons.build(self.history, ORIGIN, self.root, items, date(2027, 3, 1), date(2027, 3, 5))
+        self.assertEqual(report['next'], '2027-03-10')
+        self.assertEqual(items[0]['next_evaluation'], report['next'])
+
     def test_improvement_history_passes_recorded_change_fields_only_when_present(self):
         """T15: 変更前・記録日時・変更前の値・変更日・AI引用の観測結果を、記録にあるときだけ管理画面へ渡す。"""
         full = self.history / 'improvements' / '2026-11-29'
@@ -976,7 +995,10 @@ process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'imp
             self.assertIn(text, changed)
         self.assertNotIn('測定予定', changed)
         self.assertNotIn('後続の更新', single)
-        self.assertIn('後続の更新が2件', overlapped)
+        # 公開待ちも含んでいた旧記録は原本に残し、画面の重なりはページ比較で判定する。
+        self.assertNotIn('後続の更新', overlapped)
+        self.assertEqual(insights.page_comparisons.saved_effect(self.history, '2026-12-08-07')['overlapping_updates'],
+                         ['2026-12-09-07', '2026-12-10-07'])
         self.assertIn('Geminiで再観測', observed)
         self.assertNotIn('第三者の回答', html)
 
@@ -1052,6 +1074,22 @@ process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'imp
         self.assertEqual(actual['pages_total'], 55)
         self.assertEqual(len(actual['pages']), 50)
         self.assertNotIn('exports', actual)
+
+    def test_bing_discovery_combines_only_current_unseen_pages(self):
+        pages = {'/': {'status': 'crawled'}, '/a/': {'status': 'unseen'}, '/b/': {'status': 'unseen'},
+                 '/c/': {'status': 'unavailable', 'last': {'status': 'unseen'}}, '/d/': {'status': 'discovered'}}
+        report = {'ai_performance': {}, 'url_info': {'pages': pages, 'checked_on': '2026-12-13'}}
+        with patch.object(insights, 'bing_webmaster_summary', return_value=report):
+            result = self.build_saved(self.history)
+            self.assertEqual(result['aio']['bing_webmaster']['url_info']['pages'], pages)
+            actions = [row for row in result['recommendations'] if row['id'] == 'bing-discovery']
+            self.assertEqual(len(actions), 1)
+            self.assertEqual(actions[0]['evidence'], ['確認日 2026-12-13', '/a/', '/b/'])
+            self.assertIn('サイトマップ', actions[0]['how'])
+            self.assertIn('IndexNow', actions[0]['how'])
+            pages.pop('/a/')
+            pages.pop('/b/')
+            self.assertNotIn('bing-discovery', [row['id'] for row in self.build_saved(self.history)['recommendations']])
 
     def test_build_first_run_saves_once_with_counts_including_today(self):
         """T17: 初回登録で、当日分を含むDB件数がJSON・Markdown・DBの内容と一致する。"""
@@ -1213,6 +1251,14 @@ process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'imp
         waiting = target({}, asked={'editorial-' + END.isoformat()})
         self.assertEqual((waiting['blocked'], waiting['recommendation']['automation']), ('asked', 'semi'))
 
+    def test_ai_adoption_waits_for_the_question_edited_on_january_second(self):
+        signal = {'scope': insights.EDITORIAL, 'path': '/services/ai-adoption/', 'question_id': None,
+                  'editorial_observed_on': '2027-01-02', 'question': '何から試す？', 'gap': '例を補う'}
+        for day in (2, 3):
+            targets = insights.improvement_targets([], [dict(signal, faq_id=key) for key in ('before-choosing', 'other')],
+                                                   [], date(2027, 1, day))
+            self.assertEqual([row['blocked'] for row in targets], ['recent', None])
+
     def test_manual_home_update_uses_existing_observation_window(self):
         end = date(2026, 12, 22)
         # 本番の更新記録は増え続けるため、待ち期間の判定は固定した記録で確かめる。
@@ -1303,6 +1349,34 @@ process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'imp
         decided.assert_called_once_with(self.history, today)
         row = next(row for row in result['recommendations'] if row['id'] == insights.recommendation_id(signal))
         self.assertEqual((row['executable'], row['automation'], row['evidence']), (True, 'auto', signal['evidence']))
+
+    def test_public_response_failures_take_priority_until_fixed(self):
+        responses = [{'key': key, 'path': label, 'status': 'fail', 'detail': 'HTTP 200'}
+                     for key, label in [('missing', '存在しないURL'), ('www', 'www'), ('pages', 'senpai-lab.pages.dev')]]
+        index = {'date': END.isoformat(), 'status': 'warning', 'registration_waiting': True, 'public_ready': True,
+                 'sitemap_registered': True, 'public_checks': [{'path': '/', 'status': 'ok', 'response_checks': responses}]}
+
+        def recommendations():
+            with patch('insights.search_visibility_summary', return_value={'index': index}), \
+                    patch('insights.system_status', return_value={'measurement_warming': True, 'configured': []}):
+                return insights.build(ORIGIN, END, {'scopes': {}, 'opportunities': [], 'traffic': []}, configured=[],
+                                      private=self.private, history=self.history, root=self.root, observation_day=END)['recommendations']
+
+        rows = recommendations()
+        self.assertEqual([row['id'] for row in rows].count('search-availability'), 1)
+        first = rows[0]
+        self.assertEqual((first['id'], first['automation']), ('search-availability', 'manual'))
+        self.assertIn('公開の不具合', first['title'])
+        for text in ('存在しないURL', 'www', 'pages.dev', 'HTTP 200'):
+            self.assertIn(text, first['why'])
+        for text in ('実装担当', '404', '本人がCloudflareの管理画面', '301', 'noindex'):
+            self.assertIn(text, first['how'])
+        for row in responses:
+            row['status'] = 'ok'
+        self.assertEqual(recommendations()[0]['title'], 'Googleの登録状況を観測する')
+        responses[0]['status'] = 'unknown'
+        index.update(status='unknown', registration_waiting=False)
+        self.assertNotIn('search-availability', [row['id'] for row in recommendations()])
 
     def test_missing_external_listing_is_recommended_until_it_is_confirmed(self):
         for listings, expected in (([{'title': '地域媒体', 'gap': '代表者名の記載を確認できない'}], True), ([], False)):

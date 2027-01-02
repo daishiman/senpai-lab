@@ -13,9 +13,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/growth'))
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
-from monitor_common import PRIVATE, JST, notify, read_json, write_json
+from monitor_common import PRIVATE, JST, moment, notify, read_json, write_json
 from open_items import DONE, latest_sync, notify_owner
-from operating_schedule import RETRY_TIMES, cycle_folder, lock_wait_seconds, due_review_hours
+from operating_schedule import RETRY_TIMES, REVIEW_TIME, cycle_folder, lock_wait_seconds, due_review_hours
 from owner_interview import list_requests
 from run import acquire, revision
 from search_cycle import refresh_progress, sync_dashboard
@@ -69,6 +69,23 @@ def record_progress(wait):
         notify_owner(HISTORY, datetime.now(JST), notify)
 
 
+def check_citations(now):
+    if (now.hour, now.minute) < REVIEW_TIME:
+        return 0
+    try:
+        import ai_citation
+        # 回答待ちの間は、ほかの収集が共通ロックを使えるようにする。
+        if ai_citation.collect(HISTORY):
+            with acquire(PRIVATE, patience()):
+                _, synced = sync_dashboard(ROOT, HISTORY, PRIVATE, ORIGIN, datetime.now(JST))
+                return int(not synced)
+    except Exception as error:
+        # 参考値の取得や同期で、公開の再開を止めない。
+        print(f'AI引用の確認に失敗しました（{type(error).__name__}）。', flush=True)
+        return 1
+    return 0
+
+
 def main():
     argparse.ArgumentParser(description=__doc__).parse_args()
     started = revision(ROOT)
@@ -84,12 +101,20 @@ def main():
                     before = path.stat().st_mtime_ns if path.is_file() else None
                     ran = resume_if_due(HISTORY, PRIVATE, ORIGIN, datetime.now(JST))
                     # 残高確認で停止した時も停止理由の保存を同期対象に含める。
-                    updated = path.is_file() and before != path.stat().st_mtime_ns
+                    saved = path.stat() if path.is_file() else None
+                    updated = saved and before != saved.st_mtime_ns
                     previous = latest_sync(HISTORY)
-                    if ran or updated or (previous.get('status') == '失敗' and previous.get('reason') != 'unset'):
+                    # 順位や引用を保存した直後に中断した回も、まとめて同期する。
+                    ranked = datetime.fromtimestamp(saved.st_mtime, JST) if saved else None
+                    cited = moment(read_json(HISTORY / 'ai-citation/latest.json', {}).get('updated_at'))
+                    synced_at = moment(previous.get('date')) if previous.get('status') == '成功' else None
+                    pending = previous.get('status') == '失敗' or any(
+                        at and (not synced_at or at > synced_at) for at in (ranked, cited))
+                    if ran or updated or (pending and previous.get('reason') != 'unset'):
                         _, synced = sync_dashboard(ROOT, HISTORY, PRIVATE, ORIGIN, datetime.now(JST))
                         codes.append(int(not synced))
                 codes.append(review(datetime.now(JST)))
+                codes.append(check_citations(datetime.now(JST)))
                 record_progress(patience())
     except BlockingIOError:
         return 75

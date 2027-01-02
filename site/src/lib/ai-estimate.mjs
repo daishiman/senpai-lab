@@ -28,7 +28,6 @@ export function tasksInGroup(group) {
 }
 
 export const subscriptions = [3000, 5000, 15000, 30000]
-export const version = 5
 
 // 各工程は全員分の延べ人分。返答を待つ時間は除外し、人の確認を導入後にも含める。
 export const quoteRoles = ['営業','営業','営業','調達','調達','積算','積算','営業','承認','営業']

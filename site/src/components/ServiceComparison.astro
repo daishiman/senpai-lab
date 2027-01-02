@@ -18,7 +18,7 @@ const rows: { label: string; values: string[]; development?: boolean }[] = [
     <tr role="row">
       <th scope="col" role="columnheader" class="comparison-label"><span class="visually-hidden">比較項目</span></th>
       {services.map(service => (
-        <th scope="col" role="columnheader" class:list={{ 'current-service': service.slug === current }}>
+        <th scope="col" role="columnheader" class:list={{ 'current-service': service.slug === current }} aria-current={service.slug === current ? 'page' : undefined}>
           {service.slug === current ? <PhraseText text={service.title} /> :
             <SiteLink class="text-link" href={servicePath(service.slug)}><PhraseText text={service.title} /> <span aria-hidden="true">→</span></SiteLink>}
         </th>
@@ -33,7 +33,7 @@ const rows: { label: string; values: string[]; development?: boolean }[] = [
           <td role="cell" class:list={{ 'current-service': services[index].slug === current }}>
             <span class="comparison-mobile-name" aria-hidden="true">{services[index].title}</span>
             {row.development && <strong class="development">{services[index].comparison!.development}</strong>}
-            <PhraseText text={value} />
+            <PhraseText text={value} sentenceBreaks />
           </td>
         ))}
       </tr>
@@ -55,7 +55,9 @@ const rows: { label: string; values: string[]; development?: boolean }[] = [
   .comparison-mobile-name { display: none; }
   @media (max-width: 767px) {
     .service-comparison, thead, tbody, tr, th, td { display: block; }
-    .comparison-label { display: none; }
+    /* 列の名前は画面から外しても、読み上げには残す。 */
+    .service-comparison { position: relative; }
+    .comparison-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     thead tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
     thead th { align-content: center; font-size: .9rem; padding: .5rem .65rem; border-bottom: 0; }
     /* 狭い列では矢印だけが次の行に落ちるため、下線でリンクを示す。 */

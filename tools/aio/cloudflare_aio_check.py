@@ -11,7 +11,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener
 
 from 公開前チェック import robots_issues
-from verify_deployed import BLOCKED_ROBOTS, NoRedirect
+from verify_deployed import NoRedirect, robots_blocked
 
 
 PUBLIC_PATHS = ("/", "/services/workflows/")
@@ -55,9 +55,9 @@ def fetch(origin, path, accept, *, read_body=True):
         return Response(response.status, mime, response.headers, raw.decode("utf-8", errors="replace"))
 
 
-def public_response_ok(response, mime):
+def public_response_ok(response, mime, origin):
     return (response.status == 200 and response.mime == mime and bool(response.body.strip())
-            and not any(BLOCKED_ROBOTS.search(value) for value in response.headers.get_all("X-Robots-Tag", [])))
+            and not robots_blocked(origin, response.headers.get_all("X-Robots-Tag", [])))
 
 
 def content_signals_ok(values):
@@ -112,20 +112,20 @@ def verify(origin, *, require_markdown=False, search=False, fetcher=fetch):
         html = fetcher(origin, path, "text/html")
         if path == "/":
             html_home = html.body
-        results.append((public_response_ok(html, "text/html"), f"{path} HTML HTTP {html.status}"))
+        results.append((public_response_ok(html, "text/html", origin), f"{path} HTML HTTP {html.status}"))
         results.append((content_signals_ok(html.headers.get_all("Content-Signal", [])),
                         f"{path} Content-Signal search・ai-inputの許可のみ"))
         markdown = fetcher(origin, path, "text/markdown")
         if markdown.mime == "text/markdown":
             vary = {value.strip().lower() for value in markdown.headers.get("Vary", "").split(",")}
-            ok = (public_response_ok(markdown, "text/markdown") and "accept" in vary
+            ok = (public_response_ok(markdown, "text/markdown", origin) and "accept" in vary
                   and content_signals_ok(markdown.headers.get_all("Content-Signal", [])))
             results.append((ok, f"{path} Markdown HTTP {markdown.status}・Vary・Content-Signal確認"))
         else:
-            ok = not require_markdown and public_response_ok(markdown, "text/html")
+            ok = not require_markdown and public_response_ok(markdown, "text/html", origin)
             results.append((ok, f"{path} Markdown未提供（HTTP {markdown.status}）"))
     robots = fetcher(origin, "/robots.txt", "text/plain")
-    results.append((public_response_ok(robots, "text/plain") and not robots_issues(robots.body, CANONICAL_ORIGIN),
+    results.append((public_response_ok(robots, "text/plain", origin) and not robots_issues(robots.body, CANONICAL_ORIGIN),
                     "robots.txt 公開範囲・管理/API除外・サイトマップ"))
     results.append((content_signals_ok(robots_content_signals(robots.body)),
                     "robots.txt Content-signal search・ai-inputの許可のみ"))
@@ -139,7 +139,7 @@ def verify(origin, *, require_markdown=False, search=False, fetcher=fetch):
         query_path = "/.well-known/search?" + urlencode({"q": "AIによる業務の仕組み化"})
         response = fetcher(origin, query_path, "text/markdown")
         private_links = any(origin + path in response.body for path in ("/admin", "/api"))
-        results.append((public_response_ok(response, "text/markdown") and not private_links,
+        results.append((public_response_ok(response, "text/markdown", origin) and not private_links,
                         f"Search for Agents 取得結果 HTTP {response.status}・非公開URL混入確認"))
     return results
 

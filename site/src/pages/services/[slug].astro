@@ -18,11 +18,12 @@ import ServiceComparison from '../../components/ServiceComparison.astro'
 import ServiceSection from '../../components/ServiceSection.astro'
 import ServiceFlow from '../../components/ServiceFlow.astro'
 import ToolPolicy from '../../components/ToolPolicy.astro'
+import CaseCards from '../../components/CaseCards.astro'
 import { articleLink, articlePath, articles } from '../../data/articles'
 import { getFaqGroup } from '../../data/faq'
 import { firstViewLimits, splitFirst } from '../../data/first-view'
 import { workPath, works } from '../../data/works'
-import { areasServed, canonicalUrl, standardFee, priceUnitLabels, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
+import { areasServed, brand, canonicalUrl, standardFee, priceUnitLabels, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
 import { sentenceSegments } from '../../lib/phrase-text'
 import type { InferGetStaticPropsType } from 'astro'
 
@@ -47,7 +48,9 @@ const examples = [
 }))
 const linkedReadings = new Set([rationaleReading, ...supportReadingSlugs, ...examples.map(example => example.readingSlug)])
 const reading = articles.filter(article => article.service === service.slug && !linkedReadings.has(article.slug))
-const cases = works.filter(item => item.services.includes(service.slug))
+// サービス一覧に載せている代表例、変化を確かめた事例の順に先に見せる。
+const casePriority = (work: (typeof works)[number]) => work.group === 'practice' && work.featuredCase ? 2 : work.details?.outcome ? 1 : 0
+const cases = works.filter(item => item.services.includes(service.slug)).sort((a, b) => casePriority(b) - casePriority(a))
 // 要点を先に見せ、残りと補足はボタンの先に置く。件数は data/first-view.ts で決める。
 const [firstScenarios, otherScenarios] = splitFirst(service.scenarios, firstViewLimits.pairs)
 const [firstCases, otherCases] = splitFirst(cases, firstViewLimits.items)
@@ -77,7 +80,7 @@ const entity = {
   description,
   url: canonicalUrl(servicePath(service.slug)),
   areaServed: areasServed,
-  brand: { '@type': 'Brand', name: site.brand, url: canonicalUrl('/') },
+  brand,
   provider: serviceProvider,
   availableChannel: { '@type': 'ServiceChannel', serviceUrl: canonicalUrl('/contact/') },
   audience: { '@type': 'BusinessAudience', audienceType: '企業・事業者' },
@@ -191,13 +194,7 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
         <ServiceSection id="cases" title="実践例・活動">
           {service.slug === 'workflows' && <p><SiteLink class="text-link" href="/works/practice/#own-tools">自社で開発・活用している業務アプリ・資料作成・AIスキルなどの仕組み一覧 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>}
           {[firstCases, otherCases].map((items, part) => {
-            const list = <div class="case-list">
-              {items.map(item => <article class="service-case">
-                <p class="eyebrow">{item.category}</p>
-                <h3><SiteLink class="text-link" href={workPath(item)}><PhraseText text={item.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-                {(item.description ?? item.details?.context) && <p><PhraseText text={sentenceSegments(item.description ?? item.details?.context ?? '')[0]} /></p>}
-              </article>)}
-            </div>
+            const list = <CaseCards works={items} labelBy="category" />
             return !part ? list : items.length > 0 && <MoreFold label={`ほかの実践例も見る（${items.length}件）`}>{list}</MoreFold>
           })}
         </ServiceSection>
@@ -218,7 +215,7 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
             <p><PhraseText text={site.operationSupport.available} /></p>
             <p>月額の目安は<strong><KeyNumber kind="price" value={site.operationSupport.amount} unit="円" />（税抜）</strong>です。</p>
             <details class="price-conditions" data-motion-disclosure>
-              <summary>運用支援に含まれる内容・別料金・終了の条件</summary>
+              <summary><PhraseText text="運用支援に含まれる内容・別料金・終了の条件" /></summary>
               <p><PhraseText text={site.operationSupport.cycle} /></p>
               <ul>
                 <li><PhraseText text={site.operationSupport.included} /></li>
@@ -238,8 +235,8 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
       </ServiceSection>
       {faq && <FaqSection group={faq} title="よくある質問" serviceLayout />}
       <ServiceSection id="related" title="関連するサービス">
-        <ul class="related-services">
-          {relatedServices.map(item => <li><SiteLink href={servicePath(item.slug)}><strong><PhraseText text={item.title} /></strong><span class="motion-arrow" aria-hidden="true">→</span></SiteLink><p><PhraseText text={item.guideDescription} /></p></li>)}
+        <ul class="topic-list">
+          {relatedServices.map(item => <li><h3><SiteLink class="text-link title-link" href={servicePath(item.slug)}><PhraseText text={item.title} arrow="→" /></SiteLink></h3><p><PhraseText text={item.guideDescription} /></p></li>)}
         </ul>
         {reading.length > 0 && <details class="related-sources" data-motion-disclosure>
           <summary>関連する読みもの</summary>
@@ -305,15 +302,14 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
     .scenarios > li:nth-child(n + 5):last-child:nth-child(odd) { grid-column: 1 / -1; max-width: none; padding-inline-end: max(1rem, calc(100% - 40em - 1rem)); }
   }
   .support-principle { font-weight: 600; }
-  .support-items, .related-services { list-style: none; padding: 0; margin: 0; }
-  .support-items li, .related-services li { margin: 0; border-top: var(--row-rule); padding-block: var(--space-group); }
+  .support-items { list-style: none; padding: 0; margin: 0; }
+  .support-items li { margin: 0; border-top: var(--row-rule); padding-block: var(--space-group); }
   .support-items li { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr)); align-items: baseline; gap: .3rem 1rem; }
   .support-items h3 { font-size: var(--type-h4); }
   .support-items li p { margin: 0; }
   .reason-list { padding-inline-start: 1.25rem; margin-block: 0 .7rem; }
-  .support-items li:last-child, .related-services li:last-child { border-bottom: var(--row-rule); }
-  .support-items p, .related-services p { margin: .25rem 0 0; color: var(--muted); }
-  .related-services a { display: flex; justify-content: space-between; align-items: center; gap: .75rem; min-height: 44px; }
+  .support-items li:last-child { border-bottom: var(--row-rule); }
+  .support-items p { margin: .25rem 0 0; color: var(--muted); }
   .example-context { margin: 1.15rem 0 0; color: var(--muted); }
   .example-next { max-width: 38rem; margin: .35rem 0 1.1rem; padding-inline: 1rem; color: var(--muted); font-size: var(--type-small); }
   .example { max-width: 46rem; margin: .65rem 0 0; padding-block: .55rem; background: var(--surface-alt); }
@@ -327,8 +323,4 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
   .handover-items li::marker { color: var(--accent); }
   .case-list { padding: 0; margin: 0; list-style: none; }
   .case-list li { margin: 0; }
-  .service-case { border-top: var(--row-rule); padding-block: var(--space-group); }
-  .service-case:last-child { border-bottom: var(--row-rule); }
-  .service-case p { margin: .4rem 0; }
-  .service-case .eyebrow { margin: 0 0 .35rem; }
 </style>

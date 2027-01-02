@@ -1,9 +1,12 @@
 from datetime import date, datetime, timezone
+from email.message import Message
+from http.client import IncompleteRead
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
 
 import search_visibility as visibility
 
@@ -27,6 +30,67 @@ class SearchVisibilityTest(unittest.TestCase):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.history = Path(self.temp.name)
+        opener = self.enterContext(patch.object(visibility, 'build_opener'))
+        self.open = opener.return_value.open
+        self.open.side_effect = OSError('offline')
+
+    def test_profile_checks_include_old_records_without_adding_problems(self):
+        presence = {'name': True, 'brand': False, 'link': False}
+        row = {'label': '掲載先', 'url': 'https://media.example/', 'status': 'matched'}
+        old = {**row, 'url': 'https://other.example/', 'detail': '以前の結果'}
+        now = {**row, 'presence': presence, 'detail': '記載を確認'}
+        put(self.history / 'external-profiles' / f'{TODAY}.json', {
+            'origin': ORIGIN, 'date': TODAY.isoformat(), 'items': [now, old]})
+        result = visibility.summary(self.history, ORIGIN, TODAY)
+        self.assertEqual(result['external_profiles'], [])
+        self.assertEqual(result['profile_checks']['items'], [
+            {**row, 'presence': presence}, {**row, 'url': old['url'], 'presence': None}])
+
+    def test_direct_responses_check_missing_path_and_aliases_without_following(self):
+        def redirect(code, location):
+            return HTTPError(ORIGIN, code, '', {'Location': location}, None)
+
+        def page(*robots, code=200):
+            headers = Message()
+            for value in robots:
+                headers['X-Robots-Tag'] = value
+            response = MagicMock(status=code, headers=headers)
+            response.__enter__.return_value = response
+            return response
+
+        def hidden(code, location):
+            return HTTPError(ORIGIN, code, '', {'Location': location, 'X-Robots-Tag': 'noindex'}, None)
+
+        for missing, www, pages, expected in [
+            (404, redirect(301, ORIGIN + '/'), page('follow', 'NoIndex, nofollow'), ['ok']*3),
+            (410, redirect(308, ORIGIN), redirect(302, ORIGIN), ['ok', 'ok', 'fail']),
+            (404, redirect(301, ORIGIN + '/services/'), redirect(301, ORIGIN + '/?from=pages'), ['ok', 'fail', 'fail']),
+            (404, redirect(301, ORIGIN), page('bingbot: noindex'), ['ok', 'ok', 'fail']),
+            (404, redirect(301, ORIGIN), page('Googlebot: nofollow, noindex'), ['ok']*3),
+            # noindexが付いていても、別サイトへの転送・一時的な転送・障害は正常にしない。
+            (404, redirect(301, ORIGIN), hidden(302, 'http://other.test/'), ['ok', 'ok', 'fail']),
+            (404, redirect(301, ORIGIN), hidden(301, ORIGIN + '/'), ['ok']*3),
+            (404, redirect(301, ORIGIN), page('noindex', code=503), ['ok', 'ok', 'unknown']),
+            # 値をコロンでつなぐ指定を、クローラー名と取り違えない。
+            (404, redirect(301, ORIGIN), page('noindex, max-snippet:0'), ['ok']*3),
+            (404, redirect(301, ORIGIN), page('max-snippet: 0, noindex'), ['ok']*3),
+            (404, redirect(301, ORIGIN), page('none'), ['ok']*3),
+            (404, redirect(301, ORIGIN), page('max-image-preview: none'), ['ok', 'ok', 'fail']),
+            (200, page(), page('nosnippet'), ['fail']*3),
+            (200, redirect(301, ORIGIN + '.invalid/'), page(), ['fail']*3),
+            (404, redirect(302, ORIGIN), redirect(308, ORIGIN), ['ok', 'fail', 'ok']),
+            (None, TimeoutError(), OSError(), ['unknown']*3),
+        ]:
+            with self.subTest(missing=missing, www=www, pages=pages):
+                first = page() if missing == 200 else HTTPError(ORIGIN, missing, '', {}, None) if missing else OSError()
+                self.open.side_effect = [first, www, pages]
+                rows = visibility.inspect_responses(ORIGIN)
+                self.assertEqual([row['status'] for row in rows], expected)
+                self.assertIsInstance(visibility.build_opener.call_args.args[0], visibility.NoRedirect)
+                urls = [call.args[0].full_url for call in self.open.call_args_list[-3:]]
+                self.assertTrue(urls[0].startswith(ORIGIN + '/'))
+                self.assertNotEqual(urls[0], ORIGIN + '/')
+                self.assertEqual(urls[1:], ['https://www.senpai-lab.com/', 'https://senpai-lab.pages.dev/'])
 
     def test_public_checks_verify_independent_requirements(self):
         good = [(f'<title>senpai-lab</title><link rel="canonical" href="{ORIGIN}/">'.encode(), 'text/html', []),
@@ -76,7 +140,46 @@ class SearchVisibilityTest(unittest.TestCase):
                 patch.object(visibility, 'read_response', side_effect=ValueError('HTTP 403')):
             checks = visibility.inspect_public(ORIGIN, ['/'])
         self.assertEqual(checks[0]['favicon']['status'], 'fail')
+        self.assertEqual([row['status'] for row in checks[0]['response_checks']], ['unknown']*3)
         self.assertEqual(visibility.confirmed_public_urls(checks, ORIGIN), {ORIGIN + '/'})
+
+    def test_same_day_response_changes_keep_registration_and_ready_date(self):
+        home = ORIGIN + '/'
+        new = ORIGIN + '/new/'
+        public = public_ok(home, new)
+        checks = [{'url': home, 'verdict': 'PASS', 'google_canonical': home},
+                  {'url': new, 'verdict': 'NEUTRAL', 'coverage': '検出 - インデックス未登録'}]
+        previous = {'origin': ORIGIN, 'date': TODAY.isoformat(), 'checked_at': NOW.isoformat(),
+                    'public_checks': public, 'checks': checks, 'total': 2, 'judged_count': 2, 'sitemap_registered': True}
+        put(self.history/'search-visibility/old.json', previous)
+        with patch.object(visibility, 'required_routes', return_value={'/', '/new/'}), \
+                patch.object(visibility, 'inspect_public', return_value=public), \
+                patch.dict('os.environ', {'ANALYTICS_ACCESS_TOKEN': 'fixture'}), \
+                patch.object(visibility, 'inspect_index', return_value=(checks, True)) as inspect:
+            for hour, state in [(11, 'fail'), (12, 'ok')]:
+                public[0]['response_checks'] = [{'key': 'www', 'status': state}]
+                visibility.capture(self.history, ORIGIN, home, NOW.replace(hour=hour))
+                index = visibility.summary(self.history, ORIGIN, TODAY)['index']
+                self.assertEqual(index['public_checks'], public)
+                self.assertTrue(index['public_ready'])
+                self.assertTrue(index['registration_waiting'])
+                self.assertEqual(index['ready_since'], {home: NOW.isoformat()})
+            visibility.capture(self.history, ORIGIN, home, NOW.replace(hour=13))
+            self.assertEqual(inspect.call_count, 2)
+
+    def test_response_warning_is_visible_even_when_all_pages_are_indexed(self):
+        home = ORIGIN + '/'
+        public = public_ok(home)
+        checks = [{'url': home, 'verdict': 'PASS', 'google_canonical': home}]
+        with patch.object(visibility, 'required_routes', return_value={'/'}), \
+                patch.object(visibility, 'inspect_public', return_value=public), \
+                patch.dict('os.environ', {'ANALYTICS_ACCESS_TOKEN': 'fixture'}), \
+                patch.object(visibility, 'inspect_index', return_value=(checks, True)):
+            for state, expected in [('fail', 'warning'), ('unknown', 'unknown'), ('ok', 'ok')]:
+                public[0]['response_checks'] = [{'key': 'missing', 'status': state}]
+                result = visibility.capture(self.history, ORIGIN, home, NOW)
+                self.assertEqual((result['status'], result['indexed_count']), (expected, 1))
+                self.assertEqual(visibility.confirmed_public_urls(result['public_checks'], ORIGIN), {home})
 
     def test_url_inspection_preserves_unknown_and_sitemap_status(self):
         def inspect(payload):
@@ -91,6 +194,13 @@ class SearchVisibilityTest(unittest.TestCase):
         self.assertIsNone(visibility.inspect_index(ORIGIN, 'site', ['/'], inspect, lambda: None)[1])
         self.assertIsNone(visibility.inspect_index(ORIGIN, 'site', ['/'], lambda _: {'inspectionResult':{'indexStatusResult':{}}}, lambda: {})[0][0]['verdict'])
 
+        def interrupted():
+            raise IncompleteRead(b'{"result":', 90)
+        checks, registered = visibility.inspect_index(ORIGIN, 'site', ['/', '/new/'],
+            lambda payload: inspect(payload) if payload['inspectionUrl'] == ORIGIN + '/' else interrupted(), interrupted)
+        self.assertEqual([row['verdict'] for row in checks], ['PASS', None])
+        self.assertIsNone(registered)
+
     def test_new_public_routes_are_discovered_without_local_registration(self):
         home = (f'<title>senpai-lab</title><link rel="canonical" href="{ORIGIN}/">'.encode(), 'text/html', [])
         robots = (f'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nContent-signal: search=yes, ai-input=yes\nSitemap: {ORIGIN}/sitemap.xml'.encode(), 'text/plain', [])
@@ -100,6 +210,7 @@ class SearchVisibilityTest(unittest.TestCase):
 
         routes = ['/', '/new-page/', '/articles/new-reading/']
         urls = [ORIGIN + route for route in routes]
+        self.enterContext(patch.object(visibility, 'inspect_responses', return_value=[{'status': 'ok'}]*3))
         with patch.object(visibility, 'fetch', side_effect=[home, robots, sitemap(*urls)]):
             public = visibility.inspect_public(ORIGIN, {'/'})
         self.assertEqual(public[-1]['status'], 'ok')
@@ -117,16 +228,22 @@ class SearchVisibilityTest(unittest.TestCase):
             return [{'url': origin + route, 'verdict': 'PASS'} for route in sorted(routes)], True
 
         with patch.object(visibility, 'required_routes', return_value={'/'}), \
-                patch.object(visibility, 'inspect_public', side_effect=[public[:2] + [{**public[-1], 'published_urls': [urls[0]]}], public, public]), \
+                patch.object(visibility, 'inspect_public', side_effect=[public[:2] + [{**public[-1], 'published_urls': [urls[0]]}], public, public, public]), \
                 patch.dict('os.environ', {'ANALYTICS_ACCESS_TOKEN': 'fixture'}), \
                 patch.object(visibility, 'inspect_index', side_effect=inspected) as inspect:
             first = visibility.capture(self.history, ORIGIN, 'sc-domain:senpai-lab.com', NOW)
             self.assertEqual(first['total'], 1)
             newer = visibility.capture(self.history, ORIGIN, 'sc-domain:senpai-lab.com', NOW)
             self.assertEqual((newer['status'], newer['total']), ('ok', 3))
+            self.assertIn('Google登録 3/3件', newer['detail'])
             self.assertEqual({row['url'] for row in newer['checks']}, set(urls))
             self.assertEqual(visibility.capture(self.history, ORIGIN, 'sc-domain:senpai-lab.com', NOW), newer)
             self.assertEqual(inspect.call_count, 2)
+            # 新設ページだけ判定が取れない日は、既存ページだけで全件登録に見せない。
+            checks = [*newer['checks'][:2], dict(newer['checks'][2], verdict=None)]
+            inspect.side_effect = [(checks, True)]
+            partial = visibility.capture(self.history, ORIGIN, ORIGIN+'/', NOW.replace(day=20))
+            self.assertEqual((partial['status'], partial['detail']), ('unknown', 'Google登録 2件・判定未取得 1件・検査対象 3ページ'))
 
     def test_capture_unknown_is_distinct_from_zero_and_success_is_cached(self):
         all_ok = [{'path': '/', 'status': 'ok', 'detail': 'ok'}]
@@ -150,14 +267,26 @@ class SearchVisibilityTest(unittest.TestCase):
 
     def test_observation_date_is_independent_of_delayed_search_metrics(self):
         put(self.history/'search-visibility/2026-12-18.json', {'date':'2026-12-18','origin':ORIGIN,'total':1,'checks':[{'verdict':'NEUTRAL'}]})
-        put(self.history/'search-visibility/2026-12-19.json', {'date':'2026-12-19','origin':ORIGIN,'total':2,'checks':[{'verdict':'PASS'},{'verdict':None}]})
+        put(self.history/'search-visibility/2026-12-19.json', {'date':'2026-12-19','origin':ORIGIN,'total':2,
+            'checks':[{'verdict':'PASS'},{'verdict':None}],'detail':'Google登録 1/1件・検査対象 2ページ'})
         put(self.history/'search-visibility/2026-12-20.json', {'date':'2026-12-20','origin':ORIGIN,'total':3})
         put(self.history/'search-visibility/wrong.json', {'date':'2026-12-19','origin':'https://other.example'})
         put(self.history/'search-visibility/findings/new.json', {'origin':ORIGIN,'date':TODAY.isoformat(),'items':[]})
         result = visibility.summary(self.history,ORIGIN,TODAY)
         self.assertEqual((result['index']['indexed_count'], result['index']['judged_count']), (1,1))
+        self.assertIn('判定未取得 1件', result['index']['detail'])
         self.assertEqual(result['findings']['date'],TODAY.isoformat())
         self.assertEqual(visibility.summary(self.history,'https://other.com',TODAY)['index'],{})
+
+    def test_unreadable_checks_leave_the_target_count_intact(self):
+        home = ORIGIN+'/'
+        passed = {'url':home,'verdict':'PASS','google_canonical':home}
+        put(self.history/'search-visibility/today.json', dict(origin=ORIGIN,date=TODAY.isoformat(),status='ok',
+            public_checks=public_ok(home,ORIGIN+'/new/'),total=2,checks=[passed,None],detail='Google登録 2/2件'))
+        index=visibility.summary(self.history,ORIGIN,TODAY)['index']
+        self.assertEqual((index['checks'],index['indexed_count'],index['judged_count'],index['total']),([passed],1,1,2))
+        self.assertEqual(index['status'],'unknown')
+        self.assertNotIn('2/2',index['detail'])
 
     def test_already_indexed_page_stays_ready_when_other_pages_are_pending(self):
         url = ORIGIN+'/services/training/'

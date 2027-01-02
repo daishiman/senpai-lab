@@ -16,13 +16,14 @@ from tempfile import NamedTemporaryFile
 
 import sys
 
-from knowledge import HISTORY, ROOT, form_tracking_start, save
+from knowledge import HISTORY, ROOT, form_tracking_start, ga_total, save, settled_search
 from monitor_common import JST, due_time, read_json
 import article_queue
 import daily_top_pages
 from daily_top_pages import EDITORIAL, REREVIEW
 import search_memory
 import official_signals
+import page_comparisons
 import open_items
 import owner_interview
 from release import publication, reading_publication, unpublished_paths
@@ -38,6 +39,7 @@ from measurement_policy import ga4_comparison_start
 
 sys.path.insert(0, str(ROOT / 'tools/analytics'))
 from bing_webmaster import load_summary as bing_webmaster_summary
+from bing_pages import discovery_candidate
 from hourly_measurements import read_summary as hourly_summary
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
@@ -89,21 +91,20 @@ def ga_day(report, label):
     """日別セッション・閲覧・アクティブ利用者・新規利用者。"""
     if report is None:
         return None, None, None, None
-    day_key = label.replace('-', '')
     limited = report.get('limited', [])
     if not isinstance(limited, (list, tuple, set)):
         limited = ['date', 'pagePath'] if limited else []
     sessions = active_users = new_users = views = None
     if 'date' not in limited:
         try:
-            total = next((metrics for key, metrics in report.get('totals', []) if key[0] == day_key), None)
+            total = ga_total(report, label)
             if total:
                 sessions = total[0]
                 active_users = total[1] if len(total) > 1 else None
                 new_users = total[2] if len(total) > 2 else None
         except (KeyError, TypeError, IndexError, AttributeError):
             pass
-    if 'pagePath' not in limited:
+    if 'pagePath' not in limited and (sessions is not None or report.get('pages')):
         try:
             views = sum(metrics[0] for _, metrics in report['pages'])
         except (KeyError, TypeError, IndexError, AttributeError):
@@ -133,13 +134,10 @@ def audience_day(report, key, categories):
 
 
 def search_day(report):
-    rows = report.get('rows') if report else None
-    if not isinstance(rows, dict):
+    if not report:
         return None, None
-    try:
-        return sum(values[0] for values in rows.values()), sum(values[1] for values in rows.values())
-    except (TypeError, IndexError):
-        return None, None
+    rows = report['rows'].values()
+    return sum(values[0] for values in rows), sum(values[1] for values in rows)
 
 
 def _saved_daily_dates(origin, history):
@@ -168,6 +166,7 @@ def daily_trend(origin, end, ga_end=None, days=None, history=HISTORY):
     devices = {key: [] for key in ('desktop', 'mobile', 'tablet', 'other')}
     user_segments = {key: [] for key in ('new', 'returning', '(not set)')}
     comparison_start = ga4_comparison_start(history, origin)
+    search = settled_search(history, origin, end)
     for label in labels:
         folder = history / 'daily' / label
         ga = valid_day(read_json(folder / 'ga4.json'), origin, label) if label <= ga_end.isoformat() and (not comparison_start or label >= comparison_start.isoformat()) else None
@@ -180,11 +179,9 @@ def daily_trend(origin, end, ga_end=None, days=None, history=HISTORY):
             devices[key].append(device_values[key])
         for key in user_segments:
             user_segments[key].append(segment_values[key])
+        reports = search(date.fromisoformat(label)) if label <= end.isoformat() else {}
         for prefix, scope in (('', 'overall'), ('ai_', 'generativeAi')):
-            report = valid_day(read_json(folder / f'{scope}.json'), origin, label) if label <= end.isoformat() else None
-            if report and report.get('limited'):
-                report = None
-            impressions, clicks = search_day(report)
+            impressions, clicks = search_day(reports.get(scope))
             series[prefix + 'impressions'].append(impressions)
             series[prefix + 'clicks'].append(clicks)
     return {'days': labels, 'ga_end': ga_end.isoformat(), 'search_end': end.isoformat(),
@@ -325,17 +322,28 @@ def _changed_copy(status):
     return before, after
 
 
-def improvement_history(history, limit=None):
+def next_evaluation(proof, source, scheduled):
+    """検索の測定予定は、公開を確認できたらページ比較の集計日に合わせる。"""
+    if proof and proof.get('verified_at') and page_comparisons.searched(source):
+        return official_signals.evaluation_date(proof['verified_at'])
+    return scheduled
+
+
+def improvement_history(history, limit=None, records=None):
     result = []
-    for file in sorted((file for file in (history / 'improvements').glob('*/status.json')
-                        if re.fullmatch(r'\d{4}-\d{2}-\d{2}(?:-\d{2})?', file.parent.name)), reverse=True)[:limit]:
-        status = read_json(file, {}) or {}
-        effects = sorted((history / 'effects' / file.parent.name).glob('*.json'))
-        effect = read_json(effects[-1], None) if effects else None
-        proposal = read_json(file.parent / 'draft' / 'result.json', {}) or {}
-        review = read_json(file.parent / 'review' / 'result.json', {}) or {}
+    if records is None:
+        records = open_items.improvement_records(history)
+    for name, status in reversed(records.items()):
+        if not status or not re.fullmatch(r'\d{4}-\d{2}-\d{2}(?:-\d{2})?', name):
+            continue
+        if len(result) == limit:
+            break
+        folder = history / 'improvements' / name
+        effect = page_comparisons.saved_effect(history, name)
+        proposal = read_json(folder / 'draft' / 'result.json', {})
+        review = read_json(folder / 'review' / 'result.json', {})
         before, after = _changed_copy(status)
-        row = {'period_end': file.parent.name[:10], **({'cycle_id': file.parent.name, 'slot': int(file.parent.name[-2:])} if len(file.parent.name) > 10 else {}), 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''),
+        row = {'period_end': name[:10], **({'cycle_id': name, 'slot': int(name[-2:])} if len(name) > 10 else {}), 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''),
                'path': status.get('path'), 'next_evaluation': status.get('next_evaluation'),
                **({'owner_wait': True} if status.get('status') == 'pending'
                   and status.get('pending_reason') == owner_interview.OWNER_CONFIRMATION else {}),
@@ -351,16 +359,18 @@ def improvement_history(history, limit=None):
             row['before'] = before
         if isinstance(row.get('baseline'), dict):
             row['baseline'] = _baseline_record(row['baseline'])
-        if state := publication(history, file.parent.name, status):
+        if state := publication(history, name, status):
             row['publication'] = state
+            row['next_evaluation'] = next_evaluation(state, row['effect'] or row.get('baseline'), row['next_evaluation'])
         result.append(row)
     return result
 
 
 RECORDED_CHANGE_KEYS = ('before', 'before_display', 'place', 'recorded_at', 'baseline')
-EFFECT_KEYS = ('scope', 'baseline_rate', 'observed_rate', 'difference', 'views', 'observation_end', 'recommendation_id', 'overlapping_updates')
+# 旧記録の overlapping_updates は公開待ちも含むため、画面ではページ比較の判定を使う。
+EFFECT_KEYS = ('scope', 'baseline_rate', 'observed_rate', 'difference', 'views', 'observation_end', 'recommendation_id')
 # 公開前後28日を直接比べた記録だけが持つ項目。
-OPTIONAL_EFFECT_KEYS = ('change_date', 'status', 'reason', 'baseline_views', 'baseline_days', 'observed_days')
+OPTIONAL_EFFECT_KEYS = ('change_date', 'status', 'reason', 'reference', 'baseline_views', 'baseline_days', 'observed_days')
 OBSERVED_KEYS = ('target_cited', 'provider', 'official_hit')
 
 
@@ -665,6 +675,8 @@ def improvement_targets(opportunities, signals, records, end, *, unpublished=(),
         target = {'id': recommendation['id'], 'scope': scope, 'path': path,
                   'change': change, 'executable': blocked is None, 'blocked': blocked, 'waiting_fields': sorted(waiting)}
         recommendation.update({key: target[key] for key in ('scope', 'path', 'change', 'executable', 'blocked')})
+        if source.get('rank_review'):
+            recommendation['rank_review'] = True
         if blocked == 'recent':
             until = date.fromisoformat(min(waiting[field] for field in fields)) + timedelta(days=RECENT_UPDATE_DAYS + 1)
             recommendation['waiting'] = {'until': until.isoformat(), 'reason': recommendation['how']}
@@ -859,7 +871,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
             row = item(f'evaluate-{record.get("cycle_id", record["period_end"])}', 'evaluation', f'{record["path"]} の改善効果を確かめる',
                        f'{record["period_end"]}の改善が効果の確認日を過ぎましたが、{why}', how, metric,
                        [f'評価予定 {record["next_evaluation"]}'], impact=0.5, confidence=0.8, urgency=0.9, effort='small', automation='auto')
-        elif state == 'verified' and effect and isinstance(effect.get('difference'), (int, float)) and effect['difference'] < 0:
+        elif state == 'verified' and effect and not effect.get('reference') and isinstance(effect.get('difference'), (int, float)) and effect['difference'] < 0:
             row = item(f'revisit-{record.get("cycle_id", record["period_end"])}', 'evaluation', f'{record["path"]} の改善を見直す',
                        f'改善後のクリック率が{effect["baseline_rate"]:.1%}から{effect["observed_rate"]:.1%}に下がりました。',
                        '変更前の表示に戻すか、別の仮説で1件だけ再提案します。', '改善前後のクリック率',
@@ -1231,7 +1243,9 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     interviews = [{key: row.get(key) for key in ('id', 'kind', 'target', 'purpose', 'questions', 'status', 'created_at')}
                   for row in list_requests(history) if row.get('status') == 'pending']
     readings = reading_history(history, root)
-    improvements = improvement_history(history)
+    records = open_items.improvement_records(history)
+    improvements = improvement_history(history, records=records)
+    changes = page_comparisons.build(history, origin, root, improvements, end, day, records=records)
     status = system_status(history, private, configured, analysis, today=day)
     monitoring = monitor_timeline(history)
     cloudflare = cloudflare_observation(history)
@@ -1243,6 +1257,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end,
                                 collection_due(datetime.now(JST)), owner_weeks=owner_weeks)
     candidate_rows.extend(visitor_candidates(profile, configured))
+    if discovery := discovery_candidate(bing.get('url_info', {}), item):
+        candidate_rows.append(discovery)
     operator_actions = operator_action_history(history, limit=None)
     wait_for_engagement_data(candidate_rows, operator_actions, analysis.get('scopes', {}).get('ga4', {}), day)
     if regional_reach := regional_reach_candidate(operator_actions):
@@ -1259,7 +1275,21 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    '公開後の同条件の表示回数・クリック・AI公式URL掲載率・相談導線を照合します。確認した日数や標本数も記録し、記事の更新頻度を判断します。',
                                    '公開後の検索・引用・相談の推移', [f'開始日 {schedule["start"]}', f'評価予定日 {review}'],
                                    impact=0.6, confidence=0.8, urgency=0.7, effort='small', automation='semi'))
-    if index.get('status') == 'warning':
+    failures = [check for row in index.get('public_checks', []) for check in row.get('response_checks', [])
+                if check.get('status') == 'fail']
+    if failures:
+        fixes = {
+            'missing': '実装担当が存在しないURLで404か410を返すように直します。',
+            'www': '本人がCloudflareの管理画面でwwwから正規ホストへの301か308の転送を設定します。',
+            'pages': '実装担当がpages.devにX-Robots-Tagのnoindexか転送を設定します。',
+        }
+        evidence = [f'{row["path"]} は {row["detail"]}' for row in failures]
+        candidate_rows.append(item('search-availability', 'search', '公開の不具合を直す',
+                                   '。'.join(evidence) + '。', ''.join(fixes[row['key']] for row in failures),
+                                   '日次の公開点検で該当項目がすべて正常', [f'観測日 {index["date"]}', *evidence],
+                                   impact=1, confidence=1, urgency=1, effort='medium', automation='manual',
+                                   review_basis=evidence))
+    elif index.get('status') == 'warning':
         public_ready = index.get('public_ready') is True and index.get('sitemap_registered') is True
         registration_wait = public_ready and status.get('measurement_warming') and index.get('registration_waiting') is True
         candidate_rows.append(item('search-availability', 'search', 'Googleの登録状況を観測する' if registration_wait else 'Googleの未登録URLの状態を確認する' if public_ready else '公式サイトの公開・検索登録を整える',
@@ -1328,6 +1358,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     memory = search_memory.collect(history, origin, day, end, root, improvements)
     memory['pages'] = search_memory.coverage(history, origin, day, index)
     result['search_memory'] = memory
+    result['page_changes'] = changes
     # 記録の対象は地域の登録語のみ。AIの原稿作成用データとは分ける。
     result['regional_routes'] = official_signals.latest(history, day).get('regional_routes', [])
     return persist(history, end, origin, result)

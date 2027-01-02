@@ -1,0 +1,30 @@
+---
+// 実績・実践例の一覧。1件の見せ方（分類・題名・要点の表）は、どのページでもここだけで決める。
+import FactList from './FactList.astro'
+import PhraseText from './PhraseText.astro'
+import SiteLink from './SiteLink.astro'
+import { practiceLabels, workPath, type Work } from '../data/works'
+import { sentenceSegments } from '../lib/phrase-text'
+
+interface Props {
+  works: readonly Work[]
+  /** 題名の上の分類。複数の支援の事例が並ぶページでは「企業への支援」などの種別、1つの支援のページでは具体的な分類名にする。 */
+  labelBy: 'kind' | 'category'
+  /** 一覧の読み上げ名。直前の見出しだけでは、何の一覧か伝わらない場所で付ける。 */
+  label?: string
+}
+const { works, labelBy, label } = Astro.props
+const caseLabel = (work: Work) => labelBy === 'kind' && work.practiceKind ? practiceLabels[work.practiceKind] : work.category
+---
+
+<ul class="fact-cards" aria-label={label}>
+  {works.map(work => (
+    <li class="fact-card">
+      <div>
+        <p class="eyebrow">{caseLabel(work)}</p>
+        <h3><SiteLink class="text-link title-link" href={workPath(work)}><PhraseText text={work.title} arrow="→" /></SiteLink></h3>
+      </div>
+      {work.brief ? <FactList rows={work.brief} /> : <p><PhraseText text={sentenceSegments(work.description ?? work.details?.context ?? '')[0]} /></p>}
+    </li>
+  ))}
+</ul>

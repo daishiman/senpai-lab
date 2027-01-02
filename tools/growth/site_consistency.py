@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "monitoring"))
 
-from public_checks import MAX_ROUTES, Page, fetch, public_sitemap_routes, required_routes, sitemap_urls
+from public_checks import Page, fetch, published_paths, required_routes
 
 INSTRUCTION = (
     'site_pagesの全ページを候補と意味で照合する。各URLについて候補の主張・条件と既存の該当記述、'
@@ -57,31 +57,37 @@ class TextPage(Page):
 
 
 def routes(origin, reader=fetch):
-    body, mime, _ = reader(origin + '/sitemap.xml')
-    if mime not in {'application/xml', 'text/xml'}:
-        raise ValueError('整合性検証用のサイトマップを取得できません')
-    paths = public_sitemap_routes(sitemap_urls(body), origin)
-    if len(paths) > MAX_ROUTES or not required_routes() <= paths:
+    paths = published_paths(origin, reader)
+    if not required_routes() <= paths:
         raise ValueError('整合性検証の公開ページに不足があります')
     return sorted(paths)
 
 
-def capture(origin, reader=fetch):
+def capture(origin, reader=fetch, *, sources=None):
     def read(path):
         body, mime, _ = reader(origin + path)
         if mime != 'text/html':
             raise ValueError(f'{path} の公開本文を取得できません')
-        page = TextPage(body.decode('utf-8'))
+        html = body.decode('utf-8')
+        page = TextPage(html)
         if not page.main_text or not page.titles:
             raise ValueError(f'{path} の公開本文またはタイトルが空です')
+        if sources is not None:
+            sources[path] = (html, page.titles, page.descriptions)
         return path, {
             'title': page.titles, 'description': page.descriptions,
             'text': page.blocks, 'structured_data': page.entities,
             'social': page.social,
         }
 
+    paths = routes(origin, reader)
     with ThreadPoolExecutor(max_workers=4) as pool:
-        return dict(pool.map(read, routes(origin, reader)))
+        if sources is None:
+            return dict(pool.map(read, paths))
+        # 途中で失敗しても残りの確認は続け、照合元には従来どおり失敗を返す。
+        sources.update(dict.fromkeys(paths))
+        checks = [pool.submit(read, path) for path in paths]
+        return dict(check.result() for check in checks)
 
 
 def review_schema(base, paths):

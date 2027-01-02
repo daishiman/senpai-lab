@@ -24,10 +24,10 @@ test('自社と上位サイトをAPI条件・費用枠つきで分け、外部�
   const rows = [{...base,term:watch[0].term,depth:2,position:2,page:'/services/'},
     {...base,term:watch[1].term}, {...base,term:watch[2].term,results:[],depth:0}];
   const body = rankProgress({watch,organic_check:{rows,day:base.day,checked:3,quota:9,cap:250,left:247,renewal:'2027-02-01'}}).body;
-  for (const expected of ['共有無料枠の残り（見込み）247 / 250回','2027-02-01','2位','/services/','1件に掲載なし','自然検索の結果なし','&lt;img src=x&gt;', 'example.com/info/']) {
+  for (const expected of ['共有無料枠の残り（見込み）247 / 250回','2027-02-01','2位','/services/','取得1件のため順位は未確定','自然検索の結果なし','&lt;img src=x&gt;', 'example.com/info/']) {
     assert.ok(body.includes(expected), expected);
   }
-  assert.doesNotMatch(body, /<img src=x>/);
+  assert.doesNotMatch(body, /<img src=x>|1件に掲載なし/);
 });
 
 test('検索語と検索地点を分けて表示し、両地点の履歴が混ざらない', () => {
@@ -49,7 +49,7 @@ test('Bright Dataの未接続・接続後の表示で重点語と追加枠を分
     rows:[], used:16,checked:16,quota:164,cap:5000,left:4984,message:'Bright Data'};
   const body = rankProgress({organic_check:report}).body;
   assert.match(body,/Bright Data[^]*本日の送信予定 164回[^]*4,984 \/ 5,000回[^]*毎朝優先[^]*追加枠/);
-  assert.match(body,/未送信分を先に[^]*15分以上[^]*非課金[^]*送信前後と予備回の残高[^]*当日1回[^]*判定がつかない場合は見送り[^]*再確認を含めて1日最大200回/);
+  assert.match(body,/spread-5[^]*未送信分を先に[^]*15秒以上[^]*最大2巡[^]*非課金の通知が届いた分だけ戻します[^]*1条件3回まで[^]*次の予備回[^]*毎月1日[^]*更新を確かめて[^]*再確認を含めて1日最大320回/);
   assert.doesNotMatch(body, /次回更新日|undefined|原則隔日/);
 });
 
@@ -137,7 +137,8 @@ test('県名と市名の当日の取得状況を分け、前日・追加枠を�
   const report={day,daily,cities:['明石','東京'],related:['明石 AI 追加'],rows,issues};
   const text=rankProgress({organic_check:report}).body.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
   assert.match(text,/「兵庫」は県名を入れた検索語/);
-  assert.match(text,/県名・市名ごとの確認状況[^]*明石市 3 1 1 1 0 3[^]*兵庫県 1 0 1 0 1 0[^]*伊丹市 1 0 0 1 0 2/);
+  // 伊丹は両地点とも未送信。判定済みで保留のない明石とは分ける。
+  assert.match(text,/県名・市名ごとの確認状況[^]*明石市 3 1 1 1 0 3[^]*兵庫県 1 0 1 0 1 0[^]*伊丹市 1 0 0 1 未確認 2/);
 });
 
 test('保留の診断を同じ条件の分母で確認し、未取得や過去分を誤読しない',()=>{
@@ -152,6 +153,12 @@ test('保留の診断を同じ条件の分母で確認し、未取得や過去�
   const baseline={...health.comparison,day:'2026-12-29'};
   assert.match(html({...health,baseline}), /観測方法の変更前（2026-12-29）/);
   assert.doesNotMatch(html({...health,baseline:health.comparison}), /変更前（2026-12-31）/);
+  assert.doesNotMatch(html(health),/条件不明/);
+  assert.match(html({...health,days:[{...health.days[0],held:0,unknown:2}]}),/0件（ほかに条件不明 2件）/);
+  const lost=html({...health,days:[{day:'2026-12-30',goal:4,used:3,checked:2,unknown:1,order:'記録なし'}]});
+  assert.match(lost,/条件不明（送信3回・判定2件）/);
+  assert.match(lost,/条件不明 1件/);
+  assert.doesNotMatch(lost,/undefined|NaN/);
   const older=html({days:[{...health.days[0],elapsed_ms:null,adjacent:null,order:'記録なし'}]});
   assert.match(older,/比較できる/);
   assert.doesNotMatch(older,/0ミリ秒|undefined|NaN/);
@@ -163,4 +170,25 @@ test('未接続の説明と、追加の対象語がない日の空の操作を�
   const report = rankProgress({organic_check:input});
   assert.doesNotMatch(report.body,/追加枠の検索語（0語）/);
   assert.match(report.body,/毎朝優先/);
+});
+
+test('読めない順位履歴を除き、深度のない旧順位と確認できた掲載なしは残す', () => {
+  const row={term:'兵庫 AI',day:'2027-01-02',results:[],depth:8};
+  const samples=[null,{day:'2026-02-30',position:4},row,{day:'2026-12-29',position:7},{day:'2026-12-31',position:null,depth:5}];
+  const html=rankProgress({organic_check:{rows:[{...row,samples}]}}).body;
+  assert.match(html,/順位は未確定[^]*5件に掲載なし[^]*7位/);
+  assert.doesNotMatch(html,/8件に掲載なし|2026-02-30/);
+});
+
+test('取得中は応答待ちを送信数から保留に足さない', () => {
+  const report={status:'running',used:1,checked:0,quota:5,rows:[],day:'2027-01-01',daily:['明石 AI'],related:[],cities:['明石','東京'],
+    health:{days:[{day:'2027-01-01',decided:0,held:0,sent:0,goal:2,notices:0,adjacent:0,order:'2語ずつ'}]}};
+  assert.match(rankProgress({organic_check:report}).body,/判定保留 未確認/);
+  const held = data => rankProgress({organic_check:{...report,unconfirmed:0,...data}}).body;
+  for (const data of [{status:'blocked',used:0},{}]) {
+    const text=held(data).replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+    assert.match(text,/判定保留 未確認[^]*0 \/ 2 未確認[^]*明石市 1 0 0 1 未確認 2/);
+  }
+  assert.match(held({checked:1}),/判定保留 0件/);
+  assert.match(rankProgress({organic_check:{...report,used:2,rechecks:1,unconfirmed:1}}).body,/判定保留 1件/);
 });

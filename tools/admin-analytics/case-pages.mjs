@@ -1,8 +1,8 @@
 // 相談案件の HTML。スクリプトは出さない。値は escape してから出す。
-import { badge, escape, number, dataTable, lineChart, rankedBars, statTile, changeCell } from './charts.mjs';
+import { badge, changeCell, dataTable, escape, fold, lineChart, number, rankedBars, statTile } from './charts.mjs';
 import { factGroup, verdictBand } from './reading-style.mjs';
-import { CASE_CHOICES, CASE_POST_ACTION } from './case-store.mjs';
-import { formClickMetric } from './analytics-pages.mjs';
+import { addDays, CASE_CHOICES, CASE_POST_ACTION } from './case-store.mjs';
+import { formClickMetric, searchTotal } from './analytics-pages.mjs';
 
 const RULE_TEXT = '条件外が1つでもあれば対象外、3つとも適合なら有効、それ以外は判定保留です。判定結果だけを直接選ぶことはできません。';
 const GUIDANCE = [
@@ -51,12 +51,11 @@ export function renderReachSummary(context, snapshot) {
   const ga = scopes.ga4;
   const search = scopes.overall;
   const got = scope => Array.isArray(scope?.missing) ? 7 - scope.missing.length : 0;
-  const sumSearch = index => Object.values(search?.current ?? {}).reduce((sum,row)=>sum+row[index],0);
   const events = Object.entries(ga?.current?.events ?? {}).filter(([key]) => / \/ interest_click_contact_(?:line|form)$/.test(key));
   const clicks = events.reduce((sum,[,value])=>sum+value,0);
-  const legacyLinks = got(ga) && events.length ? `<details class="more"><summary>従来のLINE・フォーム案内リンクの計測（${number(clicks)}回）</summary><p class="muted">直近7日の登録済み案内リンクのイベントです。フォームを開く実測とは計測条件が異なります。</p></details>` : '';
+  const legacyLinks = got(ga) && events.length ? fold(`従来のLINE・フォーム案内リンクの計測（${number(clicks)}回）`, '<p class="muted">直近7日の登録済み案内リンクのイベントです。フォームを開く実測とは計測条件が異なります。</p>') : '';
   const tiles = [
-    {label:'Google検索の表示',value:got(search)?sumSearch(0):null,note:`${got(search)}/7日取得${search?.end? `・${search.end}まで`:''}`},
+    {label:'Google検索の表示',value:got(search)?searchTotal(search.current,0):null,note:`${got(search)}/7日取得${search?.end? `・${search.end}まで`:''}`},
     {label:'訪問セッション',value:got(ga)?ga.current.sessions:null,note:`${got(ga)}/7日取得${ga?.end? `・${ga.end}まで`:''}`},
     {label:'Googleフォームへのクリック',...formClickMetric(ga)},
     {label:'登録済みの有効相談',value:ready(context)?context.current.valid:null,note:'初回受付日で集計'},
@@ -100,9 +99,9 @@ export function renderRecognitionSummary(context) {
       ratio(forms.current.channels[label], forms.current.total), ratio(forms.previous.channels[label], forms.previous.total),
       ratio(validCases.current.channels[label], validCases.current.total), ratio(validCases.previous.channels[label], validCases.previous.total),
     ]), { caption });
-  const paths = `${observed.length ? pathTable(observed, '複数回答の経路別集計') : '<p class="muted">選択件数が記録された経路はありません。</p>'}${remaining.length ? `<details class="more"><summary>その他の経路の内訳（${number(remaining.length)}種類）</summary>${pathTable(remaining, 'その他の経路別集計')}</details>` : ''}`;
+  const paths = `${observed.length ? pathTable(observed, '複数回答の経路別集計') : '<p class="muted">選択件数が記録された経路はありません。</p>'}${remaining.length ? fold(`その他の経路の内訳（${number(remaining.length)}種類）`, pathTable(remaining, 'その他の経路別集計')) : ''}`;
   const coverage = `<div class="case-tiles">${[['フォーム回答・今期', forms.current], ['有効相談案件・今期', validCases.current]].map(([label, population]) => `<div class="case-tile"><span class="case-tile-label">${label}の経路確認済み</span><strong class="case-tile-value">${number(population.confirmed)} / ${number(population.total)}件</strong></div>`).join('')}</div>`;
-  return `<section id="recognition-paths"><h2>認知経路（フォームの自己申告）</h2><p class="muted">今期 ${escape(context.windows.current.start)} ～ ${escape(context.windows.current.end)}、前期 ${escape(context.windows.previous.start)} ～ ${escape(context.windows.previous.end)}。</p>${coverage}${paths}<details class="more"><summary>母集団別の回答状況と集計条件</summary><p>フォーム回答は保存した回答ID単位で、未案件化・判定保留・対象外も含みます。有効相談は条件に適合した登録済み案件を初回受付日で数え、同じ案件の複数フォーム回答では経路を重複計上しません。</p>${stats}<p>経路別の割合の分母は各母集団の全件数です。複数回答のため経路別の件数や割合の合計は人数・案件数や100%と一致しません。「不明のみ」は不明だけを選んだ回答、「質問記録なし」は旧フォーム・フォーム以外の相談などを含みます。</p></details><p class="muted">自己申告でありAIの引用数・推奨数・流入計測の実数ではありません。</p></section>`;
+  return `<section id="recognition-paths"><h2>認知経路（フォームの自己申告）</h2><p class="muted">今期 ${escape(context.windows.current.start)} ～ ${escape(context.windows.current.end)}、前期 ${escape(context.windows.previous.start)} ～ ${escape(context.windows.previous.end)}。</p>${coverage}${paths}${fold('母集団別の回答状況と集計条件', `<p>フォーム回答は保存した回答ID単位で、未案件化・判定保留・対象外も含みます。有効相談は条件に適合した登録済み案件を初回受付日で数え、同じ案件の複数フォーム回答では経路を重複計上しません。</p>${stats}<p>経路別の割合の分母は各母集団の全件数です。複数回答のため経路別の件数や割合の合計は人数・案件数や100%と一致しません。「不明のみ」は不明だけを選んだ回答、「質問記録なし」は旧フォーム・フォーム以外の相談などを含みます。</p>`)}<p class="muted">自己申告でありAIの引用数・推奨数・流入計測の実数ではありません。</p></section>`;
 }
 
 export function renderCaseSummary(context, { compact = false } = {}) {
@@ -115,11 +114,11 @@ export function renderCaseSummary(context, { compact = false } = {}) {
   const latest = timeline.at(-1)?.date;
   const earliest = timeline[0]?.date;
   const recentLength = latest && earliest ? Math.min(90, Math.round((Date.parse(latest)-Date.parse(earliest))/86400000)+1) : 0;
-  const recentDays = Array.from({length:recentLength},(_,index)=>new Date(Date.parse(latest)-(recentLength-1-index)*86400000).toISOString().slice(0,10));
+  const recentDays = Array.from({length:recentLength},(_,index)=>addDays(latest,index+1-recentLength));
   const byDay = new Map(timeline.map(row=>[row.date,row]));
   const history = timeline.length ? `<h3>有効相談の推移（登録済み）</h3>${lineChart({title:'有効相談数',days:recentDays,values:recentDays.map(day=>byDay.get(day)?.valid??0),showReference:false,note:'最大90日の台帳登録分'})}<details class="more history-records"><summary>全ての受付日の記録</summary>${dataTable(['受付日','登録済み','有効','保留','対象外'],timeline.slice().reverse().map(row=>[row.date,number(row.registered),number(row.valid),number(row.pending),number(row.excluded)]),{caption:'有効相談の受付日別の記録'})}</details>` : '<p class="muted">受付日が記録された相談案件がまだありません。</p>';
   const details = `<h3>前の7日（${escape(previous.start)}〜${escape(previous.end)}）</h3>${tiles(context.previous, 'previous')}${history}${definitionList(context.definitions)}`;
-  return `<section class="case-summary"><h2>登録済みの相談</h2><p class="muted">日本時間の初回受付日で、登録した相談案件を数えています。同じ案件への再送や別窓口の連絡は1件です。受信メッセージの件数から実受付件数は推定していません。</p><h3>直近7日（${escape(current.start)}〜${escape(current.end)}）</h3>${tiles(context.current, 'current')}${undated}${heldOut}${compact ? `<details class="more"><summary>前の7日・推移・判定の定義</summary>${details}</details>` : details}</section>`;
+  return `<section class="case-summary"><h2>登録済みの相談</h2><p class="muted">日本時間の初回受付日で、登録した相談案件を数えています。同じ案件への再送や別窓口の連絡は1件です。受信メッセージの件数から実受付件数は推定していません。</p><h3>直近7日（${escape(current.start)}〜${escape(current.end)}）</h3>${tiles(context.current, 'current')}${undated}${heldOut}${compact ? fold('前の7日・推移・判定の定義', details) : details}</section>`;
 }
 
 function hidden(name, value) {
@@ -250,8 +249,8 @@ function linkedPanel(context, linked) {
   ]);
   // 判定が済んだ案件では記録の入力欄を閉じ、未確認が残る案件だけ開いた状態で出す。
   const settled = ['valid', 'excluded'].includes(linked.verdict);
-  const classify = settled ? `<details class="more"><summary>三条件の判定を変更</summary>${classifyForm(context, linked)}</details>` : classifyForm(context, linked);
-  return `${verdictBand(VERDICT_TONES[linked.verdict], '相談案件の現状', verdict, verdictReason(conditions))}${held}<div class="fact-groups">${judged}${received}</div><p class="fact-note">受付ID <code>${escape(linked.id)}</code>　判定に使った定義版 ${escape(definition)}</p>${classify}<details class="more"><summary>同じ案件の連絡履歴・紐付け</summary>${linkActions(context, linked)}${attachAnother(context, linked)}</details><details class="more"><summary>受付情報を変更・案件登録を解除</summary>${updateForm(context, linked)}${withdraw}</details>`;
+  const classify = settled ? fold('三条件の判定を変更', classifyForm(context, linked)) : classifyForm(context, linked);
+  return `${verdictBand(VERDICT_TONES[linked.verdict], '相談案件の現状', verdict, verdictReason(conditions))}${held}<div class="fact-groups">${judged}${received}</div><p class="fact-note">受付ID <code>${escape(linked.id)}</code>　判定に使った定義版 ${escape(definition)}</p>${classify}${fold('同じ案件の連絡履歴・紐付け', `${linkActions(context, linked)}${attachAnother(context, linked)}`)}${fold('受付情報を変更・案件登録を解除', `${updateForm(context, linked)}${withdraw}`)}`;
 }
 
 function unlinkedPanel(context) {
@@ -293,7 +292,7 @@ export function renderCasePanel(context) {
     return `<section class="case-panel"><h2>相談案件</h2><p class="case-note">${escape(context.message || '問い合わせが見つかりません。')}</p></section>`;
   }
   const body = context.linkedCase ? linkedPanel(context, context.linkedCase) : unlinkedPanel(context);
-  return `<section id="case-panel" class="case-panel"><h2>この連絡の相談案件</h2>${body}<details class="more"><summary>有効相談の3条件と判定ルール</summary>${guidance()}</details><details class="more"><summary>判定基準の定義版を管理</summary>${defineForm(context)}</details></section>`;
+  return `<section id="case-panel" class="case-panel"><h2>この連絡の相談案件</h2>${body}${fold('有効相談の3条件と判定ルール', guidance())}${fold('判定基準の定義版を管理', defineForm(context))}</section>`;
 }
 
 export const caseStyles = `

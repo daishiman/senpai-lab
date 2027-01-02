@@ -80,7 +80,7 @@ const entity = {
 
       <section aria-labelledby="career-title">
         <h2 id="career-title">これまでの経験</h2>
-        <dl class="career">
+        <dl class="fact-list fact-list-wide">
           <div><dt>建設設備の現場管理・9年間</dt><dd><PhraseText text="兵庫県立大学の工学部から大学院へ進み、建設設備会社に就職しました。ビルやホテル、工場などの設備工事で図面作成、工程・仕様の調整、現場の管理に携わりました。" /></dd></div>
           <div><dt>2021年 ソフトウェア開発へ</dt><dd><PhraseText text="エンジニアへ転身し、システムの動作検証や開発を経験しました。AIへの指示文の設計から、業務に必要な情報を集めて処理するAIエージェントの開発まで取り組んできました。" /></dd></div>
           <div><dt>2025年10月 独立</dt><dd><PhraseText text="AIの個別相談を始めた経験をもとに独立し、明石を拠点に企業のAI導入・業務改善、独自の業務自動化の仕組みづくり、法人向け研修を行っています。" /></dd></div>
@@ -90,19 +90,19 @@ const entity = {
 
       <section aria-labelledby="areas-title">
         <h2 id="areas-title">企業向けの支援内容と料金の目安</h2>
-        <ul class="areas">
+        <ul class="topic-list">
           <li>
-            <h3><SiteLink class="text-link" href={servicePath(workflows.slug)}>{workflows.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
+            <h3><SiteLink class="text-link title-link" href={servicePath(workflows.slug)}><PhraseText text={workflows.title} arrow="→" /></SiteLink></h3>
             <ServicePriceBrief service={workflows} />
             <p><PhraseText text="独自のアプリや業務自動化の仕組みが必要な場合は、設計・開発まで担当します。運送会社で配車表を撮影画像からデータ化するツールを開発しました。自身の業務では議事録作成から共有までの自動化や、SNS原稿づくりの仕組みを構築・改善しています。" /></p>
           </li>
           <li>
-            <h3><SiteLink class="text-link" href={servicePath(adoption.slug)}>{adoption.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
+            <h3><SiteLink class="text-link title-link" href={servicePath(adoption.slug)}><PhraseText text={adoption.title} arrow="→" /></SiteLink></h3>
             <ServicePriceBrief service={adoption} />
             <p><PhraseText text="既存のAIやアプリの標準機能を試し、業務手順の見直しだけで改善できるかも確かめます。企業での議事録作成支援では、AI未経験の担当者も使える作成手順を整えました。" /></p>
           </li>
           <li>
-            <h3><SiteLink class="text-link" href={servicePath(training.slug)}>{training.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
+            <h3><SiteLink class="text-link title-link" href={servicePath(training.slug)}><PhraseText text={training.title} arrow="→" /></SiteLink></h3>
             <ServicePriceBrief service={training} />
             <p><PhraseText text="上場企業でのプロンプト研修などを経験し、参加者によってAIの理解度や知りたいことが異なると学びました。法人研修では、社員が2時間、自分の担当業務に取り組みます。作業中に質問を受け、必要に応じてその場で操作を実演します。" /></p>
           </li>
@@ -153,7 +153,7 @@ const entity = {
       </section>
 
       <PageFaq />
-      <section class="group-card-action" aria-labelledby="consultation">
+      <section class="contact-panel" aria-labelledby="consultation">
         <h2 id="consultation">ご相談</h2>
         <p><PhraseText text="見直したい業務やAIの使い方について、仕事の状況からお聞かせください。" /></p>
         <ConsultationActions>
@@ -168,17 +168,9 @@ const entity = {
   .identity-row { display: grid; grid-template-columns: clamp(min(6rem, 35vw), 24vw, 9rem) minmax(0, 1fr); gap: min(clamp(1rem, 3vw, 1.7rem), 6vw); align-items: center; }
   .profile-affiliations h3 { margin: 0 0 .1rem; font-size: var(--type-h4); }
   .message { margin-top: 1.1rem; }
-  .career { margin: 0; }
-  .career > div { padding-block: .65rem; border-bottom: 1px solid var(--border); }
-  .career dt { font-weight: 700; }
-  .career dd { margin: .2rem 0 0; }
-  .areas { list-style: none; margin: 0; padding: 0; }
-  .areas li { margin: 0; padding-block: .4rem .7rem; }
-  .areas li + li { border-top: 1px solid var(--border); }
   .case-links { list-style: none; margin: 0; padding: 0; }
   .case-links li { margin: 0; }
   .case-links li + li { border-top: var(--row-rule); }
-  .case-links :global(.text-link) { display: flex; justify-content: space-between; gap: .8rem; padding-block: .55rem; }
-  .areas p { margin: 0; }
-  .areas li > p { margin-block-start: .5rem; }
+  .case-links :global(.text-link) { padding-block: .55rem; }
+  .topic-list li > p { margin-block-start: .5rem; }
 </style>

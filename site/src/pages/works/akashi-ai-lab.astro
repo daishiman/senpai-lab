@@ -42,11 +42,10 @@ const outline = [
         {upcomingEvents.map(event => (
           <article class="panel workshop-announcement">
             <h3><SiteLink href={event.url} data-source-id={`peatix-event-${event.id}`} data-source-title=""><PhraseText text={event.title} /></SiteLink></h3>
-            <dl class="workshop-details">
-              <dt>開催日時</dt>
-              <dd><time datetime={event.startAt}>{dateFormat.format(new Date(event.startAt))} {timeFormat.format(new Date(event.startAt))}</time>〜<time datetime={event.endAt}>{dateFormat.format(new Date(event.startAt)) !== dateFormat.format(new Date(event.endAt)) && `${dateFormat.format(new Date(event.endAt))} `}{timeFormat.format(new Date(event.endAt))}</time></dd>
-              {event.venue && <><dt>会場</dt><dd>{event.venue}{event.address && <><br />{event.address}</>}</dd></>}
-              {event.fee && <><dt>参加費</dt><dd>{event.fee}</dd></>}
+            <dl class="fact-list">
+              <div><dt>開催日時</dt><dd><time datetime={event.startAt}>{dateFormat.format(new Date(event.startAt))} {timeFormat.format(new Date(event.startAt))}</time>〜<time datetime={event.endAt}>{dateFormat.format(new Date(event.startAt)) !== dateFormat.format(new Date(event.endAt)) && `${dateFormat.format(new Date(event.endAt))} `}{timeFormat.format(new Date(event.endAt))}</time></dd></div>
+              {event.venue && <div><dt>会場</dt><dd>{event.venue}{event.address && <><br />{event.address}</>}</dd></div>}
+              {event.fee && <div><dt>参加費</dt><dd>{event.fee}</dd></div>}
             </dl>
             {event.intro.map(text => <p><PhraseText text={text} /></p>)}
             {event.topics.length > 0 && <><h4>この回で扱うこと</h4><ul>{event.topics.map(topic => <li><PhraseText text={topic} /></li>)}</ul></>}
@@ -87,7 +86,7 @@ const outline = [
       {events.map(work => <ActivityRecord {work} />)}
 
       <PageFaq />
-      <section class="group-card-action" aria-labelledby="consultation">
+      <section class="contact-panel" aria-labelledby="consultation">
       <h2 id="consultation">参加のご案内・ご相談</h2>
       <p>会社の業務でAIを使う方法を学びたい方は、<SiteLink class="text-link" href="/services/training/" data-interest-link="service_training">社員向けのAI研修</SiteLink>の進め方もご覧ください。</p>
       <p>AIで作った日報や議事録を、提出・共有・予定登録などの次の仕事につなげたい方は、<SiteLink class="text-link" href="/services/workflows/" data-interest-link="service_workflows">AI業務自動化の支援内容</SiteLink>をご確認いただけます。</p>
@@ -106,14 +105,10 @@ const outline = [
   .upcoming-workshops .workshop-announcement { margin-block: 1rem; }
   .workshop-announcement h3 { font-size: var(--type-h3); line-height: 1.5; }
   .workshop-announcement h3 :global(a) { display: flex; align-items: center; min-height: 44px; }
-  .workshop-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .4rem 1rem; margin-block: 1rem; }
-  .workshop-details dt { font-weight: 700; }
-  .workshop-details dd { margin: 0; }
   .workshop-announcement h4 { margin-top: 1.2rem; }
   .workshop-announcement ul { padding-inline-start: 1.25rem; }
   .workshop-announcement li { margin-block: .25rem; }
   .workshop-announcement .action { margin-top: .75rem; }
-  @media (max-width: 480px) { .workshop-details { grid-template-columns: minmax(0, 1fr); gap: .25rem; } .workshop-details dd { margin-bottom: .5rem; } }
   .lab-formats { display: grid; gap: .8rem; }
   .lab-formats h3 { margin-bottom: .35rem; font-size: var(--type-h3); }
   .lab-formats p { margin: 0; }

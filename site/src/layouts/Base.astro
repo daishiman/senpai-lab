@@ -24,14 +24,15 @@ interface Props {
   shareImage?: { src: string; alt: string; width: number; height: number }
   fullWidth?: boolean
   layout?: 'standard' | 'wide' | 'reading'
+  noindex?: boolean
 }
 
-const { title, searchTitle, description, entity, shareImage, fullWidth = false, layout = 'standard' } = Astro.props
+const { title, searchTitle, description, entity, shareImage, fullWidth = false, layout = 'standard', noindex = false } = Astro.props
 const pathname = Astro.url.pathname
 const seo = pageOverrides[pathname]
 const pageTitle = `${seo?.title ?? searchTitle ?? title} | ${site.brand}`
 const pageDescription = seo?.description ?? description
-const canonical = canonicalUrl(pathname)
+const canonical = noindex ? null : canonicalUrl(pathname)
 const services = { url: '/services/', label: 'サービス' }
 const articles = { url: '/articles/', label: '読みもの' }
 const activities = { url: '/works/', label: '活動・発信' }
@@ -74,7 +75,7 @@ const structuredData = canonical
     <meta name="description" content={pageDescription} />
     <link rel="icon" type="image/png" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <meta name="robots" content={site.preview ? 'noindex' : 'index, follow, max-image-preview:large'} />
+    <meta name="robots" content={site.preview || noindex ? 'noindex' : 'index, follow, max-image-preview:large'} />
     {canonical && (
       <>
         <link rel="canonical" href={canonical} />
@@ -151,10 +152,11 @@ const structuredData = canonical
           <SiteLink href="/contact/#visit-area">対応エリアと日程のご相談 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           <span>オンライン相談：全国</span>
         </p>
-        <p class="footer-social-guide">AI活用のヒントを発信中です。フォローやチャンネル登録をお願いします。</p>
+        <p class="footer-social-guide"><span><PhraseText text="AI活用のヒントを発信中です。フォローやチャンネル登録をお願いします。" /></span></p>
         <SocialLinks label="SNSの発信先" links={primarySocialLinks} variant="icons" />
       </div>
-      {analyticsId && <Analytics measurementId={analyticsId} />}
+      {/* 404ページは入力されたURLをそのまま開くため、URL内の文字が計測へ流れないようにする。 */}
+      {analyticsId && !noindex && <Analytics measurementId={analyticsId} />}
     </footer>
     <SocialDock {pathname} />
   </body>
@@ -340,8 +342,8 @@ const structuredData = canonical
   .action-secondary:hover { background: var(--surface-alt); color: var(--accent-hover); }
   /* 文字が折り返しても、矢印は最後の文字のすぐ後ろに続ける。 */
   .text-link { display: inline-block; align-content: center; min-height: 44px; min-width: 44px; font-weight: 600; word-break: auto-phrase; text-wrap: var(--tidy-wrap); }
-  .text-link:has(> .motion-arrow) { text-decoration: none; }
-  .text-link > .motion-arrow { display: inline-block; flex-shrink: 0; }
+  .text-link:has(.motion-arrow) { text-decoration: none; }
+  .text-link > .motion-arrow { flex-shrink: 0; }
   .related-sources { max-width: calc(var(--prose-measure) + 1.5rem); margin-top: 1rem; border-top: 1px solid var(--border); }
   .related-sources:not(details) { padding-block-start: .65rem; }
   .site-footer { background: var(--surface); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); }

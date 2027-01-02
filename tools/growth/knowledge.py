@@ -12,10 +12,10 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 HISTORY = ROOT / 'knowledge/local'
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
-from monitor_common import atomic_write, store_json
+from monitor_common import atomic_write, moment, store_json
 from analytics_history import record_file, upsert_analysis, upsert_daily
 from visitor_profile import GA_REPORTS, retain_measurement, profile_record, valid_ga_row
-from measurement_policy import ga4_comparison_start, search_comparison_start
+from measurement_policy import ga4_comparison_start, search_comparison_start, unsettled
 
 
 def save(path, value):
@@ -303,7 +303,30 @@ def daily_report(history, day, origin, scope):
     return report
 
 
-def period(end, origin, scope, collection=None):
+def search_reports(history, day, origin):
+    # 3集計がそろわない日は、確定した空の日と分けて先に補う。
+    try:
+        return {scope: daily_report(history, day, origin, scope) for scope in ('overall', 'generativeAi', 'queries')}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def settled_search(history, origin, end):
+    # 同じ日を複数ページ・複数の期間で比べても、3集計を読み直さない。
+    @lru_cache(maxsize=128)
+    def read(day):
+        found = search_reports(history, day, origin)
+        return {} if unsettled(day, end, found) else found
+
+    return read
+
+
+def ga_total(report, label):
+    day_key = label.replace('-', '')
+    return next((metrics for key, metrics in report.get('totals', []) if key[0] == day_key), None)
+
+
+def period(end, origin, scope, collection=None, search=None):
     """終了日を含む７日分。行制限・未取得の日を数値のゼロに変換しない。"""
     rows = []
     missing = []
@@ -316,14 +339,17 @@ def period(end, origin, scope, collection=None):
                 collection.setdefault('excluded_days', []).append(day.isoformat())
             continue
         try:
-            report = daily_report(HISTORY, day, origin, scope)
             if scope == 'ga4':
+                report = daily_report(HISTORY, day, origin, scope)
                 if collection is not None and report.get('destination_status') == 'available' and not report.get('destination_limited'):
                     collection['destination_api_days'] += 1
-                if not any(key and key[0] == day.strftime('%Y%m%d') for key, _ in report.get('totals', [])):
+                if not ga_total(report, day.isoformat()):
                     if collection is not None:
                         collection['empty_days'].append(day.isoformat())
                     raise ValueError('GA4の日別集計行がありません')
+            else:
+                search = search or settled_search(HISTORY, origin, end)
+                report = search(day)[scope]
             rows.append(report)
         except (OSError, ValueError, KeyError, TypeError):
             missing.append(day.isoformat())
@@ -481,6 +507,7 @@ def sum_queries(reports):
 
 def content_changes(start, end):
     """既存の編集・検索改善の履歴から期間中のページ別更新を取得する。"""
+    import open_items
     changes = {}
     weekly = json.loads((ROOT / 'site/src/data/weekly-readings.json').read_text())
     for record in weekly:
@@ -488,14 +515,11 @@ def content_changes(start, end):
         if start <= day <= end:
             path = '/articles/' + (record.get('target') or record['slug']) + '/'
             changes.setdefault(path, []).append({'date': day, 'label': record['title'], 'kind': '読みもの原稿'})
-    for file in (HISTORY / 'improvements').glob('*/status.json'):
-        try:
-            record = json.loads(file.read_text())
-            day = record.get('recorded_at', '')[:10]
-            if record['status'] == 'updated' and start <= day <= end:
-                changes.setdefault(record['path'], []).append({'date': day, 'label': '検索表示・相談導線の改善', 'kind': '改善記録'})
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
+    for record in open_items.improvement_records(HISTORY).values():
+        at = moment(record.get('recorded_at'))
+        day = at.date().isoformat() if at else ''
+        if record.get('status') == 'updated' and record.get('path') and start <= day <= end:
+            changes.setdefault(record['path'], []).append({'date': day, 'label': '検索表示・相談導線の改善', 'kind': '改善記録'})
     return changes
 
 
@@ -557,7 +581,7 @@ def excluded_ga_reference(origin, comparison_start, measured_since):
         day = start + timedelta(days=offset)
         try:
             report = daily_report(HISTORY, day, origin, 'ga4')
-            if any(key[0] == day.strftime('%Y%m%d') for key, _ in report['totals']):
+            if ga_total(report, day.isoformat()):
                 reports.append(report)
         except (OSError, ValueError, KeyError, TypeError):
             continue
@@ -575,13 +599,14 @@ def excluded_ga_reference(origin, comparison_start, measured_since):
 
 
 def analyze(origin, end, ga_end=None):
+    search = settled_search(HISTORY, origin, end)
     result = {'origin': origin, 'end': end.isoformat(), 'scopes': {}, 'opportunities': []}
     for scope in ('overall', 'generativeAi', 'ga4', 'queries'):
         scope_end = (ga_end or end) if scope == 'ga4' else end
         collection = {'empty_days': [], 'destination_api_days': 0}
         previous_collection = {'empty_days': [], 'destination_api_days': 0}
-        current, missing = period(scope_end, origin, scope, collection)
-        previous, previous_missing = period(scope_end - timedelta(days=7), origin, scope, previous_collection)
+        current, missing = period(scope_end, origin, scope, collection, search)
+        previous, previous_missing = period(scope_end - timedelta(days=7), origin, scope, previous_collection, search)
         if scope == 'ga4':
             measured_since = first_measured_destination_day(origin)
             current_total = sum_ga(current, measured_since)
@@ -613,9 +638,8 @@ def analyze(origin, end, ga_end=None):
                 result['opportunities'].append({'scope': 'ga4', 'path': '/', 'link_key': key, 'views': current_link['views'], 'clicks': current_link['actions'],
                                                 'previous_views': previous_link['views'], 'previous_clicks': previous_link['actions']})
             continue
-        past = total(previous)
-        for path, (views, clicks) in total(current).items():
-            old_views, old_clicks = past.get(path, (0, 0))
+        for path, (views, clicks) in current_total.items():
+            old_views, old_clicks = previous_total.get(path, (0, 0))
             # ２期間に十分な表示があり、低下している候補だけを抽出する。
             if views >= 100 and old_views >= 100 and old_clicks / old_views - clicks / views >= 0.01:
                 result['opportunities'].append({'scope': scope, 'path': path, 'views': views, 'clicks': clicks,

@@ -1,6 +1,7 @@
 """日次収集・検索の定期観測・手動診断で共有するGoogle計測の取得処理。"""
 
 from datetime import date, timedelta
+from http.client import HTTPException
 import json
 import hashlib
 import os
@@ -11,10 +12,12 @@ import sys
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from knowledge import daily_report, save
+from knowledge import daily_report, save, search_reports
+from measurement_policy import unsettled
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/analytics'))
 from bing_webmaster import load_summary as load_bing_summary, refresh as refresh_bing_summary
+from bing_pages import refresh_due as bing_refresh_due
 
 
 def started_on(settings, history=None, origin=None):
@@ -55,14 +58,22 @@ def backfill_plan(history, origin, settings, ga_end, search_end, *, search_only=
         # 開始日が検索の確定対象日より新しくても、定期観測の対象日は通常どおり取得する。
         start = min(start, search_end)
     day = search_end if search_only else ga_end - timedelta(days=1)
+    rechecks = []
     while day >= start:
         ga = (not search_only and settings.get('ga_property') and
               (day >= ga_end - timedelta(days=2) or unavailable(history, day, origin, 'ga4')))
-        search = (settings.get('search_property') and day <= search_end and
-                  any(unavailable(history, day, origin, scope) for scope in ('overall', 'generativeAi', 'queries')))
+        search = False
+        if settings.get('search_property') and day <= search_end:
+            found = search_reports(history, day, origin)
+            search = not found
+            if not search and unsettled(day, search_end, found):
+                rechecks.append(day)
         if ga or search:
             yield day, None if ga and search else 'ga4' if ga else 'search'
         day -= timedelta(days=1)
+    # 取得済みの空の日は、欠けている日を補った後で確かめ直す。
+    for day in rechecks:
+        yield day, 'search'
 
 
 def backfill(root, history, origin, settings, now, daily_cmd, *, search_only=False):
@@ -91,8 +102,7 @@ def refresh_bing(history, private, origin, now, *, force=False):
     if origin != 'https://senpai-lab.com':
         return None
     prior = load_bing_summary(history, origin)
-    collected = prior.get('api_connection', {}).get('checked_at') or ''
-    if not force and collected[:10] == now.date().isoformat() and prior['api_connection']['status'] != 'error':
+    if not force and not bing_refresh_due(prior, now):
         return prior
     try:
         return refresh_bing_summary(history, private, origin, now)
@@ -174,7 +184,7 @@ def diagnose(root, origin, settings, now):
     def check(name, action):
         try:
             checks[name] = {'status': 'ok', 'value': action()}
-        except (OSError, ValueError, KeyError, TypeError, ImportError, AttributeError) as error:
+        except (OSError, HTTPException, ValueError, KeyError, TypeError, ImportError, AttributeError) as error:
             checks[name] = {'status': 'unknown', 'reason': type(error).__name__, 'http_code': getattr(error, 'code', None)}
 
     if credentials := settings.get('credentials_file'):

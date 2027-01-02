@@ -1,5 +1,6 @@
 from datetime import datetime
 import importlib.util
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -24,6 +25,7 @@ class RunDailyReviewTest(unittest.TestCase):
         self.private = self.root / 'private'
         self.calls, self.held, self.codes, self.after = [], {}, {}, {}
         self.version = 'a'
+        self.citations = self.enterContext(patch('ai_citation.collect', return_value=False))
         for name, value in (('HISTORY', self.history), ('PRIVATE', self.private), ('run', self.fake_run),
                             ('notify', lambda text: None), ('revision', lambda root: self.version)):
             self.enterContext(patch.object(daily, name, value))
@@ -64,6 +66,73 @@ class RunDailyReviewTest(unittest.TestCase):
     def test_nothing_is_evaluated_before_the_review_time(self):
         self.assertEqual(self.main(7, 29), 0)
         self.assertEqual(self.calls, ['prepare', 'recover'])
+        self.citations.assert_not_called()
+
+    def test_citations_run_after_review_without_the_collection_lock(self):
+        def collect(history):
+            self.assertEqual(history, self.history)
+            self.calls.append('citations')
+            self.assertTrue(self.busy(self.private / 'search-cycle', 'scheduler.lock'))
+            self.assertFalse(self.busy(self.private, 'run.lock'))
+            return True
+
+        def sync(*args):
+            self.assertTrue(self.busy(self.private, 'run.lock'))
+            self.calls.append('sync')
+            return {}, True
+
+        self.citations.side_effect = collect
+        with patch.object(daily, 'sync_dashboard', side_effect=sync) as dashboard:
+            self.assertEqual(self.main(7, 30), 0)
+            self.assertEqual(self.calls, ['prepare', 'evaluate-7', 'citations', 'sync', 'recover'])
+            self.evaluated({'status': 'updated'})
+            self.citations.side_effect = None
+            for hour, minute in daily.RETRY_TIMES:
+                self.assertEqual(self.main(hour, minute), 0)
+                self.assertEqual(self.calls, ['prepare', 'recover'])
+            self.assertEqual(self.citations.call_count, 1 + len(daily.RETRY_TIMES))
+            dashboard.assert_called_once()
+
+    def test_retry_syncs_saved_citations_once_after_interruption(self):
+        path = self.history / 'ai-citation/latest.json'
+        path.parent.mkdir(parents=True)
+        write_json(path, {'updated_at': DAY.replace(hour=8).isoformat()})
+        previous = {'status': '成功', 'date': DAY.isoformat()}
+        with patch.object(daily, 'latest_sync', return_value=previous), patch.object(daily, 'resume_if_due', return_value=False), \
+                patch.object(daily, 'sync_dashboard', return_value=({}, True)) as dashboard:
+            self.assertEqual(self.main(*daily.RETRY_TIMES[0]), 0)
+            previous['date'] = DAY.replace(hour=13).isoformat()
+            self.assertEqual(self.main(*daily.RETRY_TIMES[1]), 0)
+            dashboard.assert_called_once()
+
+    def test_retry_syncs_completed_ranks_once_after_interruption(self):
+        self.evaluated({'status':'updated'})
+        path = self.history / 'organic-ranks/latest.json'
+        path.parent.mkdir(parents=True)
+        write_json(path, {'current': {'day':DAY.date().isoformat(), 'provider':'brightdata', 'status':'ok',
+                                      'used':4, 'quota':4, 'checked':4}})
+        saved = DAY.replace(hour=8).timestamp()
+        os.utime(path, (saved, saved))
+        previous = {'status':'成功', 'date':DAY.isoformat()}
+        with patch.object(daily, 'latest_sync', return_value=previous), patch('free_rank.collect') as collect, \
+                patch.object(daily, 'sync_dashboard', return_value=({}, True)) as dashboard:
+            self.assertEqual(self.main(*daily.RETRY_TIMES[0]), 0)
+            self.assertEqual(self.calls, ['prepare', 'recover'])
+            dashboard.assert_called_once()
+            previous['date'] = DAY.replace(hour=13).isoformat()
+            self.assertEqual(self.main(*daily.RETRY_TIMES[1]), 0)
+            dashboard.assert_called_once()
+            collect.assert_not_called()
+
+    def test_failed_citations_or_sync_do_not_stop_publication(self):
+        self.citations.side_effect = [ValueError('非公開'), True, True]
+        with patch.object(daily, 'resume_if_due', return_value=False) as ranks, \
+                patch.object(daily, 'sync_dashboard', side_effect=[BlockingIOError(), ({}, False)]):
+            for hour, minute in daily.RETRY_TIMES[:3]:
+                self.assertEqual(self.main(hour, minute), 1)
+                self.assertEqual(self.calls, REVIEW)
+                self.assertEqual(self.refresh.call_count, 2)
+        self.assertEqual(ranks.call_count, 3)
 
     def test_the_day_the_search_stopped_continues_its_last_round(self):
         self.main(15, 30, DAY.replace(day=26))

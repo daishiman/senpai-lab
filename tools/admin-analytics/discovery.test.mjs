@@ -185,6 +185,76 @@ test('C3: Bingは検索実績だけの失敗と接続失敗を別の状態とし
   assert.doesNotMatch(body, /接続は確認済みです/);
 });
 
+test('Bingの4つの件数を先に示し、今回と前回の結果は閉じた一覧で分ける', () => {
+  const input = full();
+  const section = () => part(main(page(input, 'search')), 'bing-webmaster');
+  assert.match(section(), /公開ページの発見状況は未取得/);
+  const report = input.insights.aio.bing_webmaster.url_info = {
+    day: '2027-01-02', checked_on: '2027-01-02', sitemap_current: true,
+    counts: { crawled: 1, discovered: 1, unseen: 1, unavailable: 1 },
+    pages: {
+      '/': { status: 'crawled', last: { day: '2027-01-02', discovered: '2026-04-03', crawled: '2026-11-17' } },
+      '/a/': { status: 'discovered', last: { day: '2027-01-02', discovered: '2027-01-01' } },
+      '/b/': { status: 'unseen', last: { day: '2027-01-02' } },
+      '/<img>/': { status: 'unavailable', last: { day: '2026-12-31', status: 'unseen' } },
+    },
+  };
+  const summary = part(main(page(input, 'search')), 'search-summary');
+  assert.match(summary,/Bingの発見状況が未取得のページが 1件/);
+  const body = section(), first = closedRemoved(body);
+  assert.doesNotMatch(body,/発見状況の取得だけが失敗/);
+  assert.match(first, /公開ページ 4件・最終確認日 2027-01-02/);
+  for (const label of ['見つけて読みに来た', '見つけたが、まだ読みに来ていない', 'まだ見つかっていない', '取得できず']) {
+    assert.ok(first.includes(label + '</th><td class="num">1</td>'));
+  }
+  assert.doesNotMatch(first, /2026-11-17|2026-12-31|\/b\//);
+  assert.match(body, /<details class="more"><summary>ページごとの確認結果を見る[^]*2026-04-03[^]*2026-11-17/);
+  assert.match(body, /&lt;img&gt;[^]*取得できず[^]*2026-12-31[^]*まだ見つかっていない/);
+  assert.doesNotMatch(body, /<img>|登録済み/);
+  report.sitemap_current = false;
+  report.checked_on = null;
+  report.pages['/<img>/'].last = null;
+  assert.match(section(), /前回のサイトマップ 4件・最終確認日 未確認/);
+});
+
+test('AI Performanceの次回は日本の日付で7日後。集計がなくても確認日を示し、期限から本人の操作に出す', t => {
+  const input = full();
+  const report = input.insights.aio.bing_webmaster.ai_performance = { status: 'unavailable', citations: null };
+  const section = () => part(main(page(input, 'aio')), 'bing-ai');
+  assert.match(section(), /最終確認日 未確認・次回 未定/);
+  report.checked_at = '2026-12-25T16:00:00Z';
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-01T14:59:59Z') });
+  assert.match(section(), /最終確認日 2026-12-26・次回 2027-01-02/);
+  assert.match(section(), /AI引用数<\/th><td class="num">—/);
+  assert.doesNotMatch(main(page(input, 'overview')) + section(), /公式画面での確認が必要/);
+  t.mock.timers.tick(1000);
+  assert.match(main(page(input, 'overview')), /本人の操作[^]*view=aio#bing-ai[^]*公式画面での確認が必要/);
+  t.mock.timers.tick(86400000);
+  assert.match(section(), /本人の作業[^]*公式画面での確認が必要/);
+  assert.match(part(main(page(input, 'aio')), 'aio-summary'), /公式画面での確認が必要/);
+  report.status = 'observed';
+  report.citations = 0;
+  report.checked_at = '2027-01-03T10:00:00+09:00';
+  assert.match(section(), /AI引用数<\/th><td class="num">0/);
+  assert.equal(section().split('AI引用数').length,2);
+  report.citations = null;
+  report.pages = [{label:'/',citations:1}];
+  assert.match(part(main(page(input,'aio')),'aio-summary'),/BingなどのAI回答での引用数は未取得/);
+  assert.doesNotMatch(section(), /公式画面での確認が必要/);
+});
+
+test('掲載先ごとに氏名・屋号・リンクを分け、以前の記録と未取得は未確認にする', () => {
+  const input = full();
+  const row = { label: '掲載例', status: 'matched', url: 'https://media.example/' };
+  input.insights.aio.visibility.profile_checks = {date:'2026-12-23', items:[
+    {...row, presence:{name:true, brand:false, link:false}}, row, {...row, status:'unconfirmed'},
+  ]};
+  const body = part(main(page(input, 'search')), 'external-profiles');
+  assert.match(body, /確認済み[\s\S]*氏名">あり[\s\S]*屋号">なし[\s\S]*公式サイトへのリンク">なし/);
+  assert.equal(body.match(/>未確認</g).length, 7);
+  assert.match(body, /href="https:\/\/media\.example\/"/);
+});
+
 test('C5: 統合改善の取得日ゼロの指標は「—」で示し、実測の0は0のまま残す', () => {
   const input = full();
   const ga4 = input.insights.aio.cycle.improvement.metrics.ga4;
@@ -674,4 +744,41 @@ test('照合先が明示的に空なら重点語から外した順位と空の�
   const input = full();
   input.scopes.queries.watch = [];
   assert.doesNotMatch(page(input, 'search'), /id="search-last"|印両方の語/);
+});
+
+test('公開の応答だけの失敗をGoogleの登録不足にしない',()=>{
+  const input=full();
+  Object.assign(input.insights.aio.visibility.index,{judged_count:1,total:1,checks:[{verdict:'PASS'}],
+    public_checks:[{path:'/',status:'ok',response_checks:[{path:'www',status:'fail'}]}]});
+  const html=main(page(input,'search'));
+  assert.match(part(html,'search-availability'),/公開に要対応/);
+  assert.match(part(html,'search-summary'),/公開検査で要対応 1件/);
+  assert.doesNotMatch(html,/検索への登録に要対応/);
+  Object.assign(input.insights.aio.visibility.index,{public_checks:[],indexed_count:0,registration_waiting:true});
+  assert.doesNotMatch(part(main(page(input,'search')),'search-summary'),/登録に要対応/);
+});
+
+test('表示の欠損を概要、検索、検索語との比較、施策で0回や減少にしない',()=>{
+  const input=full();
+  for(const current of [{'/':[null,2]},{'/':[1,2],'/a/':[-1,0]}]){
+    input.scopes.overall.current=current;
+    assert.match(main(page(input,'overview')), /検索表示<\/span><strong class="tile-value">—/);
+    assert.match(main(page(input,'reach')), /Google検索の表示<\/span><strong class="tile-value">—/);
+    const html=main(page(input,'search'));
+    assert.match(part(html,'search-summary'),/まだ数字がないもの：Google検索の表示回数/);
+    assert.match(part(html,'search-queries'),/同じ7日間の表示回数は集計待ち/);
+    assert.match(main(page(input,'actions')), /表示未取得/);
+  }
+  input.scopes.overall.current={'/':[0,0]};
+  assert.match(main(page(input,'search')),/検索全体の表示 <strong>0回/);
+  assert.match(main(page(input,'reach')), /Google検索の表示<\/span><strong class="tile-value">0/);
+});
+
+test('相談ページへのクリックに欠損や負数があれば合計を出さない',()=>{
+  const input=full();
+  for(const count of [null,-1]){
+    input.scopes.ga4.current.events={'/ / contact_guide_click':count,'/a/ / contact_guide_click':2};
+    assert.match(part(main(page(input,'destinations')),'form-journey'),/相談ページへのクリック<\/span><strong class="tile-value">—/);
+    assert.match(main(page(input,'actions')), /相談ページへ 未取得/);
+  }
 });

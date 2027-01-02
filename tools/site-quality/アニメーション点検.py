@@ -387,6 +387,20 @@ def check_text_motion(page, origin, reduce):
             assert abs(left) < rest, (mark, block, left, "読む位置で止まっていない")
 
 
+def play_count(page, number, goal):
+    """数字を見える位置へ送り、数え終わるまで待つ。混んだPCで描画が飛び、途中の額が残らなかった回だけ、開き直して測り直す。"""
+    for _ in range(3):
+        number.evaluate("element => element.scrollIntoView({block: 'center', behavior: 'instant'})")
+        page.wait_for_function("element => element.hasAttribute('data-landed')", arg=number.element_handle())
+        render_frames(page)
+        seen = probe(page)
+        if len(seen["counts"][goal]) > 3:
+            return
+        assert not seen["together"], (goal, "複数の数字が同時に動いている")
+        page.reload(wait_until="load")
+    raise AssertionError((goal, seen["counts"][goal], "途中の額が見えない"))
+
+
 def check_key_numbers(page, origin, reduce):
     """料金は上から下がって正しい額で一度だけ止まり、上がらないこと。HTMLの文字は常に正しい額であること。"""
     yen = lambda text: int(re.sub(r"\D", "", text))
@@ -399,11 +413,11 @@ def check_key_numbers(page, origin, reduce):
             goal = number.get_attribute("data-count-to")
             amount = number.evaluate("element => element.textContent")
             assert yen(amount) == int(goal), (route, amount, "HTMLの金額が違う")
+            if not reduce:
+                play_count(page, number, goal)
             for _ in range(2):
                 number.evaluate("element => element.scrollIntoView({block: 'center', behavior: 'instant'})")
                 render_frames(page)
-                if not reduce:
-                    page.wait_for_function("goal => window.motionProbe.counts[goal].length > 3 && !document.querySelector(`[data-count-to='${goal}']`).hasAttribute('data-counting')", arg=goal)
                 assert number.evaluate("element => element.textContent") == amount, (route, "動きの途中の額が文字として残っている")
                 page.evaluate("scrollTo({top: 0, behavior: 'instant'})")
                 render_frames(page)
@@ -1436,19 +1450,23 @@ def check_service_reading(page, origin):
     page.evaluate("window.scrollBy({top: 180, behavior:'instant'})")
     assert heading.evaluate("h => h.getBoundingClientRect().bottom <= document.querySelector('.site-header').getBoundingClientRect().bottom")
 
-    assert page.locator('.service-case').filter(has_text='方法').first.evaluate("""element => {
-      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    # 見えている実践例の文節が、途中で改行されないこと。1行に入りきらない長い文節だけは除く。
+    phrases = page.locator('.fact-card:visible').evaluate_all("""cards => cards.flatMap(card => [...card.querySelectorAll('.sentence')].flatMap(sentence => {
+      const walker = document.createTreeWalker(sentence, NodeFilter.SHOW_TEXT), rows = [];
       let node;
       while ((node = walker.nextNode())) {
-        const start = node.data.indexOf('方法');
-        if (start < 0) continue;
+        if (!node.data.trim()) continue;
         const range = document.createRange();
-        range.setStart(node, start);
-        range.setEnd(node, start + 2);
-        return range.getClientRects().length === 1;
+        range.selectNodeContents(node);
+        const rects = [...range.getClientRects()].filter(rect => rect.width);
+        if (!rects.length) continue;
+        const width = rects.reduce((sum, rect) => sum + rect.width, 0);
+        const lines = new Set(rects.map(rect => Math.round(rect.top))).size;
+        rows.push({text: node.data, split: lines > 1 && width <= sentence.closest('dd,h3,p').clientWidth});
       }
-      return false;
-    }"""), '実践例で「方法」が語の途中で改行されています'
+      return rows;
+    }))""")
+    assert phrases and not any(row['split'] for row in phrases), ('実践例の文節が途中で改行されています', [row['text'] for row in phrases if row['split']])
 
 
 def check_bounded_heading(page, selector):

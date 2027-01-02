@@ -1,5 +1,6 @@
 """既存の確定日次集計に、Search Consoleの追加の検索種別・観点を収録する。"""
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 import re
 from urllib.error import HTTPError
 from urllib.parse import quote
@@ -68,7 +69,7 @@ def collect_extended(fetch, web_property, origin, day, platform_properties):
             return {**record, 'status': 'ok' if rows else 'no_rows', 'limited': len(rows) >= ROW_LIMIT, 'rows': rows}
         except HTTPError as error:
             return {**record, 'status': 'unavailable', 'detail': f'HTTP {error.code}'}
-        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        except (OSError, HTTPException, ValueError, TypeError, KeyError, AttributeError):
             return {**record, 'status': 'unavailable', 'detail': '取得または応答確認に失敗'}
 
     jobs = [(name, property_id, spec) for name, property_id in targets.items()

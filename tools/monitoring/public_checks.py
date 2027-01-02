@@ -9,7 +9,6 @@ import re
 import subprocess
 import sys
 from urllib.parse import urlsplit
-from xml.etree import ElementTree
 
 from monitor_common import Check, ROOT
 
@@ -30,6 +29,16 @@ def fetch(url):
     if not body:
         raise ValueError(f"{urlsplit(url).path} 応答が空です。")
     return body, content_type, headers
+
+
+def published_paths(origin, reader):
+    body, mime, _ = reader(origin + "/sitemap.xml")
+    if mime not in {"application/xml", "text/xml"}:
+        raise ValueError("サイトマップの形式")
+    paths = public_sitemap_routes(sitemap_urls(body), origin)
+    if "/" not in paths or len(paths) > MAX_ROUTES:
+        raise ValueError("公開サイトマップを確認できません")
+    return paths
 
 
 def public_page(origin, route, catalog=None):
@@ -128,12 +137,8 @@ def public_check(origin, previously_live, config):
         issues = robots_issues(robots.decode("utf-8"), origin)
         if mime != "text/plain" or issues:
             raise ValueError(issues[0] if issues else "robots.txtの形式")
-        xml, mime, _ = fetch(origin + "/sitemap.xml")
-        if mime not in {"application/xml", "text/xml"}:
-            raise ValueError("サイトマップの形式")
-        urls = sitemap_urls(xml)
-        routes = public_sitemap_routes(urls, origin)
-        if len(routes) > MAX_ROUTES or not required_routes() <= routes:
+        routes = published_paths(origin, fetch)
+        if not required_routes() <= routes:
             raise ValueError("サイトマップのURLまたは必須ページ（記事を含む）")
         remaining = sorted(routes - {"/"})
         with ThreadPoolExecutor(max_workers=5) as pool:
@@ -175,7 +180,7 @@ def public_check(origin, previously_live, config):
                 raise ValueError(issues[0])
             count = verify_assets(assets, pool)
         return Check("public", label, "ok", f"{len(pages)}ページ・robots.txt・サイトマップ・資産{count}件・相談リンク正常"), True
-    except (OSError, ValueError, TimeoutError, ElementTree.ParseError, TypeError, KeyError, AttributeError) as error:
+    except (OSError, ValueError, TimeoutError, TypeError, KeyError, AttributeError) as error:
         return Check("public", label, "fail", f"公開応答の検査失敗（{str(error)[:180]}）"), previously_live
 
 

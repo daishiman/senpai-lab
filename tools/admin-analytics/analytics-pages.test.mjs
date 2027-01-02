@@ -35,6 +35,9 @@ test('フォームへの誘導元はクリック実績・不明・未取得を�
   assert.match(html, /\/services\/workflows\//);
   assert.match(html, /相談ページへの直前経路が不明/);
   assert.match(html, /取得 2\/7日/);
+  const totalOnly = formJourneyPanel(period({form_referral_days: 2, form_clicks: 4}, {}));
+  assert.match(totalOnly, /フォームへのクリック<\/span><strong class="tile-value">4<[^]*誘導元の内訳は未取得/);
+  assert.doesNotMatch(totalOnly, /0回です/);
   assert.match(destinationsPage(period({form_referral_days: 1, form_clicks: 0, form_referrals: {}}, {})), /0回です/);
   assert.match(destinationsPage(period({}, {})), /誘導元の集計を待っています/);
 });

@@ -93,6 +93,24 @@ class MeasurementsTest(unittest.TestCase):
             refresh.side_effect = OSError('test failure')
             self.assertEqual(m.refresh_bing(self.history, self.private, ORIGIN, NOW, force=True), result)
 
+    def test_bing_resumes_interrupted_pages_but_respects_the_daily_limit(self):
+        pages = {'day': NOW.date().isoformat(), 'resume': '/a/', 'attempts': 2}
+        prior = {'api_connection': {'status': 'observed', 'checked_at': NOW.isoformat()},
+                 'registration': {'status': 'verified'}, 'url_info': pages}
+        with patch.object(m, 'load_bing_summary', return_value=prior), patch.object(m, 'refresh_bing_summary') as refresh:
+            m.refresh_bing(self.history, self.private, ORIGIN, NOW)
+            refresh.assert_called_once_with(self.history, self.private, ORIGIN, NOW)
+            pages['attempts'] = 60
+            self.assertEqual(m.refresh_bing(self.history, self.private, ORIGIN, NOW), prior)
+            self.assertEqual(refresh.call_count, 1)
+            m.refresh_bing(self.history, self.private, ORIGIN, NOW + timedelta(days=1))
+            self.assertEqual(refresh.call_count, 2)
+            pages.update(resume=None, attempts=0, sitemap_current=False)
+            m.refresh_bing(self.history, self.private, ORIGIN, NOW)
+            pages.update(attempts=2, sitemap_current=True, counts={'unavailable': 1})
+            m.refresh_bing(self.history, self.private, ORIGIN, NOW)
+            self.assertEqual(refresh.call_count, 4)
+
     def test_search_refresh_only_when_configured_and_new_day_missing(self):
         config = self.private / 'analytics.json'
         self.assertEqual(m.refresh_search(ROOT, self.history, self.private, ORIGIN, NOW), 0)
@@ -105,10 +123,33 @@ class MeasurementsTest(unittest.TestCase):
             self.assertEqual(m.refresh_search(ROOT, self.history, self.private, ORIGIN, NOW), 0)
             self.assertEqual(call.call_count, 1)
             for scope in ('overall', 'generativeAi', 'queries'):
-                self.report('2026-12-17', scope)
+                self.report('2026-12-17', scope, rows={'/': [3, 0]} if scope == 'overall' else {})
             self.assertEqual(m.refresh_search(ROOT, self.history, self.private, ORIGIN, NOW), 0)
             self.assertEqual(call.call_count, 1)
         self.assertEqual(len(list((self.history / 'measurement-checks').glob('*.json'))), 1)
+
+    def test_empty_search_days_are_rechecked_only_while_recent_and_after_missing_days(self):
+        end = date(2026, 12, 17)
+        for day in ('2026-12-13', '2026-12-14', '2026-12-16', '2026-12-17'):
+            for scope in ('overall', 'generativeAi', 'queries'):
+                self.report(day, scope, rows={'/': [3, 0]} if (day, scope) == ('2026-12-16', 'overall') else {})
+        settings = {'measurement_started_on': '2026-12-13', 'search_property': self.config['search_property']}
+        plan = lambda: list(m.backfill_plan(self.history, ORIGIN, settings, date(2026, 12, 19), end))
+        with patch.object(Path, 'read_text', autospec=True, side_effect=Path.read_text) as read:
+            plan()
+        self.assertEqual(sum(call.args[0].parent.name == str(end) for call in read.call_args_list), 3)
+        # 12-15は欠けているので先に補う。12-17は空なので確かめ直し、3日たった12-14と12-13は0件で確定する。
+        self.assertEqual(plan(), [(date(2026, 12, 15), 'search'), (end, 'search')])
+        for scope in ('overall', 'generativeAi', 'queries'):
+            self.report('2026-12-15', scope)
+        self.assertEqual(plan(), [(end, 'search'), (date(2026, 12, 15), 'search')])
+        self.report('2026-12-17', 'queries', rows={'/': {'語': [1, 0]}})
+        # 検索語に表示があるのに全体が空なら、3日たっても補完を続ける。
+        self.assertEqual(plan(), [(end, 'search'), (date(2026, 12, 15), 'search')])
+        self.report('2026-12-17', 'overall', rows={'/': [1, 0]})
+        self.assertEqual(plan(), [(date(2026, 12, 15), 'search')])
+        self.report('2026-12-14', 'queries', rows={'/': {'語': [30, 3]}})
+        self.assertEqual(plan(), [(date(2026, 12, 15), 'search'), (date(2026, 12, 14), 'search')])
 
     def test_diagnosis_checks_api_identity_and_keeps_aggregate_rows_only(self):
         import sys

@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 import re
 
-from knowledge import daily_report
+from knowledge import daily_report, settled_search
 from measurement_policy import search_comparison_start
 from monitor_common import JST
 import search_rounds as rounds
@@ -72,23 +72,6 @@ def top_hosts(row):
 
 def condition_id(condition):
     return sha256(json.dumps(condition, ensure_ascii=False).encode()).hexdigest()
-
-
-def confirmed_web(memory):
-    return {(row['provider'], row['id'], row['path']): row for row in memory.get('active', [])
-            if row['scope'] == 'web' and row.get('placement')}
-
-
-def follow_up(checks, baseline, path, published_on):
-    """本番で反映を確認した翌日以降。同じ掲載先が別の2日で揃った時点で返す。"""
-    if not baseline.get('observations') or not (condition := (baseline.get('web_check') or {}).get('condition')):
-        return None
-    provider = baseline['observations'][-1].get('provider')
-    record = checks.get((provider, baseline.get('question_id'), path))
-    if not record or record['condition'] != condition or min(record['dates']) <= published_on:
-        return None
-    return {'provider': provider, 'question_id': record['id'], 'target_cited': record['placement'] == 'target',
-            'official_hit': record['placement'] != 'outside'}
 
 
 def search_results(rows, day, changes, *, missing=()):
@@ -194,16 +177,15 @@ def search_results(rows, day, changes, *, missing=()):
 
 def search_metrics(history, end, origin, changes):
     """Googleのページ別実績。生成AI面は全体に内包されるため、合算しない。"""
+    read = settled_search(history, origin, end)
     result, unavailable = [], []
     for scope in ('overall', 'generativeAi'):
         weeks = [defaultdict(lambda: [0, 0]), defaultdict(lambda: [0, 0])]
         for offset in range(WINDOW * 2):
-            try:
-                rows = daily_report(history, end - timedelta(days=offset), origin, scope)['rows']
-            except (OSError, ValueError, TypeError, KeyError):
+            if not (reports := read(end - timedelta(days=offset))):
                 unavailable.append(scope)
                 break
-            for path, (views, clicks) in rows.items():
+            for path, (views, clicks) in reports[scope]['rows'].items():
                 if not re.fullmatch('/(?:[a-z0-9_-]+/)*', path):
                     continue
                 if not 0 <= clicks <= views:
@@ -311,10 +293,11 @@ def previous_changes(history, path, *, checks=(), rules=()):
                 row['failed_checks'] = failed
             if failed_rules:
                 row['failed_rules'] = failed_rules
-        effect = item.get('subsequent_observation') or {}
+        effect = item.get('effect') or item.get('subsequent_observation') or {}
         difference = effect.get('difference')
         if (state == 'updated' and effect.get('path') == path and effect.get('scope') and effect.get('scope') != 'ga4'
-                and not effect.get('overlapping_updates') and type(difference) in (int, float) and -1 <= difference <= 1):
+                and not effect.get('reference') and (item.get('effect') or not effect.get('overlapping_updates'))
+                and type(difference) in (int, float) and -1 <= difference <= 1):
             row['search_ctr'] = '低下' if difference < 0 else '上昇' if difference > 0 else '同率'
         result.append(row)
         if len(result) == 12:

@@ -505,9 +505,18 @@ const baseArticles: Article[] = [
         references: ['youtube-method'],
         paragraphs: [
           '登壇動画「[[source:youtube-method]]」では、仕事に合うならExcelや手書きも使えると話しました。',
-          '日報の転記が負担なら、今の表のつなぎ方を見直します。文章を考えることに時間がかかるなら、AIで下書きを作る方法を試せます。一日分の記録を用い、確認・共有・引き継ぎにかかる時間も含めて今のやり方と比べます。',
+          '日報なら、何に時間がかかっているかで、最初に試す方法が変わります。どちらも一日分の記録を用い、確認・共有・引き継ぎにかかる時間も含めて今のやり方と比べます。',
           'まずは最近の一件を選び、何がきっかけで仕事が始まり、どんな資料を使い、何を次の人へ渡すかを書き出してみてください。試した結果をもとに、定時の日報作成・共有や翌日の対応事項の通知など、自動化する範囲を考えられます。',
         ],
+        table: {
+          caption: '日報で最初に試す方法',
+          headers: ['負担になっていること', '最初に試す方法'],
+          rows: [
+            ['同じ内容の転記', '今の表のつなぎ方を見直します。'],
+            ['文章を考えること', 'AIで下書きを作り、担当者が内容を確かめます。'],
+          ],
+        },
+        relatedArticles: ['set-a-finish-line'],
       },
       {
         title: '依頼先を比較するときに聞いておくこと',
@@ -607,6 +616,7 @@ const baseArticles: Article[] = [
           '会議の例なら、利用できる文字起こしの機能、閲覧・送付・登録の権限、関係者に共有してよい情報、誰が内容や宛先を承認するかを先に確認します。利用するAIや外部サービスへの連携には、契約や社内の情報管理ルールによる制約もあります。',
           '未確定の担当者や期限は確認待ちとして残し、必要な権限や承認がそろわない送付・登録は保留します。',
         ],
+        relatedArticles: ['weekly-workflows-2026-12-21'],
       },
       {
         title: '実行結果を記録し、期限前に未完了の仕事を確かめる',
@@ -698,9 +708,8 @@ const baseArticles: Article[] = [
           '一方、note「[[source:note-harness-overevaluation]]」（2026年8月27日）では、AIによる評価・修正の工程を増やしすぎて、仕組みづくりが進まなかった経験を振り返りました。今は一通り使えるものを作って人が確かめ、必要な確認を組み込んで改善することを重視しています。',
           'AIを仕事で使える精度に近づけるには時間がかかります。問題を記録し、資料・指示・手順やAIの選定を見直して、修正した箇所が以前できていた仕事に影響していないかも確認します。',
           '実際の担当者が使うと、最初の試作では分からなかった改善点が見つかることがあります。業務自動化支援では、そのフィードバックを受けて調整し、再利用して確かめる過程を重ねます。',
-          '利用しているAIの性能が変わると、これまで使えていた仕組みにも調整が必要になることがあります。例えば議事録なら、以前うまく処理できた会議記録をもう一度使い、決定事項・担当者・期限が従来の基準を満たすか確認します。仕上がりが変わった場合は、指示や参照資料を見直し、同じ記録で再度確かめます。',
         ],
-        references: ['note-instruction-priority', 'note-retest-workflow', 'youtube-quality-feedback', 'youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period', 'youtube-writing', 'note-harness-overevaluation'],
+        references: ['note-instruction-priority', 'youtube-quality-feedback', 'youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period', 'youtube-writing', 'note-harness-overevaluation'],
       },
       {
         title: '業務でのAIの精度改善を相談したい方へ',
@@ -710,6 +719,14 @@ const baseArticles: Article[] = [
           '利用中のAIの設定や指示、業務手順の見直しはAI導入・業務改善支援で相談いただけます。独自の評価・検証機能や自動化の仕組みを開発する場合は、AI業務自動化支援でご相談いただけます。',
           '相談時には、個人名や顧客情報を伏せた資料、AIが出した結果、修正した結果が1件ずつあると、見直すべき箇所を具体的に考えやすくなります。必要な期間や費用は対象業務と改善範囲に応じてご相談します。',
         ],
+      },
+      {
+        title: '使っているAIの性能が変わったら、同じ記録でもう一度確かめる',
+        outlineTitle: 'AIの性能が変わったとき',
+        paragraphs: [
+          '利用しているAIの性能が変わると、これまで使えていた仕組みにも調整が必要になることがあります。例えば議事録なら、以前うまく処理できた会議記録をもう一度使い、決定事項・担当者・期限が従来の基準を満たすか確認します。仕上がりが変わった場合は、指示や参照資料を見直し、同じ記録で再度確かめます。',
+        ],
+        references: ['note-retest-workflow'],
       },
     ],
     references: ['youtube-workflow', 'youtube-writing', 'note-harness-evaluation', 'note-harness-overevaluation', 'youtube-company-rules'],
@@ -853,4 +870,17 @@ export function articleLink(slug: string) {
   const article = articles.find(item => item.slug === slug)
   if (!article) throw new Error(`関連記事が見つかりません: ${slug}`)
   return { href: articlePath(article.slug), label: article.title }
+}
+
+// 読む順は表示だけで変える。後から足した節もデータの末尾に置き、公開済みの目次ID・計測IDは元の番号を保つ。
+const sectionOrders: Record<string, number[]> = {
+  'ai-business-efficiency-examples': [0, 2, 7, 1],
+  'review-an-ai-workflow': [0, 1, 2, 3, 4, 6],
+}
+
+/** 記事ページの目次・本文と、記事一覧の「書いてあること」で使う、読む順に並べた節。 */
+export function sectionsInReadingOrder(article: Article) {
+  const indexed = article.sections.map((section, index) => ({ section, index }))
+  const leading = sectionOrders[article.slug] ?? []
+  return [...leading.map(index => indexed[index]), ...indexed.filter(({ index }) => !leading.includes(index))]
 }

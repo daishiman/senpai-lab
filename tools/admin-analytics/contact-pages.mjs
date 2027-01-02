@@ -1,6 +1,6 @@
 // 問い合わせ・連絡者のHTMLレンダリング。状態変更はネイティブのフォームで行う。
 // 全外部データを escape() でエスケープする。
-import { badge, escape, number, statTile, tableFrame } from './charts.mjs';
+import { badge, escape, fold, number, statTile, tableFrame } from './charts.mjs';
 import { intakeForm, intakeByKey, intakeField, answerValue, answerRecord } from './intake-form.mjs';
 import { parsedMetadata } from './contact-http.mjs';
 import { CASE_CHOICES } from './case-store.mjs';
@@ -59,7 +59,7 @@ function formAnswerGroup(title, records) {
   const unanswered = records.filter(record => !answerValue(record.value).trim());
   const fields = items => `<dl class="facts contact-answer-fields">${items.map(record =>
     `<div><dt>${escape(record.title)}</dt><dd>${answerMarkup(record.value, record.field)}</dd></div>`).join('')}</dl>`;
-  return `<section class="contact-answer-group"><h4>${escape(title)}</h4>${answered.length ? fields(answered) : ''}${unanswered.length ? `<details class="more"><summary>未回答の項目（${number(unanswered.length)}件）</summary>${fields(unanswered)}</details>` : ''}</section>`;
+  return `<section class="contact-answer-group"><h4>${escape(title)}</h4>${answered.length ? fields(answered) : ''}${unanswered.length ? fold(`未回答の項目（${number(unanswered.length)}件）`, fields(unanswered)) : ''}</section>`;
 }
 
 function formAnswers(contact) {
@@ -165,21 +165,20 @@ function renderReply(contact, replies) {
   const refresh='/admin/analytics/?'+new URLSearchParams({view:'contacts',id:contact.id,...(job?{ai_job:job.id}:{})})+'#reply';
   const stateLabels={queued:'Codexの作成待ち',running:'Codexで作成中',completed:'AI下書きの作成完了',failed:'AI下書きの作成失敗'};
   const state = job ? `<p role="status" class="notice">${escape(stateLabels[job.status] ?? '確認中')}${job.status==='queued' && job.attempt>0?'（再試行待ち）':''}${job.status==='completed'?(replies.aiDraftSuppressed?'。この下書きの要求後に先方への返信を送信済みです。新しい返信を作成できます。':'。下の件名と本文を確認・編集してください。'):job.status==='failed'?'。必要に応じ、もう一度作成するか手入力してください。':''}</p>${active?`<p><a class="contact-refresh" href="${escape(refresh)}">AI下書きの状況を更新</a></p>`:''}` : '';
+  const entry = `<form class="contact-entry reply-entry" method="POST" action="/admin/analytics/?view=contacts">
+      <input type="hidden" name="id" value="${escape(contact.id)}"><input type="hidden" name="nonce" value="${escape(draft.nonce)}"><input type="hidden" name="ai_nonce" value="${escape(ai?.nonce)}">
+      <label>件名<input name="subject" required maxlength="200" value="${escape(draft.subject)}"></label>
+      <label>本文<textarea name="body" rows="10" required maxlength="10000" placeholder="お問い合わせへの返信を入力してください。">${escape(draft.body)}</textarea></label>
+      ${aiReady ? `<details class="reply-ai"><summary>Codexへ渡す問い合わせ内容を確認</summary><div><dl class="facts"><div><dt>件名</dt><dd>${escape(replies.aiInput?.subject) || '—'}</dd></div><div><dt>本文</dt><dd><pre class="contact-pre">${escape(replies.aiInput?.inquiry) || '—'}</pre></dd></div></dl><p class="muted">保存済みの氏名・メール・電話番号などを伏せています。取引先名、住所など、残っている非公開情報を確認してください。個人情報の開示・訂正・利用停止等の請求や本人確認資料はAIに渡さず、手入力で返信してください。</p><label>AIへの補足指示（任意）<textarea name="guidance" maxlength="1000" rows="2" placeholder="例：オンラインでの打ち合わせを提案する"></textarea></label><p class="muted">補足指示もCodexへ渡されます。必要な指示だけを記入してください。</p><label class="reply-check"><input type="checkbox" name="ai_confirm" value="yes">入力内容と補足指示を確認し、個人情報に関する請求や本人確認資料を含まない必要な情報だけをMacのCodexへ渡します。</label><button type="submit" name="operation" value="reply_ai" formnovalidate class="reply-secondary"${active?' disabled':''}>AIで返信文を作成（Codex）</button></div></details>` : `<p class="muted">${escape(replies.aiError || 'AI下書きはCodex連携設定後に利用できます。追加のAI API契約は不要です。')}</p>`}
+      ${gmailReady ? `<fieldset class="reply-destinations"><legend>送信先</legend>${recipient?`<label class="reply-check"><input type="radio" name="send_mode" value="both"${sendMode==='both'?' checked':''}>先方へ送信・自分へ控え${recipient.toLowerCase()===sender.toLowerCase()?'（同一アドレスのため1通）':`（Bcc ${escape(sender)}）`}</label>`:''}<label class="reply-check"><input type="radio" name="send_mode" value="self"${sendMode==='self'?' checked':''}>自分だけに確認送信（${escape(sender)}）</label></fieldset><label class="reply-check"><input type="checkbox" name="send_confirm" value="yes" required>宛先と本文を確認しました。</label><button type="submit" name="operation" value="reply_send"${blocked?' disabled':''}>Gmailから送信する</button>` : `<p class="muted">${escape(replies.error || '管理画面から送信するにはGmailの認証設定が必要です。')}</p>`}
+      </form>${blocked?'':`${recipient?`<p><a href="${escape(compose(recipient,recipient.toLowerCase()!==sender.toLowerCase()))}" target="_blank" rel="noopener noreferrer">Gmailでメールを作成する（先方と自分へ）</a></p>`:''}<p><a href="${escape(compose(sender,false))}" target="_blank" rel="noopener noreferrer">Gmailで自分宛ての確認メールを作成する</a></p><p class="muted">Gmailの画面から直接送信した内容は、管理画面の返信履歴に保存されません。</p>`}`;
   return `<section id="reply" class="contact-reply"><h3>メール返信</h3><dl class="facts"><div><dt>差出人</dt><dd>${escape(sender)}</dd></div><div><dt>先方のメールアドレス</dt><dd>${escape(recipient) || '返信用メールアドレスなし'}</dd></div></dl>
     ${notice ? `<p role="${noticeError ? 'alert' : 'status'}" class="notice">${escape(notice)}</p>` : ''}
     ${replies.lastSent ? `<p class="muted">直近の先方送信済み　${shortDateTime(replies.lastSent.updated_at)}・${escape(replies.lastSent.subject)} <a href="#reply-history">返信履歴を確認</a></p>` : ''}
     ${replyReconciliation(contact,replies)}
     ${state}
     ${recipient ? '' : '<p class="notice">先方へのメールアドレスが登録されていません。自分だけに確認送信できます。</p>'}
-    ${compactSelf ? '<details class="more"><summary>自分宛ての確認メールを作成</summary>' : ''}
-    <form class="contact-entry reply-entry" method="POST" action="/admin/analytics/?view=contacts">
-      <input type="hidden" name="id" value="${escape(contact.id)}"><input type="hidden" name="nonce" value="${escape(draft.nonce)}"><input type="hidden" name="ai_nonce" value="${escape(ai?.nonce)}">
-      <label>件名<input name="subject" required maxlength="200" value="${escape(draft.subject)}"></label>
-      <label>本文<textarea name="body" rows="10" required maxlength="10000" placeholder="お問い合わせへの返信を入力してください。">${escape(draft.body)}</textarea></label>
-      ${aiReady ? `<details class="reply-ai"><summary>Codexへ渡す問い合わせ内容を確認</summary><div><dl class="facts"><div><dt>件名</dt><dd>${escape(replies.aiInput?.subject) || '—'}</dd></div><div><dt>本文</dt><dd><pre class="contact-pre">${escape(replies.aiInput?.inquiry) || '—'}</pre></dd></div></dl><p class="muted">保存済みの氏名・メール・電話番号などを伏せています。取引先名、住所など、残っている非公開情報を確認してください。個人情報の開示・訂正・利用停止等の請求や本人確認資料はAIに渡さず、手入力で返信してください。</p><label>AIへの補足指示（任意）<textarea name="guidance" maxlength="1000" rows="2" placeholder="例：オンラインでの打ち合わせを提案する"></textarea></label><p class="muted">補足指示もCodexへ渡されます。必要な指示だけを記入してください。</p><label class="reply-check"><input type="checkbox" name="ai_confirm" value="yes">入力内容と補足指示を確認し、個人情報に関する請求や本人確認資料を含まない必要な情報だけをMacのCodexへ渡します。</label><button type="submit" name="operation" value="reply_ai" formnovalidate class="reply-secondary"${active?' disabled':''}>AIで返信文を作成（Codex）</button></div></details>` : `<p class="muted">${escape(replies.aiError || 'AI下書きはCodex連携設定後に利用できます。追加のAI API契約は不要です。')}</p>`}
-      ${gmailReady ? `<fieldset class="reply-destinations"><legend>送信先</legend>${recipient?`<label class="reply-check"><input type="radio" name="send_mode" value="both"${sendMode==='both'?' checked':''}>先方へ送信・自分へ控え${recipient.toLowerCase()===sender.toLowerCase()?'（同一アドレスのため1通）':`（Bcc ${escape(sender)}）`}</label>`:''}<label class="reply-check"><input type="radio" name="send_mode" value="self"${sendMode==='self'?' checked':''}>自分だけに確認送信（${escape(sender)}）</label></fieldset><label class="reply-check"><input type="checkbox" name="send_confirm" value="yes" required>宛先と本文を確認しました。</label><button type="submit" name="operation" value="reply_send"${blocked?' disabled':''}>Gmailから送信する</button>` : `<p class="muted">${escape(replies.error || '管理画面から送信するにはGmailの認証設定が必要です。')}</p>`}
-      </form>${blocked?'':`${recipient?`<p><a href="${escape(compose(recipient,recipient.toLowerCase()!==sender.toLowerCase()))}" target="_blank" rel="noopener noreferrer">Gmailでメールを作成する（先方と自分へ）</a></p>`:''}<p><a href="${escape(compose(sender,false))}" target="_blank" rel="noopener noreferrer">Gmailで自分宛ての確認メールを作成する</a></p><p class="muted">Gmailの画面から直接送信した内容は、管理画面の返信履歴に保存されません。</p>`}
-    ${compactSelf ? '</details>' : ''}
+    ${compactSelf ? fold('自分宛ての確認メールを作成', entry) : entry}
     ${ai?.usage ? `<details><summary>AIの今月の利用状況</summary><dl class="facts"><div><dt>作成要求</dt><dd>${number(ai.usage.requests)}</dd></div><div><dt>作成試行回数</dt><dd>${number(ai.usage.attempts)}</dd></div><div><dt>作成完了</dt><dd>${number(ai.usage.completed)}</dd></div></dl></details>` : ''}
     <h3 id="reply-history">返信履歴</h3>${replyHistory(replies, contact.id)}</section>`;
 }

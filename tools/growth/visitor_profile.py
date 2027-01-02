@@ -1,5 +1,6 @@
 """匿名の日次集計から、訪問者の地域・利用環境・時間・関心を把握する。"""
 from datetime import timedelta
+from http.client import HTTPException
 import json
 import math
 import re
@@ -73,7 +74,7 @@ def collect_optional_ga_report(report, limited, dimensions, metrics, *, limit=50
                 values.append(row)
         status = 'limited' if len(limited) > before else 'ok' if values else 'no_rows'
         return {'status': status, 'rows': values if status == 'ok' else []}
-    except (HTTPError, OSError, ValueError, KeyError, TypeError, IndexError) as error:
+    except (HTTPError, OSError, HTTPException, ValueError, KeyError, TypeError, IndexError) as error:
         return {'status': 'unavailable', 'rows': [], 'detail': type(error).__name__}
     finally:
         del limited[before:]

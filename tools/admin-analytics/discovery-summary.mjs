@@ -1,9 +1,10 @@
 // 「検索」「AI引用」画面の骨組みと要点。結論を先頭に置き、根拠は目次から区画ごとに確かめる。
 import { providers } from './regional-checks.mjs';
+import { aiCheck } from './bing-status.mjs';
 import site from '../../site/src/data/site.json' with { type: 'json' };
-import { dataTable, escape, finite, number, rate, signal, SignalCell, statTile } from './charts.mjs';
+import { block, conclusion, dataTable, escape, finite, fold, number, rate, signal, SignalCell, statTile } from './charts.mjs';
 import { judge } from './signals.mjs';
-import { complete, pageKey, pageLabel, searchMetrics } from './analytics-pages.mjs';
+import { complete, received, pageKey, pageLabel, searchMetrics } from './analytics-pages.mjs';
 
 // 表示回数を渡し、回数が少なくて偶然と区別できない低下は赤にしない。
 function clickRateMove(row) {
@@ -15,7 +16,6 @@ function clickRateMove(row) {
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const list = value => Array.isArray(value) ? value : [];
-const sum = values => values.reduce((total, value) => total + (finite(value) ? value : 0), 0);
 
 const PROVIDERS = {
   claude: 'Claude Code', codex: 'Codex', grok: 'Grok CLI', gemini: 'Gemini CLI',
@@ -29,13 +29,6 @@ export const providerName = value => PROVIDERS[value] ?? String(value ?? '');
 export function observedAt(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(?:Z|[+-]\d{2}:\d{2})$/.test(value) || Number.isNaN(Date.parse(value))) return value;
   return new Date(value).toLocaleString('sv-SE', { timeZone: 'Asia/Tokyo' }).slice(0, 16);
-}
-
-export const conclusion = text => `<p class="conclusion">${escape(text)}</p>`;
-export const fold = (summary, html) => `<details class="more"><summary>${escape(summary)}</summary>${html}</details>`;
-
-export function block(id, title, body) {
-  return { id, title, body };
 }
 
 export function discoveryPage({ id, summary, groups, related }) {
@@ -165,8 +158,6 @@ function summaryBody(title, tiles, todo, unknown, metricNote = '') {
     ${fold(`まだ分からないこと（${number(unknown.length)}件）`, items(unknown, '未取得として記録された項目はありません。'))}`;
 }
 
-const received = scope => object(scope) && Array.isArray(scope.missing) && scope.missing.length < 7;
-const scopeTotal = (scope, index) => received(scope) ? sum(Object.values(scope.current ?? {}).map(row => row[index])) : null;
 const scopeNote = (scope, connected) => received(scope) ? `Search Console・${scope.end}までの7日（${7 - scope.missing.length}/7日取得）` : connected ? 'Search Consoleの確定データ待ち' : 'Search Consoleが未接続';
 
 // ログインや承認など、本人の操作で再開する作業。台帳の記録だけを数える。
@@ -203,48 +194,50 @@ export function aioSummary({ scope, connected, aio, recs }) {
   const cycle = aio.cycle ?? {}, visibility = aio.visibility ?? {};
   const review = brandReview(cycle.brand_service_review);
   const bing = aio.bing_webmaster?.ai_performance ?? {};
+  const citations = bing.status === 'observed' ? bing.citations : null;
   const tiles = [
-    { label: 'Googleの生成AI面での表示', value: scopeTotal(scope, 0), note: scopeNote(scope, connected) },
-    { label: 'BingなどのAI回答での引用', value: bing.status === 'observed' ? bing.citations : null, note: bing.status === 'observed' ? `Bing公式集計・${bing.start ?? '開始日不明'}〜${bing.end ?? '終了日不明'}` : 'Bing公式集計は未取得' },
+    { label: 'Googleの生成AI面での表示', value: searchMetrics(scope)[0].value, note: scopeNote(scope, connected) },
+    { label: 'BingなどのAI回答での引用', value: citations, note: finite(citations) ? `Bing公式集計・${bing.start ?? '開始日不明'}〜${bing.end ?? '終了日不明'}` : 'Bing公式集計は未取得' },
   ];
   const checks = review.rows.flatMap(row => list(row.checks)).filter(check => ['incorrect', 'missing'].includes(check.status));
   const fix = checks.filter(check => check.action === 'information').length;
+  const { task } = aiCheck(bing);
   const todo = [
     ...ownerTasks(cycle),
+    ...(task ? [[`本人の作業　${task}`, '#bing-ai', '確認日を見る']] : []),
     ...(fix ? [[`AIによる自社の説明の誤り・不足 ${fix}件に対し、確認先ページの説明を見直す`, '#brand-service', '判定を見る']] : []),
     ...list(visibility.findings?.items).filter(row => row.status === '対応必要').map(row => [`対応が必要な要因「${row.title}」の不足と取り組みを確かめる`, '#search-findings', '内容を見る']),
     ...firstAction(recs, 'aio'),
   ];
   const unknown = [
-    ...(bing.status !== 'observed' ? [['BingなどのAI回答での引用数は未取得です。', '#bing-ai', '理由を見る']] : []),
+    ...(!finite(citations) ? [['BingなどのAI回答での引用数は未取得です。', '#bing-ai', '理由を見る']] : []),
   ];
   return summaryBody('直近の集計', tiles, todo, unknown);
 }
 
-export function searchSummary({ scope, connected, aio, recs }) {
-  const cycle = aio.cycle ?? {}, index = aio.visibility?.index ?? {}, bing = aio.bing_webmaster ?? {};
+export function searchSummary({ scope, connected, aio, recs, drop, availability, bing }) {
+  const cycle = aio.cycle ?? {};
+  const { index, failed, unregistered, unjudged } = availability;
   const labels = ['Google検索の表示回数', 'Google検索からのクリック', 'Google検索のクリック率'];
   const waiting = connected && scope?.comparison_start && scope?.end && scope.end < scope.comparison_start;
   const tiles = [
     ...(waiting ? [] : searchMetrics(scope).map((metric,index) => ({ ...metric, label: labels[index] }))),
     { label: 'Googleに登録済みのページ', value: index.indexed_count, note: index.date ? `対象${number(index.total)}ページ中・${index.date}の検査` : '登録状態の検査待ち' },
   ];
-  const failedChecks = list(index.public_checks).filter(row => row.status === 'fail').length;
-  const connection = bing.api_connection?.status, sitemapFailed = bing.sitemap?.status === 'error', searchFailed = bing.search?.status === 'error';
   const todo = [
     ...ownerTasks(cycle),
-    ...(index.status === 'warning' ? [[`検索への登録に要対応の記録があります。${index.detail ?? ''}`, '#search-availability', '登録状態を見る']] : []),
-    ...(failedChecks ? [[`公開検査で要対応 ${failedChecks}件`, '#search-availability', '検査結果を見る']] : []),
+    ...(unregistered ? [[`検索への登録に要対応の記録があります。${index.detail ?? ''}`, '#search-availability', '登録状態を見る']] : []),
+    ...(failed ? [[`公開検査で要対応 ${failed}件`, '#search-availability', '検査結果を見る']] : []),
     ...(index.sitemap_registered === false ? [['サイトマップがSearch Consoleに未登録です。', '#search-availability', '登録状態を見る']] : []),
-    ...(connection === 'error' || sitemapFailed || searchFailed ? [[`Bing公式データの取得に失敗しています（${connection === 'error' ? '接続' : [sitemapFailed && 'サイトマップ', searchFailed && '検索実績'].filter(Boolean).join('・')}）。`, '#bing-webmaster', '状態を見る']] : []),
-    ...firstAction(recs, 'search'),
+    ...(bing.failed.length ? [[`Bing公式データの取得に失敗しています（${bing.failed.join('・')}）。`, '#bing-webmaster', '状態を見る']] : []),
+    ...(drop ? [[drop.title, drop.href, '確認する']] : firstAction(recs, 'search')),
   ];
   const regional = list(cycle.regional_gsc);
-  const unjudged = finite(index.total) && finite(index.judged_count) ? index.total - index.judged_count : 0;
   const unknown = [
     ...(waiting ? [[`比較開始は${scope.comparison_start}、取得済みの確定分は${scope.end}までです。`, '#search-performance', '期間を確認']]
       : !received(scope) ? [[connected ? '検索からの訪問は、Search Consoleの確定データを待っています。' : 'Search Consoleが未接続のため、検索からの訪問は分かりません。', '#search-traffic', '状態を見る']] : []),
-    ...(bing.search?.status !== 'observed' ? [['Bing検索の表示・クリックは未取得です。', '#bing-webmaster', '理由を見る']] : []),
+    ...(bing.unknown ? [[bing.unknown, '#bing-webmaster', '内訳を見る']] : []),
+    ...(bing.data.search?.status !== 'observed' ? [['Bing検索の表示・クリックは未取得です。', '#bing-webmaster', '理由を見る']] : []),
     ...(unjudged > 0 ? [[`Googleの登録判定が未取得のページが ${unjudged}件あります。`, '#search-availability', '内訳を見る']] : []),
     ...(regional.length && !regional.some(row => finite(row.average_position)) ? [['地域名を含む検索語の平均掲載順位は、取得行がなく未確認です。', '#regional-goals', '集計期間を見る']] : []),
   ];
@@ -263,7 +256,7 @@ export function relatedPages(view, { aio, cases }) {
     recognition,
   ];
   return [
-    [`BingなどのAI回答での引用：${bingValue(bing.ai_performance, row => `${number(row.citations)}件`)}。`, 'aio#bing-ai', 'AI引用で見る'],
+    [`BingなどのAI回答での引用：${bingValue(bing.ai_performance, row => finite(row.citations) ? `${number(row.citations)}件` : '未取得')}。`, 'aio#bing-ai', 'AI引用で見る'],
     recognition,
   ];
 }

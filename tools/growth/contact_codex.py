@@ -1,6 +1,7 @@
 """管理画面の返信下書き要求をChatGPTログイン済みCodex CLIで処理する。"""
 
 from datetime import datetime, timezone, timedelta
+from http.client import HTTPException
 import json
 import hashlib
 from pathlib import Path
@@ -186,6 +187,6 @@ def run(private, settings):
         deliver_pending(secret, marker)
         print('問い合わせのCodex下書き処理結果を同期しました。', flush=True)
         return 0
-    except (OSError, ValueError, KeyError, TypeError, URLError):
+    except (OSError, HTTPException, ValueError, KeyError, TypeError, URLError):
         print('問い合わせのCodex下書き連携に失敗しました。設定または通信状況を確認してください。', flush=True)
         return 1

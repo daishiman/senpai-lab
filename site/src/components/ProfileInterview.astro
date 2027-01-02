@@ -4,17 +4,22 @@ import SiteLink from './SiteLink.astro'
 import { evidence } from '../data/evidence'
 import { formatSiteDate } from '../lib/site-data'
 
+interface Props {
+  /** トップでは掲載日とリンクだけを見せる。紹介文は代表プロフィールで読める。 */
+  compact?: boolean
+}
+const { compact = false } = Astro.props
 const interview = evidence['academy-interview']
 ---
 
 <aside class="interview" aria-label="メディア掲載">
   <div><time datetime={interview.publishedAt}>{formatSiteDate(interview.publishedAt)}</time> 代表インタビュー掲載</div>
-  <p><PhraseText text="私の師匠、北原孝彦さんが主宰するアカデミーの名鑑でご紹介いただきました。AIで日々の手間を減らし、人と向き合う時間を増やしたいという思いをお話ししました。" /></p>
+  {!compact && <p><PhraseText text="私の師匠、北原孝彦さんが主宰するアカデミーの名鑑でご紹介いただきました。AIで日々の手間を減らし、人と向き合う時間を増やしたいという思いをお話ししました。" /></p>}
   <SiteLink class="text-link" href={interview.url}>{interview.label} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
 </aside>
 
 <style>
-  .interview { margin-top: 1rem; padding-left: 1rem; border-left: 3px solid var(--accent); }
+  .interview { margin-top: 1rem; padding-top: .85rem; border-top: var(--row-rule); }
   .interview div { color: var(--muted); font-size: var(--type-label); font-weight: 600; }
   .interview :global(.text-link) { display: inline-block; padding-block: .35rem; line-height: 1.6; }
   .interview p { margin: .25rem 0 0; font-size: var(--type-small); line-height: 1.75; }

@@ -81,7 +81,7 @@
   },
   "/articles/review-an-ai-workflow/": {
     "text": "AIの間違いやうそ、答えのばらつきを減らし、精度を上げる方法",
-    "hash": "7be06b7b40ac7217",
+    "hash": "88d331302f38f36a",
     "checked": "2027-01-02"
   },
   "/articles/set-a-finish-line/": {
@@ -141,22 +141,22 @@
   },
   "/services/": {
     "text": "3つの支援の違いと料金の比較。開発が必要かどうか",
-    "hash": "b73ad7b6b603aa1c",
+    "hash": "715074d2e82160f4",
     "checked": "2027-01-02"
   },
   "/services/ai-adoption/": {
     "text": "入れたAIが使われないとき、今の道具のまま見直す支援と料金",
-    "hash": "472368caa2e7ca21",
+    "hash": "725acbf37dbfbb1b",
     "checked": "2027-01-02"
   },
   "/services/training/": {
     "text": "社員向けAI研修の内容、人数別の料金、出張費、受け方",
-    "hash": "ea5af4732e90fc20",
+    "hash": "0508d864f81898a7",
     "checked": "2027-01-02"
   },
   "/services/workflows/": {
     "text": "転記・集計・日報などを自動化する開発の内容、月額、契約期間",
-    "hash": "71e706d733721a34",
+    "hash": "19f13446b9533b28",
     "checked": "2027-01-02"
   },
   "/terms/": {

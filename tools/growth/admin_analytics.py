@@ -1,7 +1,9 @@
 """同意済みの日次集計結果を管理者画面専用の非公開KVへ同期する。"""
 
 import json
+from collections import Counter
 from copy import deepcopy
+from http.client import HTTPException
 import re
 import sqlite3
 from pathlib import Path
@@ -29,6 +31,31 @@ def search_summary(memory):
                                                               'target_known', 'target_same', 'google_only', 'api_only') if key in row}
                                     for row in memory['api_comparison']]
     return result
+
+
+def citation_summary(history, prompts):
+    """CLIの参考値だけを組み立てる。壊れた記録があっても従来の表示を保つ。"""
+    from ai_citation import PAGE, PROVIDERS, REASONS, load_state, unfinished
+    state, held = load_state(history / 'ai-citation/latest.json')
+    if not state or not state['day']:
+        return None
+    known = {f"{prompt['id']}:{provider}" for prompt in prompts for provider in PROVIDERS}
+    results = []
+    for key, row in state['results'].items():
+        if key not in known or key in held:
+            continue
+        result = {name: row[name] for name in ('prompt_id', 'provider', 'checked_on', 'outcome', 'found')}
+        path = row.get('cited_path')
+        if row['outcome'] == 'cited' and isinstance(path, str) and PAGE.fullmatch(path):
+            result['cited_path'] = path
+        results.append(result)
+    issues = Counter((key.split(':')[1], REASONS[reason]) for key, reason in unfinished(state, held).items() if key in known)
+    done = sum(row['checked_on'] == state['day'] for row in results)
+    return {'day': state['day'], 'updated_at': state['updated_at'],
+            'providers': [{'key': key, 'name': name} for key, name in PROVIDERS.items()],
+            'target': done + issues.total(), 'done': done,
+            'issues': [{'provider': key, 'reason': reason, 'count': count} for (key, reason), count in issues.items()],
+            'results': results}
 
 
 def load_sync_credentials(config_path, root, origin):
@@ -100,9 +127,15 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
                 watch, answers = regional_report(history or root / 'knowledge/local', origin, scope)
                 snapshot['scopes'][source]['watch'] = watch
                 from free_rank import summary as rank_summary
+                from rank_drops import summary as rank_drops
                 from rank_review import findings
                 report = rank_summary(history or root / 'knowledge/local')
                 snapshot['scopes'][source]['organic_check'] = {**report, 'reviews': findings(report)}
+                try:
+                    snapshot['scopes'][source]['organic_check']['drops'] = rank_drops(report)
+                except (ValueError, KeyError, TypeError, AttributeError) as error:
+                    # 順位の変化を読めなくても、ほかの集計の同期は続ける。
+                    print(f'順位の変化は未確認です（{type(error).__name__}）', flush=True)
                 # 非公開画面で比較する統計の確定版。集計時の外部アクセスを増やさない。
                 area = json.loads(Path(__file__).with_name('hyogo-market-2024.json').read_text(encoding='utf-8'))
                 examples = (history or root / 'knowledge/local') / 'regional-sales/hyogo-samples.json'
@@ -110,6 +143,8 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
                     area['examples'] = json.loads(examples.read_text(encoding='utf-8'))
                 snapshot['scopes'][source]['hyogo'] = area
                 snapshot['regional_ai'] = {**answers, 'archive_end': SCREEN_SEARCH_STOP.date().isoformat()}
+                if auto := citation_summary(history or root / 'knowledge/local', answers['prompts']):
+                    snapshot['regional_ai']['auto'] = auto
                 observed = {term for rows in scope['current'].values() for term in rows}
                 destinations = {}
                 for row in catalog.values():
@@ -142,6 +177,9 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
         # 日次推移と施策・記録の要約だけを送る。第三者AIの回答本文や一次情報の本文は含めない。
         snapshot['trend'] = insights['trend']
         snapshot['insights'] = {key: insights[key] for key in INSIGHT_KEYS if key in insights}
+        if isinstance(insights.get('page_changes'), dict):
+            from page_comparisons import summary
+            snapshot['insights']['page_changes'] = summary(insights['page_changes'])
         if isinstance(insights.get('search_memory'), dict):
             snapshot['insights']['search_memory'] = search_summary(insights['search_memory'])
         # D1には非公開SQLiteの匿名集計・期間分析・監視状態を履歴として同期する。
@@ -169,7 +207,7 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
         with urlopen(request, timeout=20) as result:
             if not json.load(result).get('success'):
                 raise ValueError('同期に失敗')
-    except (OSError, URLError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+    except (OSError, HTTPException, URLError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
         print('管理者画面への集計同期に失敗しました。既存の集計記録を保持します。', flush=True)
         return False
     print('管理者画面への集計を同期しました。', flush=True)

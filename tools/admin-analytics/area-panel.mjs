@@ -1,22 +1,32 @@
 import { escape } from './charts.mjs';
-import { searchObservations, searchThemes, rank } from './rank-observations.mjs';
-import { citationCounts, providers, outcomes } from './regional-checks.mjs';
-import { places, regions } from './hyogo-areas.mjs';
+import { searchObservations, searchThemes } from './rank-observations.mjs';
+import { autoChecks, autoProviders, citationCounts, providers, outcomes } from './regional-checks.mjs';
+import { focus, places, regions } from './hyogo-areas.mjs';
+import { aiOverview } from './ai-overview.mjs';
+
+function verdict(entries, names, day) {
+  const { known, cited } = citationCounts(entries);
+  const dates = entries.map(row => row.checked_on).sort();
+  const label = dates[0] < day ? entries.map(row => names.get(row.provider) +
+    (row.outcome === 'cited' ? 'で引用' : '：' + outcomes.get(row.outcome)) + '（' + row.checked_on + '）').join('、')
+    : cited.length ? cited.map(r=>names.get(r.provider)).join('、') + 'で引用'
+    : !known.length ? (entries.length ? '判定保留' : '未記録')
+    : known.map(r=>outcomes.get(r.outcome)).filter((name,i,all)=>all.indexOf(name)===i).join('、');
+  return { label, known:known.length, cited:cited.length, held:entries.length > 0 && !known.length, first:dates[0], last:dates.at(-1) };
+}
 
 function aiResult(item, ai) {
   if (!item) return { label:'質問未登録' };
-  if (!ai.ready) return { label:'読込不可' };
-  const entries = Object.values(ai.saved.get(item.id) ?? {});
-  const { known: certain, cited: cites } = citationCounts(entries);
-  const label = cites.length ? cites.map(r=>providers.get(r.provider)).join('、') + 'で引用'
-    : !certain.length ? (entries.length ? '判定保留' : '未記録')
-    : certain.map(r=>outcomes.get(r.outcome)).filter((name,i,all)=>all.indexOf(name)===i).join('、');
-  return {label, certain:certain.length, cited:cites.length, held:entries.length > 0 && !certain.length, last:entries.map(r=>r.checked_on).sort().at(-1)};
+  const auto = verdict(autoChecks(ai, item.id), autoProviders, ai.auto?.day);
+  const manual = ai.ready ? verdict(Object.values(ai.saved.get(item.id) ?? {}), providers) : { label:'読込不可' };
+  // 手動の記録を優先し、無いときだけ自動確認の結果を、そうと分かる言葉で出す。
+  const label = manual.known || manual.held || !auto.known ? manual.label : '自動確認：' + auto.label;
+  return { ...manual, label, auto };
 }
 
-function searchCell({row, held}) {
-  if (!row) return held ? '<span class="area-warn">判定保留</span>' : '未確認';
-  return row.position ? `<strong>${rank(row)}</strong>` : rank(row);
+function searchCell({text, listed, held}) {
+  if (!text) return held ? '<span class="area-warn">判定保留</span>' : '未確認';
+  return listed ? '<strong>' + text + '</strong>' : text;
 }
 
 // 質問の登録が先行した場合も、検索が欠測した場合も、手動記録を表示する。
@@ -31,27 +41,29 @@ function citationRegions(ai, report) {
       const prompt = prompts.get(topic);
       return { topic, prompt, result: aiResult(prompt, ai) };
     });
-    const known = topics.filter(t => t.result.certain).length;
-    const cited = topics.filter(t => t.result.cited).length;
-    const pending = topics.filter(t => t.result.held).length;
-    const last = topics.map(t => t.result.last).filter(Boolean).sort().at(-1);
-    return { name: regions[index], area, topics, known, cited, pending, last, registered: topics.some(t => t.prompt), hasSearch: search.has(area) };
+    const count = pick => topics.filter(t => pick(t.result)).length;
+    const dates = pick => topics.map(t => pick(t.result)).filter(Boolean).sort();
+    return { name: regions[index], area, topics, known: count(r => r.known), cited: count(r => r.cited), pending: count(r => r.held),
+      last: dates(r => r.last).at(-1), auto: { known: count(r => r.auto?.known), cited: count(r => r.auto?.cited), first: dates(r => r.auto?.first)[0], last: dates(r => r.auto?.last).at(-1) },
+      registered: topics.some(t => t.prompt), hasSearch: search.has(area) };
   }).filter(group => group.topics.length);
 }
 
 function areaCount(group, ai) {
   const { topics, pending, known, missing } = group;
-  if (ai && !ai.ready) return '読込不可';
+  const auto = group.auto?.known ? `自動確認は${group.auto.known}問中${group.auto.cited}問で引用` : '';
+  const withAuto = text => auto ? `${text} <small>${auto}</small>` : text;
+  if (ai && !ai.ready) return auto || '読込不可';
   if (!known) {
-    if (pending) return '判定保留';
+    if (pending) return withAuto('判定保留');
     if (ai && !group.registered) return '質問未登録';
-    return ai ? '未記録' : '未確認';
+    return ai ? auto || '未記録' : '未確認';
   }
   const hits = ai ? group.cited : group.listed;
   const partial = ai ? known < topics.length : pending + missing > 0;
-  if (partial && !hits) return '判定中';
+  if (partial && !hits) return withAuto('判定中');
   const result = ai ? `引用 ${hits}問` : `掲載 ${hits}語`;
-  return partial ? result + ' <small>一部未判定</small>' : result;
+  return withAuto(partial ? result + ' <small>一部未判定</small>' : result);
 }
 
 export function areaPanel(report, params, ai=null, searchGroups) {
@@ -65,7 +77,7 @@ export function areaPanel(report, params, ai=null, searchGroups) {
     const held = !ai && group.pending ? `<small>保留 ${group.pending}件</small>` : '';
     return `<a href="?view=${view}&amp;area=${encodeURIComponent(group.area)}#area-focus"${active===group?' aria-current="true"':''}><strong>${group.name}</strong><span>${count}</span>${held}</a>`;
   });
-  const {name, area, topics, pending, missing, registered, known, last} = active;
+  const {name, area, topics, pending, missing, registered, known, last, auto} = active;
   const title = ai ? 'AI回答での公式サイトの引用' : '地域別のGoogle検索順位';
   const selection = ai && !active.hasSearch && !ai.focus ? '登録' : '重点';
   const note=ai ? selection+'質問での自社サイトの引用数（手動記録）。複数のAIが同じ質問で引用しても1問です。'
@@ -73,9 +85,10 @@ export function areaPanel(report, params, ai=null, searchGroups) {
   const statuses = ai ? [
     !ai.ready && '手動記録を読み込めません。',
     ai.ready && !registered && 'この地域の質問は未登録です。',
-    ai.ready && registered && !known && !pending && '未判定です。テーマを開いて回答を記録してください。',
+    ai.ready && registered && !known && !pending && !auto.known && '未判定です。テーマを開いて回答を記録してください。',
     pending && `判定保留 ${pending}問`,
     last && '最終記録 '+escape(last),
+    auto.known && `自動確認 ${auto.known}問（${auto.first !== auto.last ? escape(auto.first) + '〜' : ''}${escape(auto.last)}まで）`,
   ] : [
     pending && `判定保留 ${pending}件`,
     missing && `未確認 ${missing}件`,
@@ -94,11 +107,12 @@ export function areaPanel(report, params, ai=null, searchGroups) {
     <h3>${title}</h3><p class="muted">${note}</p>
     <nav aria-label="重点地域を選択">${labels.join('')}</nav>
     <div class="area-spot"><strong>${name}</strong>${otherLink}</div>
+    ${ai && name === focus ? aiOverview(report) : ''}
     ${summary ? `<p>${ai ? '' : '検索地点別　'}${summary}</p>` : ''}
-    <details class="area-topics"${!ai || params.has('area')?' open':''}><summary>${name}の${selection}${topics.length}テーマを確認</summary>
+    <details class="area-topics"><summary>${name}の${selection}${topics.length}テーマを確認</summary>
       <table aria-label="${name}の${ai ? title : '自社サイトのGoogle検索順位'}"><thead><tr><th scope="col">テーマ</th>${headings.map(t=>'<th scope="col">'+escape(t)+'</th>').join('')}</tr></thead>
       <tbody>${lines.join('')}</tbody></table>
-      ${ai ? '<p class="muted">質問とAIごとの最新の手動記録を使います。リンクのみ・社名のみの回答は引用に数えません。</p>' : ''}
+      ${ai ? '<p class="muted">質問とAIごとの最新の手動記録を使います。リンクのみ・社名のみの回答は引用に数えません。「自動確認」は媒体ごとの最新の参考値で、手動記録の引用数には足しません。</p>' : ''}
     </details>
   </div>`;
 }

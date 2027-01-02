@@ -12,6 +12,10 @@ export interface WorkPhoto {
 
 type WorkGroup = 'hyogo-ai' | 'akashi-ai-lab' | 'practice'
 
+/** 事例の要点の表で使う項目名。「変化」だけは、1件目に動きを付けるときの目印にもなる。 */
+export const changeLabel = '変化'
+type BriefLabel = typeof changeLabel | '困りごと' | '取り組み' | '学び' | '会場' | '回数' | '内容'
+
 interface WorkFields {
   id: string
   category: string
@@ -21,6 +25,8 @@ interface WorkFields {
   date?: string
   services: string[]
   description?: string
+  /** 一覧で見せる要点。descriptionとdetailsに書いた事実だけを、見出しと短い一文の組にする。 */
+  brief?: readonly (readonly [label: BriefLabel, text: string])[]
   details?: {
     context: string
     approach: string
@@ -37,6 +43,8 @@ export type Work = WorkFields & (
   { group: 'practice'; practiceKind: 'company' | 'community' | 'own'; featuredCase?: boolean }
   | { group: Exclude<WorkGroup, 'practice'>; practiceKind?: never }
 )
+/** いくつもの事例から選ぶ一覧で使う大きな分類。詳しいページでは、事例ごとの category を見せる。 */
+export const practiceLabels = { company: '企業への支援・研修', community: '地域での活動', own: '自社の実践' }
 
 export const hyogoTalkPhoto: WorkPhoto = {
   src: '/images/hyogo-ai-talk.webp',
@@ -221,6 +229,11 @@ export const works: Work[] = [
     category: '導入支援実績',
     title: '面談・会議の議事録作成をAIで効率化',
     services: ['ai-adoption'],
+    brief: [
+      ['困りごと', '面談のたびに、議事録の作成に時間がかかる'],
+      ['取り組み', '今ある仕組みで使える、議事録用のプロンプトを提供'],
+      ['変化', '作業時間を削減できたと、導入先から報告'],
+    ],
     description: '企業の既存の議事録作成の仕組みに、AIに慣れていない担当者も使いやすい議事録作成用のプロンプトを提供しました。',
     details: {
       context: '企業で複数の面談が行われており、担当者が面談に同席してその都度議事録を作成する業務に時間がかかっていました。',
@@ -238,6 +251,10 @@ export const works: Work[] = [
     title: '運送会社の手書き配車表をスマートフォンでデータ化',
     featuredCase: true,
     services: ['workflows'],
+    brief: [
+      ['困りごと', '運送会社で、手書きの配車表を専用システムへ転記'],
+      ['取り組み', 'スマートフォンで撮った配車表を、データに変えるツールを開発'],
+    ],
     description: '運送会社で手書きの配車表の情報を既存の専用システムへ入力する業務を見直し、スマートフォンの撮影画像をデータに変換するツールを開発しました。',
     details: {
       context: '従来は配車表を手書きで作り、同じ内容を専用システムへ転記した後、管理者が確認していました。',
@@ -253,6 +270,10 @@ export const works: Work[] = [
     title: '業務のヒアリングから利用後の改善につなげる仕組み',
     featuredCase: true,
     services: ['ai-adoption'],
+    brief: [
+      ['取り組み', '業務と欲しい成果を聞き取り、要望を改善につなげる手順を整備'],
+      ['学び', '目に見える成果が出なかった経験から、作る前に目安と条件を確認'],
+    ],
     articleSlug: 'set-a-finish-line',
     details: {
       context: '過去のAI導入支援で、お客様の業務や欲しい成果を聞き出し、打ち合わせで認識を合わせ、作った仕組みへの要望を改善につなげる手順を整えてきました。現在の業務改善や開発前の認識合わせにも生かしている経験です。独自の開発はAI業務自動化支援でご相談いただけます。',
@@ -279,6 +300,10 @@ export const works: Work[] = [
     category: '登壇・実践活動',
     title: '仕事の疑問を一人ずつ聞くAI研修',
     services: ['training'],
+    brief: [
+      ['困りごと', '社員によって、AIの利用経験や理解度が違う'],
+      ['取り組み', '2時間の研修で、一人ひとりの仕事の疑問に答える'],
+    ],
     details: {
       context: '上場企業でプロンプト研修を担当した経験から、社員ごとのAI利用経験や理解度に応じた説明が必要だと学びました。現在のグループ研修では、2時間を一人ひとりの業務に充て、疑問が生じたときに助言を受けられる形で進めています。',
       approach: '各自の実務を進めながら、必要に応じて一人ずつ質問を伺います。その場で実演や操作を行い、他の方への回答も自分の仕事に生かしていただきます。',
@@ -292,7 +317,12 @@ export const works: Work[] = [
     category: '勉強会・地域メディア掲載',
     title: '明石商工会議所でのAI勉強会・質問会',
     services: ['training'],
-    description: '明石商工会議所でAI勉強会や質問会を開催してきました。明石市内では毎月2回ほど継続し、仕事に合うプロンプトの作成、議事録やプレゼン資料づくり、SNS原稿、日々の作業の自動化などをテーマにしています。個人事業主・会社員などの質問に応じ、その場で一緒に試します。2026年2月から7月にかけて、地域メディアの明石じゃーなるにも複数回、開催案内が掲載されました。',
+    brief: [
+      ['会場', '明石商工会議所'],
+      ['回数', `明石市内で${akashiAiLab.frequency}`],
+      ['内容', 'プロンプト・議事録・資料・SNS原稿・作業の自動化'],
+    ],
+    description: `明石商工会議所でAI勉強会や質問会を開催してきました。明石市内では${akashiAiLab.frequency}継続し、仕事に合うプロンプトの作成、議事録やプレゼン資料づくり、SNS原稿、日々の作業の自動化などをテーマにしています。個人事業主・会社員などの質問に応じ、その場で一緒に試します。2026年2月から7月にかけて、地域メディアの明石じゃーなるにも複数回、開催案内が掲載されました。`,
     references: ['akashi-prompt-workshop', 'akashi-workshop-march', 'akashi-workshop-may', 'akashi-workshop', 'akashi-writing-workshop-july'],
     photos: [
       {
@@ -312,6 +342,11 @@ export const works: Work[] = [
     category: '自身の運用・公開発信',
     title: 'SNS原稿を作る仕組みの見直し',
     services: ['workflows'],
+    brief: [
+      ['困りごと', 'SNSの投稿で、自分の思いが伝わっていないと指摘を受けた'],
+      ['取り組み', 'AIの下書きを手直しし、直した理由を次の投稿の指示に反映'],
+      ['変化', '自分のSNS原稿で、何度も直していた箇所が減った'],
+    ],
     details: {
       context: 'SNS発信を続ける中で、自分の思いが伝わっていないと指摘を受けたことがきっかけでした。YouTubeで話した内容を文字起こしし、SNS原稿の材料にしました。',
       approach: 'AIに下書きを作ってもらい、自分の言葉で手直ししてから公開します。修正前後の文章を見比べ、直した理由を次の投稿の指示に反映しています。',
@@ -326,6 +361,10 @@ export const works: Work[] = [
     category: '自身の開発・運用',
     title: '会議の記録から議事録の共有までを自動化',
     services: ['workflows'],
+    brief: [
+      ['取り組み', '会議の記録から議事録を作り、Slackで共有する仕組みを構築'],
+      ['変化', '自身の運用で、議事録の作成時間と情報共有の負担を減らせた'],
+    ],
     articleSlug: 'ai-harness-design',
     details: {
       context: '自身でGoogle Meetの会議記録を使い、議事録の作成からSlackでの共有までをつなぐ仕組みを構築し、運用しました。',
@@ -342,6 +381,11 @@ export const works: Work[] = [
     title: 'AIの成果物を評価基準に沿って確認・改善する仕組み',
     featuredCase: true,
     services: ['workflows'],
+    brief: [
+      ['取り組み', '自身の開発で、AIの成果物を仕事ごとの基準で検査・修正'],
+      ['変化', '品質が高まった試行も、評価が重く進みの遅い試行もあった'],
+      ['学び', '動く試作品を先に作り、確かめながら評価の方法を見直す'],
+    ],
     articleSlug: 'review-an-ai-workflow',
     details: {
       context: 'Claude Codeでの自身の開発で、仕事ごとの評価基準を定め、AIの成果物を検査し、修正した結果を再評価する工程を組み込みました。',
@@ -357,6 +401,11 @@ export const works: Work[] = [
     category: '自身の開発・公開検証',
     title: '複数の作業を順序立てて進めるAIの仕組み',
     services: ['workflows'],
+    brief: [
+      ['取り組み', '作業の仕様と実行結果を記録し、次の作業へつなぐ仕組みを試行'],
+      ['変化', '自身の試行で、複数の機能を並行して開発できた'],
+      ['学び', 'AIの利用量も増えたため、必要な工程に絞る改善点を発見'],
+    ],
     details: {
       context: '複数の開発作業について、AIへ渡す作業の仕様と実行結果を記録し、後続の作業へ連携する仕組みを試しました。',
       approach: '作業ごとにレポートを作り、次の工程の材料として利用しました。',
@@ -371,6 +420,11 @@ export const works: Work[] = [
     category: '自身の運用・公開発信',
     title: 'AIが参照するナレッジ情報の矛盾を減らす運用',
     services: ['workflows'],
+    brief: [
+      ['困りごと', '情報や指示が食い違い、AIから意図した回答を得にくい'],
+      ['取り組み', '似た情報を足すとき、既存の情報との食い違いを確認'],
+      ['変化', '自身の運用で、意図した回答を得やすくなった'],
+    ],
     details: {
       context: '蓄積した情報やAIへの指示に食い違いがあると、意図した回答を得にくくなる経験から、自身のナレッジの更新方法を見直しました。',
       approach: '内容が似た情報を追加する際、既存の情報との食い違いを確認して、現在使うべき情報を整理する運用にしました。',

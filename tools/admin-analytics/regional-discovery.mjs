@@ -1,6 +1,5 @@
-import { dataTable, escape, number } from './charts.mjs';
-import { block, fold } from './discovery-summary.mjs';
-import { citationCounts, outcomes, providers, todayInJapan } from './regional-checks.mjs';
+import { block, dataTable, escape, fold, number } from './charts.mjs';
+import { autoChecks, autoProviders, citationCounts, outcomes, providers, todayInJapan } from './regional-checks.mjs';
 import { places, cities, focus, county } from './hyogo-areas.mjs';
 
 const fullCity = new RegExp(county + '\\s*(' + cities.join('|') + ')','g');
@@ -97,6 +96,14 @@ function showChecks(results) {
   return entries.length ? entries.map(text => `<li>${escape(text)}</li>`).join('') : '<li>未確認</li>';
 }
 
+function showAutoChecks(rows) {
+  return rows.map(row => {
+    // 検索結果を読み取れないAIもある。分かったときだけ、引用との違いを添える。
+    const listed = row.outcome === 'cited' ? '' : row.found === true ? '・検索結果には掲載あり' : row.found === false ? '・検索結果にも掲載なし' : '';
+    return `<li>${escape(`${autoProviders.get(row.provider)}　${labels[row.outcome]}${listed}　${row.cited_path ?? ''}　${row.checked_on}`)}</li>`;
+  }).join('');
+}
+
 function entryForm(row, saved) {
   const options = values => [...values].map(([key,text]) => `<option value="${escape(key)}">${escape(text)}</option>`).join('');
   const day = todayInJapan();
@@ -159,13 +166,13 @@ export function regionalReview(report, checks) {
   const prompts = report?.prompts ?? [];
   const groups = new Map(places.map(place => [place, new Map()]));
   for (const prompt of prompts) groups.get(prompt.region)?.set(prompt.topic, prompt);
-  return { prompts, groups, saved: latestChecks(prompts, checks), ready: checks != null, focus: report?.focus_topics };
+  return { prompts, groups, saved: latestChecks(prompts, checks), ready: checks != null, focus: report?.focus_topics, auto: report?.auto };
 }
 
 export function regionalAnswers(report, params, review) {
   const { prompts, groups, saved, ready } = review;
   if (!prompts.length) return null;
-  const { comparison, other, archive_end } = report;
+  const { comparison, other, archive_end, auto } = report;
   const picked = prompts.find(row => row.id === params.get('ask'));
   const checking = !ready ? '<p class="notice">手動記録を読み込めません。過去の観測だけを表示します。</p>'
     : picked ? entryForm(picked, saved.get(picked.id)) : '';
@@ -194,8 +201,10 @@ export function regionalAnswers(report, params, review) {
     const cards = group.map(row => {
       const recent = saved.get(row.id);
       const edit = !ready ? '' : `<a href="?view=aio&amp;ask=${escape(row.id)}#ai-check">回答を記録</a>`;
+      const autos = autoChecks(report, row.id);
       return `<li><div><strong>${escape(row.topic)}</strong>${edit}</div><p>${escape(row.question)}</p>
         ${!ready ? '' : `<small>手動確認</small><ul>${showChecks(recent)}</ul>`}
+        ${autos.length ? `<small>自動確認（CLI参考値）</small><ul>${showAutoChecks(autos)}</ul>` : ''}
         ${Object.keys(row.results).length ? `<small>自動確認時の回答</small><ul>${showChecks(row.results)}</ul>` : ''}</li>`;
     });
     sections.push(fold(`${place}の質問と引用先　${group.length}問`, `<ul class="ai-prompts">${cards.join('')}</ul>`));
@@ -203,11 +212,15 @@ export function regionalAnswers(report, params, review) {
   const archive = (comparison?.questions ? pastComparison(comparison) : '') + citationPlan(prompts);
   const previous = !other?.length ? '' : fold('言い回しが異なる過去の質問', other.map(row =>
     `<h4>${escape(row.region)}　${escape(row.question)}</h4><ul>${showChecks(row.results)}</ul>`).join(''));
+  const reasons = [...new Set((auto?.issues ?? []).map(row => row.reason))].join('、');
+  const autoSummary = auto ? `<p>自動確認（CLI参考値）　${escape(auto.day)}に${number(auto.target)}回答中${number(auto.done)}回答を取得${reasons ? `。未取得の理由　${escape(reasons)}` : ''}</p>
+    <p class="muted">契約中の公式ツールのウェブ検索で確かめています。ChatGPTなどの画面で見る回答とは異なる場合があります。Claudeは利用枠の残りを自動で確かめられないため、1回失敗した時点でその回の残りを止めます。</p>` : '';
   return block('ai-regions',`${places[0]}を最優先に${county}と重点${cities.length}市のAI引用を比較`, `
     <p>以下は登録した全質問の集計です。手動の引用数はAIごとの回答単位で数えます。</p>
     <p>地域だけを替えた${topics.size}通りの質問を、媒体別に比べられます。地域は質問文に含まれる地名です。</p>
     ${params.get('saved') === 'yes' && picked && Object.keys(saved.get(picked.id)).length ? '<p role="status">確認結果を保存しました。</p>' : ''}
     ${checking}
+    ${autoSummary}
     ${dataTable(columns, summary,
       {caption:'地域別のAI質問と公式サイトの引用',text: archived ? [3,4] : [3]})}
     <p class="muted">手動確認は質問と媒体ごとに最新の回答を使います。判定保留も記録済みに含め、引用率の計算からは除きます。${archived ? `参考欄は${escape(archive_end)}までの7日間に同じ質問で引用を判定できた件数のうち、1媒体以上で公式サイトが引用された質問数を示します。` : ''}未取得分を「掲載なし」に含めません。</p>
