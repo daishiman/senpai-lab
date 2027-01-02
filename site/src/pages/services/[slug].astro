@@ -22,7 +22,7 @@ import { articleLink, articlePath, articles } from '../../data/articles'
 import { getFaqGroup } from '../../data/faq'
 import { firstViewLimits, splitFirst } from '../../data/first-view'
 import { workPath, works } from '../../data/works'
-import { areasServed, canonicalUrl, standardFee, priceUnitLabels, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
+import { areasServed, brand, canonicalUrl, standardFee, priceUnitLabels, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
 import { sentenceSegments } from '../../lib/phrase-text'
 import type { InferGetStaticPropsType } from 'astro'
 
@@ -47,7 +47,9 @@ const examples = [
 }))
 const linkedReadings = new Set([rationaleReading, ...supportReadingSlugs, ...examples.map(example => example.readingSlug)])
 const reading = articles.filter(article => article.service === service.slug && !linkedReadings.has(article.slug))
-const cases = works.filter(item => item.services.includes(service.slug))
+// サービス一覧に載せている代表例、変化を確かめた事例の順に先に見せる。
+const casePriority = (work: (typeof works)[number]) => work.group === 'practice' && work.featuredCase ? 2 : work.details?.outcome ? 1 : 0
+const cases = works.filter(item => item.services.includes(service.slug)).sort((a, b) => casePriority(b) - casePriority(a))
 // 要点を先に見せ、残りと補足はボタンの先に置く。件数は data/first-view.ts で決める。
 const [firstScenarios, otherScenarios] = splitFirst(service.scenarios, firstViewLimits.pairs)
 const [firstCases, otherCases] = splitFirst(cases, firstViewLimits.items)
@@ -77,7 +79,7 @@ const entity = {
   description,
   url: canonicalUrl(servicePath(service.slug)),
   areaServed: areasServed,
-  brand: { '@type': 'Brand', name: site.brand, url: canonicalUrl('/') },
+  brand,
   provider: serviceProvider,
   availableChannel: { '@type': 'ServiceChannel', serviceUrl: canonicalUrl('/contact/') },
   audience: { '@type': 'BusinessAudience', audienceType: '企業・事業者' },
@@ -196,6 +198,7 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
                 <p class="eyebrow">{item.category}</p>
                 <h3><SiteLink class="text-link" href={workPath(item)}><PhraseText text={item.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
                 {(item.description ?? item.details?.context) && <p><PhraseText text={sentenceSegments(item.description ?? item.details?.context ?? '')[0]} /></p>}
+                {item.details?.outcome && <p><strong>確認した変化</strong><PhraseText text={item.details.outcome} /></p>}
               </article>)}
             </div>
             return !part ? list : items.length > 0 && <MoreFold label={`ほかの実践例も見る（${items.length}件）`}>{list}</MoreFold>
@@ -330,5 +333,6 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
   .service-case { border-top: var(--row-rule); padding-block: var(--space-group); }
   .service-case:last-child { border-bottom: var(--row-rule); }
   .service-case p { margin: .4rem 0; }
+  .service-case p > strong { display: block; color: var(--accent); font-size: var(--type-small); }
   .service-case .eyebrow { margin: 0 0 .35rem; }
 </style>

@@ -6,7 +6,12 @@
     "web": ["S135", "S203", "S254"]
   },
   "manualPageUpdates": [
-    {"path": "/services/ai-adoption/", "date": "2027-01-02", "fields": ["body"], "reason": "開けなくなった告知へのリンクと、その説明を削除。"},
+    {"path": "/articles/find-the-first-task/", "date": "2027-01-02", "fields": ["body"], "reason": "日報で最初に試す方法を、負担になっていることごとの表に整理。"},
+    {"path": "/articles/review-an-ai-workflow/", "date": "2027-01-02", "fields": ["body"], "reason": "AIの性能が変わったときの確かめ方を、独立した見出しに整理。"},
+    {"path": "/articles/ai-harness-design/", "date": "2027-01-02", "fields": ["body"], "reason": "作る前に情報を集める方法への案内を追加。"},
+    {"path": "/services/workflows/", "date": "2027-01-02", "fields": ["body"], "reason": "実践例に、活動記録で公開済みの変化を掲載。"},
+    {"path": "/services/training/", "date": "2027-01-02", "fields": ["body"], "reason": "実践例に、活動記録で公開済みの変化を掲載。"},
+    {"path": "/services/ai-adoption/", "date": "2027-01-02", "fields": ["body"], "reason": "開けなくなった告知へのリンクと、その説明を削除。 実践例に、活動記録で公開済みの変化を掲載。"},
     {"path": "/faq/", "date": "2027-01-02", "fields": ["body"], "reason": "何を任せるか決まっていない相談の回答に、日報で試す例を追加。"},
     {"path": "/faq/", "date": "2027-01-01", "fields": ["body"], "reason": "選び方と標準機能で自動化できる場合を、日報の例で説明。 対面で相談できる地域から探せる案内を追加。"},
     {"path": "/services/ai-adoption/", "date": "2027-01-01", "fields": ["title", "description", "body"], "reason": "見積書を修正する際に、依頼文から足りない情報を探す流れを掲載。 既存のAIの活用・設定・標準機能を扱い、開発を含まないことを題名と本文に明記。 対面で相談できる地域と、一緒に確かめる仕事を掲載。"},

@@ -280,12 +280,21 @@ export const areasServed = site.profile.serviceAreas.flatMap(area =>
   area.places.map(place => ({ '@type': place.type, name: place.area })),
 )
 
+// 屋号。代表・サービスのどのページから見ても、同じものだと分かるようにする。
+export const brand = {
+  '@type': 'Brand',
+  '@id': canonicalUrl('/#brand'),
+  name: site.brand,
+  url: canonicalUrl('/'),
+}
+
 export const person = {
   '@type': 'Person',
   '@id': canonicalUrl('/about/profile/#person'),
   name: site.profile.name,
   alternateName: site.profile.reading,
   jobTitle: `${site.brand}代表`,
+  brand,
   url: canonicalUrl('/about/profile/'),
   image: canonicalUrl(profilePhoto.src),
   address: {

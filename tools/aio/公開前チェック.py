@@ -531,6 +531,34 @@ def public_language_issues(page, route):
     return issues
 
 
+def identified_entities(value):
+    """構造化データの入れ子をたどり、@idを持つ項目をすべて返す。"""
+    if isinstance(value, list):
+        return [found for item in value for found in identified_entities(item)]
+    if not isinstance(value, dict):
+        return []
+    return ([value] if "@id" in value else []) + identified_entities(list(value.values()))
+
+
+def structured_identity_issues(pages, brand):
+    """同じ@idが全ページで同じ名前・URLを指し、屋号が設定と一致することを確かめる。"""
+    known, described, referenced = {}, set(), {}
+    for route, page in pages.items():
+        for entity in identified_entities(page.entities):
+            referenced.setdefault(entity["@id"], route)
+            if set(entity) - {"@id", "@type", "@context"}:
+                described.add(entity["@id"])
+            for key in ("name", "url"):
+                if key in entity:
+                    known.setdefault((entity["@id"], key), set()).add(entity[key])
+    issues = [f"構造化データの{identity}の{key}がページによって違います。" for (identity, key), values in known.items() if len(values) > 1]
+    issues.extend(f"{route} 構造化データの{identity}を説明する項目がどのページにもありません。"
+                  for identity, route in referenced.items() if identity not in described)
+    issues.extend(f"{route} 構造化データの屋号を、サイトの設定と一致させてください。" for route, page in pages.items()
+                  if any(item.get("name") != brand for item in entities_of(page.entities, "Brand")))
+    return issues
+
+
 def workflow_description_issues(page, route):
     """議事録作成から関係者への通知、次の作業までつながる説明を確認する。"""
     visible = compact("".join(page.main_text))
@@ -1063,6 +1091,7 @@ def verify(dist, origin, expected_routes=("/",), *, measurement_id=None):
         config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
         load_rules(Path(__file__).resolve().parents[2], "site")
         failures.extend(service_content_issues(pages, config["services"], config["toolPolicy"]["usageFeeNote"], config["contact"]["initialConsultation"], require_offers=bool(origin), operation_support=config["operationSupport"]))
+        failures.extend(structured_identity_issues(pages, config["brand"]))
         for route, page in pages.items():
             if page.favicons != [SITE_FAVICON]:
                 failures.append(f"{route} 180×180の共通ファビコンを1件指定してください。")

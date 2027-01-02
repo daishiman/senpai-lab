@@ -505,9 +505,18 @@ const baseArticles: Article[] = [
         references: ['youtube-method'],
         paragraphs: [
           '登壇動画「[[source:youtube-method]]」では、仕事に合うならExcelや手書きも使えると話しました。',
-          '日報の転記が負担なら、今の表のつなぎ方を見直します。文章を考えることに時間がかかるなら、AIで下書きを作る方法を試せます。一日分の記録を用い、確認・共有・引き継ぎにかかる時間も含めて今のやり方と比べます。',
+          '日報なら、何に時間がかかっているかで、最初に試す方法が変わります。どちらも一日分の記録を用い、確認・共有・引き継ぎにかかる時間も含めて今のやり方と比べます。',
           'まずは最近の一件を選び、何がきっかけで仕事が始まり、どんな資料を使い、何を次の人へ渡すかを書き出してみてください。試した結果をもとに、定時の日報作成・共有や翌日の対応事項の通知など、自動化する範囲を考えられます。',
         ],
+        table: {
+          caption: '日報で最初に試す方法',
+          headers: ['負担になっていること', '最初に試す方法'],
+          rows: [
+            ['同じ内容の転記', '今の表のつなぎ方を見直します。'],
+            ['文章を考えること', 'AIで下書きを作り、担当者が内容を確かめます。'],
+          ],
+        },
+        relatedArticles: ['set-a-finish-line'],
       },
       {
         title: '依頼先を比較するときに聞いておくこと',
@@ -607,6 +616,7 @@ const baseArticles: Article[] = [
           '会議の例なら、利用できる文字起こしの機能、閲覧・送付・登録の権限、関係者に共有してよい情報、誰が内容や宛先を承認するかを先に確認します。利用するAIや外部サービスへの連携には、契約や社内の情報管理ルールによる制約もあります。',
           '未確定の担当者や期限は確認待ちとして残し、必要な権限や承認がそろわない送付・登録は保留します。',
         ],
+        relatedArticles: ['weekly-workflows-2026-12-21'],
       },
       {
         title: '実行結果を記録し、期限前に未完了の仕事を確かめる',
@@ -698,9 +708,16 @@ const baseArticles: Article[] = [
           '一方、note「[[source:note-harness-overevaluation]]」（2026年8月27日）では、AIによる評価・修正の工程を増やしすぎて、仕組みづくりが進まなかった経験を振り返りました。今は一通り使えるものを作って人が確かめ、必要な確認を組み込んで改善することを重視しています。',
           'AIを仕事で使える精度に近づけるには時間がかかります。問題を記録し、資料・指示・手順やAIの選定を見直して、修正した箇所が以前できていた仕事に影響していないかも確認します。',
           '実際の担当者が使うと、最初の試作では分からなかった改善点が見つかることがあります。業務自動化支援では、そのフィードバックを受けて調整し、再利用して確かめる過程を重ねます。',
+        ],
+        references: ['note-instruction-priority', 'youtube-quality-feedback', 'youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period', 'youtube-writing', 'note-harness-overevaluation'],
+      },
+      {
+        title: '使っているAIの性能が変わったら、同じ記録でもう一度確かめる',
+        outlineTitle: 'AIの性能が変わったとき',
+        paragraphs: [
           '利用しているAIの性能が変わると、これまで使えていた仕組みにも調整が必要になることがあります。例えば議事録なら、以前うまく処理できた会議記録をもう一度使い、決定事項・担当者・期限が従来の基準を満たすか確認します。仕上がりが変わった場合は、指示や参照資料を見直し、同じ記録で再度確かめます。',
         ],
-        references: ['note-instruction-priority', 'note-retest-workflow', 'youtube-quality-feedback', 'youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period', 'youtube-writing', 'note-harness-overevaluation'],
+        references: ['note-retest-workflow'],
       },
       {
         title: '業務でのAIの精度改善を相談したい方へ',
