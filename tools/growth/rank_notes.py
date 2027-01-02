@@ -224,7 +224,8 @@ def charges(current, item):
 
 def queued(current):
     """再送の対象を、再送の少ない順・前回の送信が古い順に返す。"""
-    if current.get('daily_max') is not None and current['used'] >= current['daily_max']:
+    if (current.get('daily_max') is not None and current['used'] >= current['daily_max']
+            or current.get('retry_room') == 0):
         return []
     repairs = {r['original']:r for r in current.get('repairs', [])}
     pairs = {(r.get('term'),r.get('city')):r['original'] for r in current.get('repairs', [])}
@@ -289,6 +290,14 @@ def distinct_issues(current):
     return list(known.values())
 
 
+def missing_conditions(current, held):
+    """送信した条件の記録が欠けているとき、どの語の保留か分からない送信の数。"""
+    used, repeats = current.get('used', 0), len(current.get('repairs', []))
+    if len(current.get('sent', [])) + repeats == used:
+        return 0
+    return max(0, current.get('unconfirmed', 0) - held, used - repeats - current.get('checked', 0) - held)
+
+
 def restore(current, locations, evidence=None):
     # 古い送信記録・途中終了も、その日に成功した条件との差だけを保留として復元する。
     # sent は初回だけ、seq は再確認も含む通し番号。番号の照合だけでは補修後にずれる。
@@ -309,11 +318,7 @@ def restore(current, locations, evidence=None):
         current['issues'].append(item)
         known.add((term,city))
     held = sum(i.get('recheck') != 'ok' for i in current['issues'])
-    used, repeats = current.get('used', 0), len(current.get('repairs', []))
-    unlisted = 0
-    if len(current.get('sent', [])) + repeats != used:
-        # 送信した条件の記録が欠けているときは、送信数との差を保留として残す。
-        unlisted = max(0, current.get('unconfirmed', 0) - held, used - repeats - current.get('checked', 0) - held)
+    unlisted = missing_conditions(current, held)
     current['unconfirmed'] = held + unlisted
     current.pop('unlisted', None)
     if unlisted:
@@ -323,7 +328,7 @@ def restore(current, locations, evidence=None):
 def archive(state, current):
     # 翌日も同じ条件を照合できるよう、日付ごとに送信時の状態を保存。
     state.setdefault('diagnostics',{})[current['day']] = {
-        k:current[k] for k in ('used','checked','issues','sent','focus','timings','order','status','step','repairs','notice_stop','slowdowns')
+        k:current[k] for k in ('used','checked','issues','sent','focus','timings','order','status','step','repairs','notice_stop','slowdowns','unconfirmed','unlisted')
         if k in current}
     cutoff = (date.fromisoformat(current['day'])-timedelta(days=29)).isoformat()
     state['diagnostics'] = {d:t for d,t in state['diagnostics'].items() if d>=cutoff}
@@ -344,7 +349,7 @@ def report(state):
     terms={}
     events = dict(state.get('diagnostics',{}))
     today = state['current']
-    if 'sent' in today and today.get('status') != 'running':
+    if ('sent' in today or today.get('used')) and today.get('status') != 'running':
         restore(today,state.get('locations',{}))
     if 'day' in today:
         events[today['day']] = today

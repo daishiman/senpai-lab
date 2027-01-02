@@ -77,7 +77,7 @@ function diagnosis(health) {
   const baseline = anchor && anchor.day !== comparison?.day
     ? `<p>観測方法の変更前（${escape(anchor.day)}）と共通の${number(anchor.count)}条件では、判定済みが${number(anchor.before)}件から${number(anchor.after)}件に変わりました。</p>` : '';
   const rows = health.days.map(row => [
-    row.day, row.order, `${number(row.decided)} / ${number(row.goal)}`, number(row.held)+'件',
+    row.day, row.order, `${number(row.decided)} / ${number(row.goal)}`, number(row.held)+'件' + (row.unknown ? `（ほかに条件不明 ${number(row.unknown)}件）` : ''),
     number(row.notices)+'件', number(row.goal-row.sent)+'件', number(row.adjacent)+'回',
     row.elapsed_ms == null ? '記録なし' : number(row.elapsed_ms)+'ミリ秒',
   ]);

@@ -79,7 +79,9 @@ def codex_search(log):
         if event.get('type') == 'turn.completed':
             completed = True
         item = event.get('item') or {}
-        if item.get('type') == 'web_search':
+        # 検索の開始だけ・失敗した検索は、結果を見た証拠にならない。
+        if (item.get('type') == 'web_search' and event.get('type') == 'item.completed'
+                and item.get('status') in (None, 'completed') and not item.get('error')):
             searched = True
             for source in (item, item.get('action') or {}):
                 if not isinstance(source, dict):
@@ -213,8 +215,8 @@ def collect_locked(folder, execute):
             record = {'prompt_id': identifier, 'provider': provider, 'checked_on': day, **result}
             if 'reason' in result:
                 trial['reason'] = result['reason']
-                # 残量を確かめられないAIは、失敗した回の残りを送らず、利用枠の上限を超えて試し続けない。
-                if result['reason'] == 'error' and agent == 'claude':
+                # 残量を確かめられないAIは、回答や検索を得られなかった時点でその回の残りを送らない。
+                if agent == 'claude':
                     stopped.add(provider)
             else:
                 trial.pop('reason')

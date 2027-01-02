@@ -103,12 +103,21 @@ def inspect_favicon(origin, home, robots):
     return result('ok', '180×180 PNG・Googlebot-ImageのUAでHTTP 200・robots許可。Google検索結果への反映は未確認です。')
 
 
+# 値をコロンでつなぐ指定。クローラー名と区別する。
+# https://developers.google.com/search/docs/crawling-indexing/robots-meta-tag
+VALUED_RULES = {'max-snippet', 'max-image-preview', 'max-video-preview', 'unavailable_after'}
+
+
 def blocks_google(value):
     """X-Robots-Tagのnoindexが、全クローラーかGooglebotに向けたものか。"""
-    agent, colon, rules = value.lower().partition(':')
-    if colon and agent.strip() != 'googlebot':
-        return False
-    return 'noindex' in (rules if colon else agent).replace(',', ' ').split()
+    rules = value.lower()
+    agent, colon, rest = rules.partition(':')
+    agent = agent.strip()
+    if colon and re.fullmatch(r'[\w-]+', agent) and agent not in VALUED_RULES:
+        if agent != 'googlebot':
+            return False
+        rules = rest
+    return not {'noindex', 'none'}.isdisjoint(rule.strip() for rule in rules.split(','))
 
 
 def inspect_responses(origin):
@@ -133,9 +142,6 @@ def inspect_responses(origin):
                     row['status'] = 'ok'
                 elif code == 200:
                     row.update(status='fail', detail='HTTP 200（ソフト404）')
-            elif key == 'pages' and any(blocks_google(value) for name, value in headers.items()
-                                        if name.lower() == 'x-robots-tag'):
-                row.update(status='ok', detail=f'HTTP {code}・noindex')
             elif code in (301, 302, 303, 307, 308):
                 target = urlsplit(urljoin(url, headers.get('Location', '')))
                 # 別のアドレスのトップは、正規のトップへの恒久的な転送だけを正しいとみなす。
@@ -143,6 +149,9 @@ def inspect_responses(origin):
                          and target.netloc.lower() == urlsplit(origin).netloc.lower()
                          and (target.path or '/') == urlsplit(url).path and not target.query)
                 row.update(status='ok' if valid else 'fail', detail=f'HTTP {code}・' + ('転送を確認' if valid else '転送設定に不備'))
+            elif code == 200 and key == 'pages' and any(blocks_google(value) for name, value in headers.items()
+                                                        if name.lower() == 'x-robots-tag'):
+                row.update(status='ok', detail='HTTP 200・noindex')
             elif code == 200:
                 row.update(status='fail', detail='HTTP 200・転送なし' if key == 'www' else 'HTTP 200・転送もnoindexもなし')
         except (OSError, HTTPException, ValueError):

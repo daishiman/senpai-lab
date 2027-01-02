@@ -152,6 +152,8 @@ test('保留の診断を同じ条件の分母で確認し、未取得や過去�
   const baseline={...health.comparison,day:'2026-12-29'};
   assert.match(html({...health,baseline}), /観測方法の変更前（2026-12-29）/);
   assert.doesNotMatch(html({...health,baseline:health.comparison}), /変更前（2026-12-31）/);
+  assert.doesNotMatch(html(health),/条件不明/);
+  assert.match(html({...health,days:[{...health.days[0],held:0,unknown:2}]}),/0件（ほかに条件不明 2件）/);
   const older=html({days:[{...health.days[0],elapsed_ms:null,adjacent:null,order:'記録なし'}]});
   assert.match(older,/比較できる/);
   assert.doesNotMatch(older,/0ミリ秒|undefined|NaN/);

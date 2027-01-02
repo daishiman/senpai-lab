@@ -1,6 +1,7 @@
 """Bright Dataの無料クレジットで、日本語のGoogle自然検索を毎朝2地点から観測する。"""
 
 from calendar import monthrange
+from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timedelta
 import fcntl
@@ -272,8 +273,18 @@ def spent(current):
 
 
 def renewed(prior, cap, available):
-    """無料枠の更新は毎月1日の朝より後に反映される。残高の増加を見てから新しい月に切り替える。"""
-    return available == cap or (available > prior.get('open', prior['left']) and available * 2 > cap)
+    """無料枠の更新は毎月1日の朝より後に反映される。残高の増加を見てから新しい月に切り替える。
+
+    表示の遅れで残高が増えて見えるのは、直前に送った分まで。1日の上限を超える増加だけを更新とみなす。
+    """
+    return available == cap or (available - prior.get('open', prior['left']) > MAX_SENDS and available * 2 > cap)
+
+
+def room(current, day):
+    """本日の配分で、まだ再送に使える回数。画面の案内と実際の送信で同じ値を使う。"""
+    allowance = len(plan(day, current['left'] + spent(current)))
+    return min(MAX_SENDS - current['used'], allowance + allowance // RETRY_SHARE - spent(current),
+               current['left'] - RESERVE)
 
 
 def capture_credits(current, trace, cap, available):
@@ -295,6 +306,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
         current['status'] = 'blocked'
         current.pop('can_resume', None)
         current.pop('pause_notices', None)
+        current.pop('retry_room', None)
     else:
         earlier = state.get('current', {})
         current = {'provider': 'brightdata', 'day': day.isoformat(), 'status': 'blocked', 'used': 0, 'checked': 0}
@@ -374,18 +386,17 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
             if not requests:
                 current['status'] = 'partial' if rechecks else 'limit' if paused else 'ok'
                 return
-        # 同じ語の別地点は後半にまとめ、巡ごとの待機を2回までにする。
-        split = None
         if rechecks:
-            first = {}
-            later = []
+            # 再送の少ない条件を必ず先にする。同じ回数の中だけで、同じ語の別地点を後ろに回す。
+            tries = Counter((r['term'], r['city']) for r in current.get('repairs', []))
+            turns = Counter()
+            order = {}
             for pair in requests:
-                if pair[0] in first:
-                    later.append(pair)
-                else:
-                    first[pair[0]] = pair
-            split = len(first)
-            requests = list(first.values()) + later
+                group = tries[pair], pair[0]
+                order[pair] = tries[pair], turns[group]
+                turns[group] += 1
+            requests.sort(key=order.get)
+        recent = set()
         streak = 0
         checkpoint = None
         cooldowns = iter((60, 120))
@@ -404,7 +415,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
             cluster = False
             if original:
                 # 直前の失敗で空ける時間は、下の連続失敗の待機で決める。
-                delay = RETRY_DELAY if offset == split else 0
+                delay = RETRY_DELAY if term in recent else 0
             elif offset and offset % 10 == 0:
                 cluster = notices >= 5
                 # この中断は一日に一度だけ。再開後も集中する場合は待機を延ばす。
@@ -440,6 +451,9 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
                 current['status'] = 'blocked'
                 current['step'] = 'billing'
                 require_no_recharge(fetch(BILLING, key))
+            if delay >= RETRY_DELAY:
+                recent.clear()
+            recent.add(term)
             if offset and delay:
                 # 待機中の残高変化を確認。すぐに次の語を送る時は直前の照会と共用。
                 current['status'] = 'blocked'
@@ -469,6 +483,8 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
                 current.setdefault('repairs', []).append(dict(seq=current['used'], original=original['seq'],
                                                               term=term, city=city))
                 original.update(retry_seq=current['used'], recheck='interrupted')
+                # 前回の非課金の通知を、応答を受け取れなかった今回の送信に使わない。
+                original.pop('evidence', None)
             else:
                 current.setdefault('sent', []).append([term, city])
             current['step'] = 'query'
@@ -565,6 +581,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
     finally:
         if 'left' in current and 'budget' in state:
             state['budget']['left'] = current['left']
+            current['retry_room'] = max(0, room(current, day))
         notes.archive(state, current)
         store_json(path, state)
 
@@ -622,7 +639,7 @@ def refresh(history, private, origin, now, *, fetch=request_json, extend=False, 
                     return
             elif current.get('day', '') >= day.isoformat() and current.get('status') != 'unset':
                 return
-            if not extend and 'day' in current and 'sent' in current:
+            if not extend and 'day' in current and ('sent' in current or current.get('used')):
                 # 翌朝、前日の原本を更新する前に旧形式の送信順と判定範囲も保全する。
                 notes.restore(current, by_city(state))
                 current.setdefault('focus', [(q,c) for q in focus_terms(current) for c in LOCATIONS])
@@ -744,6 +761,8 @@ def summary(history):
                 message += ' 予備回で無料枠と自動入金を確認し、未送信分から再開します。'
             if notes.queued(today):
                 message += ' 判定保留は予備回で再送します。'
+            elif today.get('retry_room') == 0 and today.get('unconfirmed'):
+                message += ' 本日の配分を使い切ったため、判定保留は次回の朝の観測で調べます。'
         issues = notes.report(state)
         if 'credit_open' in today and 'credit_close' in today:
             message += f" 取得元の残高は開始時{today['credit_open']:,}件、直近の送信後{today['credit_close']:,}件です。"

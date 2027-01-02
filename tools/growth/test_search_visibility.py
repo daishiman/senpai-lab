@@ -48,13 +48,16 @@ class SearchVisibilityTest(unittest.TestCase):
         def redirect(code, location):
             return HTTPError(ORIGIN, code, '', {'Location': location}, None)
 
-        def page(*robots):
+        def page(*robots, code=200):
             headers = Message()
             for value in robots:
                 headers['X-Robots-Tag'] = value
-            response = MagicMock(status=200, headers=headers)
+            response = MagicMock(status=code, headers=headers)
             response.__enter__.return_value = response
             return response
+
+        def hidden(code, location):
+            return HTTPError(ORIGIN, code, '', {'Location': location, 'X-Robots-Tag': 'noindex'}, None)
 
         for missing, www, pages, expected in [
             (404, redirect(301, ORIGIN + '/'), page('follow', 'NoIndex, nofollow'), ['ok']*3),
@@ -62,6 +65,15 @@ class SearchVisibilityTest(unittest.TestCase):
             (404, redirect(301, ORIGIN + '/services/'), redirect(301, ORIGIN + '/?from=pages'), ['ok', 'fail', 'fail']),
             (404, redirect(301, ORIGIN), page('bingbot: noindex'), ['ok', 'ok', 'fail']),
             (404, redirect(301, ORIGIN), page('Googlebot: nofollow, noindex'), ['ok']*3),
+            # noindexが付いていても、別サイトへの転送・一時的な転送・障害は正常にしない。
+            (404, redirect(301, ORIGIN), hidden(302, 'http://other.test/'), ['ok', 'ok', 'fail']),
+            (404, redirect(301, ORIGIN), hidden(301, ORIGIN + '/'), ['ok']*3),
+            (404, redirect(301, ORIGIN), page('noindex', code=503), ['ok', 'ok', 'unknown']),
+            # 値をコロンでつなぐ指定を、クローラー名と取り違えない。
+            (404, redirect(301, ORIGIN), page('noindex, max-snippet:0'), ['ok']*3),
+            (404, redirect(301, ORIGIN), page('max-snippet: 0, noindex'), ['ok']*3),
+            (404, redirect(301, ORIGIN), page('none'), ['ok']*3),
+            (404, redirect(301, ORIGIN), page('max-image-preview: none'), ['ok', 'ok', 'fail']),
             (200, page(), page('nosnippet'), ['fail']*3),
             (200, redirect(301, ORIGIN + '.invalid/'), page(), ['fail']*3),
             (404, redirect(302, ORIGIN), redirect(308, ORIGIN), ['ok', 'fail', 'ok']),
