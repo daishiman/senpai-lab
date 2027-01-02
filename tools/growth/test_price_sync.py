@@ -28,7 +28,7 @@ VALUES = {'workflows': {'amount': 10000, 'months': 3}, 'ai-adoption': {'amount':
           'operation': {'amount': 30000, 'months': 3}, 'training': {'amount': 40000, 'months': 1}}
 
 
-def workbook(amounts=(10000, 20000, 30000, 40000), months=(3, 3, 3, 1), note='メモ', extra=''):
+def workbook(amounts=(10000, 20000, 30000, 40000), months=(3, 3, 3, 1), note='メモ', extra='', term='最低月数（運用は更新単位）'):
     """共有文字列・直接の文字・計算済みの式を混ぜた、小さな単価表。"""
     heads = ('開発（本命）', '導入支援・業務改善', '運用・保守（1か月ごとの更新）', '研修・使い方相談')
 
@@ -44,7 +44,7 @@ def workbook(amounts=(10000, 20000, 30000, 40000), months=(3, 3, 3, 1), note='�
 
     first = (f'<row r="4"><c r="A4" t="s"><v>0</v></c>{titles(4)}</row><row r="5">{text("A5", "公開料金（月）")}{numbers(5, amounts)}</row>'
              f'<row r="6">{text("A6", note)}<c r="B6"/></row>{extra}')
-    second = f'<row r="5">{text("A5", "項目")}{titles(5)}</row><row r="10">{text("A10", "最低契約（か月）")}{numbers(10, months)}</row>'
+    second = f'<row r="5">{text("A5", "項目")}{titles(5)}</row><row r="10">{text("A10", term)}{numbers(10, months)}</row>'
     output = io.BytesIO()
     with zipfile.ZipFile(output, 'w') as archive:
         archive.writestr('xl/sharedStrings.xml', f'<sst {MAIN}><si><r><t>プ</t></r><r><t>ラン</t></r></si></sst>')
@@ -59,7 +59,8 @@ def workbook(amounts=(10000, 20000, 30000, 40000), months=(3, 3, 3, 1), note='�
 
 class ReadTests(TestCase):
     def test_reads_cached_values_by_heading(self):
-        self.assertEqual(sync.sheet_prices(sync.read_book(workbook())), VALUES)
+        for term in ('最低月数（運用は更新単位）', '最低契約（か月）'):
+            self.assertEqual(sync.sheet_prices(sync.read_book(workbook(term=term))), VALUES)
 
     def test_unreadable_or_ambiguous_sheet_stops(self):
         row = '<row r="9"><c r="A9" t="inlineStr"><is><t>公開料金（別）</t></is></c></row>'

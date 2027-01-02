@@ -111,7 +111,7 @@ def _whole(value, field, where):
 def sheet_prices(book):
     """シートの公開料金と契約期間。"""
     amounts = _table(book, '料金一覧', 'プラン', '公開料金（')
-    months = _table(book, '単価と標準工数', '項目', '最低契約')
+    months = _table(book, '単価と標準工数', '項目', '最低')  # 「最低契約」「最低月数」のどちらの見出しでも読む
     return {plan: {'amount': _whole(amounts[plan], 'amount', f'単価表の{LABELS[plan]}'),
                    'months': _whole(months[plan], 'months', f'単価表の{LABELS[plan]}')} for plan in PLANS}
 
