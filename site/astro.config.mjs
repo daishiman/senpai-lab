@@ -4,8 +4,12 @@ import { publicContentSignal, resolveSiteOrigin } from './scripts/site-origin.mj
 import { buildContentJourney } from './scripts/content-journey.mjs'
 import { sourceFingerprint } from './scripts/build-fingerprint.mjs'
 import { makeRss, makeSitemap, readArticleEntries, readPageDescription } from './scripts/search-feeds.mjs'
+import { writeSearchFiles } from './scripts/site-search-source.mjs'
 import { shortenScopes } from './scripts/short-scopes.mjs'
 import searchIntents from './src/data/search-intents.json' with { type: 'json' }
+import searchSummaries from './src/data/site-search-summaries.json' with { type: 'json' }
+import searchTerms from './src/data/site-search-terms.json' with { type: 'json' }
+import siteData from './src/data/site.json' with { type: 'json' }
 
 const publicOrigin = resolveSiteOrigin()
 let fingerprint
@@ -55,7 +59,7 @@ export default defineConfig({
       'astro:build:start': async () => {
         fingerprint = await sourceFingerprint()
       },
-      'astro:build:done': async ({ dir, pages }) => {
+      'astro:build:done': async ({ dir, pages, logger }) => {
         if (!fingerprint || fingerprint !== await sourceFingerprint()) {
           throw new Error('ビルド中にソースが変更されました。最新の内容で再生成してください。')
         }
@@ -70,9 +74,12 @@ export default defineConfig({
           writeFile(new URL('build-info.json', dir), JSON.stringify({ sourceFingerprint: fingerprint, builtAt, origin: publicOrigin ?? null }) + '\n'),
           ...(publicOrigin ? [completeLlms(dir, nodes)] : []),
           ...(publicOrigin ? [writeFile(new URL('rss.xml', dir), makeRss(articleEntries, publicOrigin)),
-            writeFile(new URL('_headers', dir), `/*\n  Content-Signal: ${publicContentSignal}\n/_astro/*\n  Cache-Control: public, max-age=31536000, immutable\n/rss.xml\n  Content-Type: application/rss+xml; charset=utf-8\n/content-journey.json\n  X-Robots-Tag: noindex\n/build-info.json\n  X-Robots-Tag: noindex\nhttps://:project.pages.dev/*\n  X-Robots-Tag: noindex\nhttps://:version.:project.pages.dev/*\n  X-Robots-Tag: noindex\n`)] : []),
+            writeFile(new URL('_headers', dir), `/*\n  Content-Signal: ${publicContentSignal}\n/_astro/*\n  Cache-Control: public, max-age=31536000, immutable\n/rss.xml\n  Content-Type: application/rss+xml; charset=utf-8\n/content-journey.json\n  X-Robots-Tag: noindex\n/build-info.json\n  X-Robots-Tag: noindex\n/search-index.json\n  X-Robots-Tag: noindex\n/search-choices.json\n  X-Robots-Tag: noindex\nhttps://:project.pages.dev/*\n  X-Robots-Tag: noindex\nhttps://:version.:project.pages.dev/*\n  X-Robots-Tag: noindex\n`)] : []),
         ])
-        // FAQのページも書き終えてから、全ページの目印をまとめて短くする。
+        // FAQのページも書き終えてから、公開するHTMLだけを元に検索の索引をつくる。
+        const searchNotes = await writeSearchFiles(dir, { ...searchTerms, summaries: searchSummaries, services: siteData.services, paths: nodes.map(node => node.path) })
+        for (const note of searchNotes) logger.warn(note)
+        // 最後に、全ページの目印をまとめて短くする。
         await shortenScopes(dir)
       },
     },

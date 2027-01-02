@@ -961,7 +961,7 @@ def check_short_viewport(page, origin):
     assert len(page.context.pages) == tabs
     # スマホの上部から1操作で質問へ。入力中は該当分野を開き、回答は選んだときに開く。
     page.goto(origin + "/")
-    faq_link = page.locator('.site-header a[href="/faq/"]')
+    faq_link = page.locator('.primary-nav a[href="/faq/"]')
     expect(faq_link).to_be_in_viewport()
     faq_link.click()
     expect(page).to_have_url(origin + "/faq/")
@@ -1078,7 +1078,8 @@ def check_short_viewport(page, origin):
 
 
 FIND_BARS = {
-    "/articles/": {"query": "#reading-query", "result": "[data-reading-result]", "clear": "[data-reading-clear]", "word": "議事録"},
+    # 読みものは分類だけで絞る。言葉で探すのはヘッダーの検索が受け持つため、query がない。
+    "/articles/": {"result": "[data-reading-result]"},
     "/faq/": {"query": "#faq-query", "result": "[data-faq-result]", "clear": "[data-faq-clear]", "word": "研修"},
 }
 
@@ -1115,23 +1116,24 @@ def scroll_into_list(page, route):
 
 
 def check_find_bar(page, origin):
-    """読みもの・FAQの検索と分類は、一覧の途中でも1行だけヘッダーの下に残る。"""
+    """読みものの分類とFAQの検索・分類は、一覧の途中でも1行だけヘッダーの下に残る。"""
     for route, part in FIND_BARS.items():
         page.goto(origin + route, wait_until="load")
-        query = page.locator(part["query"])
         scroll_into_list(page, route)
         bar = find_bar_position(page)
         assert bar["sticky"] and abs(bar["top"] - bar["header"]) <= 1, (route, bar)
         assert bar["height"] <= 64 and bar["height"] / bar["screen"] <= .12, (route, bar)
         assert bar["overflow"] <= 0, (route, bar)
         expect(page.locator('[data-find-bar][data-stuck]')).to_have_count(1)
-        query.fill(part["word"])
-        expect(page.locator(part["result"])).to_contain_text("件／全")
-        expect_results_below_bar(page, part["result"])
-        page.locator(part["clear"]).click()
-        expect(query).to_have_value("")
-        expect(query).to_be_focused()
-        expect_results_below_bar(page, part["result"])
+        if "query" in part:
+            query = page.locator(part["query"])
+            query.fill(part["word"])
+            expect(page.locator(part["result"])).to_contain_text("件／全")
+            expect_results_below_bar(page, part["result"])
+            page.locator(part["clear"]).click()
+            expect(query).to_have_value("")
+            expect(query).to_be_focused()
+            expect_results_below_bar(page, part["result"])
 
         # 分類は、幅があればタブ（FAQは横の目次）、狭ければ選択欄で選ぶ。どちらも戻ると元に戻る。
         select = page.locator('[data-find-select]')
@@ -1163,28 +1165,15 @@ def check_find_bar(page, origin):
             expect(tab).to_have_attribute("aria-current", "true")
             page.go_back()
             expect(page.locator('[data-find-tab]').first).to_have_attribute("aria-current", "true")
-            # 検索する前の一覧へ戻ったら検索結果を残さず、進むと検索結果に戻る。
-            total = page.locator('[data-article-text]').count()
-            shown = page.locator('[data-article-text]:not([hidden])')
-            tab.click()
-            query.fill(part["word"])
-            found = shown.count()
-            assert 0 < found < total, (route, found, total)
-            page.go_back()
-            expect(query).to_have_value("")
-            expect(shown).to_have_count(total)
+            # 戻ると全件、進むと選んだ分類に戻る。分類でない章へ移っても、選んだ分類を変えない。
+            groups = page.locator('[data-reading-group]')
+            shown = page.locator('[data-reading-group]:not([hidden])')
+            expect(shown).to_have_count(groups.count())
             page.go_forward()
-            expect(query).to_have_value(part["word"])
-            expect(shown).to_have_count(found)
-            # ほかの章へ移っても、検索結果は消さない。
-            page.evaluate("""() => {
-              const chapter = [...document.querySelectorAll('[data-page-outline] a[href^="#"]')].find(link => !document.querySelector(`[data-find-tab][href="${link.hash}"]`));
-              if (chapter) chapter.click(); else location.hash = '#main';
-            }""")
+            expect(shown).to_have_count(1)
+            page.evaluate("location.hash = '#main'")
             render_frames(page)
-            expect(query).to_have_value(part["word"])
-            page.go_back()
-            expect(query).to_have_value(part["word"])
+            expect(shown).to_have_count(1)
 
 
 def check_find_bar_large_text(page, origin):
@@ -1219,7 +1208,8 @@ def check_find_bar_without_javascript(page, origin):
     """JavaScriptが動かないときは検索欄を出さず、分類のリンクと全件を読める。"""
     for route, part in FIND_BARS.items():
         page.goto(origin + route, wait_until="load")
-        expect(page.locator(part["query"])).to_be_hidden()
+        if "query" in part:
+            expect(page.locator(part["query"])).to_be_hidden()
         expect(page.locator('[data-find-select]')).to_be_hidden()
         if route == "/articles/":
             expect(page.locator('[data-find-tab]').first).to_be_visible()

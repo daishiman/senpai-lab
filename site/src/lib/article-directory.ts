@@ -1,5 +1,3 @@
-import { faqSearchTerms, faqSearchText } from './faq-search.ts'
-
 // idは #readings-<id> の直リンクに使うため変えない。
 export const readingCategories = [
   { id: 'start', label: '始め方', title: 'AI導入・業務改善を始める', guide: 'どの仕事からAIを試すか迷ったときに。' },
@@ -12,11 +10,6 @@ export type ReadingCategoryId = (typeof readingCategories)[number]['id']
 
 interface DatedArticle { draftedOn: string; publishedOn?: string }
 interface CategorizedArticle { topic: string; service?: string; readingCategory?: ReadingCategoryId }
-interface SearchableArticle extends CategorizedArticle {
-  title: string
-  description: string
-  sections: { title: string; outlineTitle: string }[]
-}
 
 /** 記事の指定を優先し、なければ話題と関連サービスから決める。どれにも当たらない記事は learn に入れる。 */
 export function readingCategoryOf(article: CategorizedArticle): ReadingCategoryId {
@@ -47,37 +40,4 @@ export function groupReadings<T extends DatedArticle & CategorizedArticle>(artic
     const items = sorted.filter(item => readingCategoryOf(item) === category.id)
     return { ...category, count: items.length, ...foldOlder(items) }
   }).filter(group => group.count > 0)
-}
-
-interface ArticleSearchEntry { body: string; chapters: string[] }
-
-// 別の項目の末尾と先頭がつながって一致しないよう、改行で区切る。
-export function articleSearchEntry(article: SearchableArticle): ArticleSearchEntry {
-  const category = readingCategories.find(({ id }) => id === readingCategoryOf(article))!
-  return {
-    body: [article.title, article.description, article.topic, category.label, category.title].join('\n'),
-    chapters: article.sections.map(section => [...new Set([section.outlineTitle, section.title])].join('\n')),
-  }
-}
-
-/**
- * すべての語を含む記事の番号と、章名だけに当たった語がある章の番号を返す。
- * 検索する語がないときは null（絞り込まない）。
- */
-export function createArticleIndex(entries: readonly ArticleSearchEntry[]) {
-  const index = entries.map(entry => ({
-    body: faqSearchText(entry.body),
-    chapters: entry.chapters.map(chapter => faqSearchText(chapter)),
-  }))
-  return (query: string): Map<number, number[]> | null => {
-    const terms = faqSearchTerms(query)
-    if (!terms.length) return null
-    const hits = new Map<number, number[]>()
-    index.forEach(({ body, chapters }, position) => {
-      const onlyInChapters = terms.filter(term => !body.includes(term))
-      if (!onlyInChapters.every(term => chapters.some(chapter => chapter.includes(term)))) return
-      hits.set(position, chapters.flatMap((chapter, i) => onlyInChapters.some(term => chapter.includes(term)) ? [i] : []))
-    })
-    return hits
-  }
 }

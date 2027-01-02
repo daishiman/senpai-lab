@@ -189,6 +189,8 @@ export function setupFaqSearch() {
     const link = event.target.closest<HTMLAnchorElement>('a[href^="#"]:not([data-suggest])')
     if (link) reveal(link.hash, true)
   })
+  // サイト内検索で選んだ質問は、目次と同じように、絞り込みを解いて見せる。
+  directory.addEventListener('search:reveal', event => reveal('#' + (event.target as Element).id, true))
   window.addEventListener('popstate', event => {
     if (event.state?.faqSearchReturn) restoreSearch()
   })
