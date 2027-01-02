@@ -362,10 +362,6 @@ export const evidence = {
     label: '明石じゃーなる｜2026年2月21日・業務向けプロンプト実践講座の開催案内',
     url: 'https://akashi-journal.com/event/ai-workshop202602/',
   },
-  'soratoumi-ai-invitation': {
-    label: 'まいぷれ明石｜ソラトウミ明石によるAI交流会への招請告知',
-    url: 'https://akashi.mypl.net/shop/00000379298/news?d=3195055',
-  },
   'note-claude-study': {
     label: 'note（2026年11月7日）｜Claude Code勉強会の実践と質問の振り返り',
     url: 'https://note.com/ishida_man/n/nc34eb73c3057',
@@ -533,8 +529,8 @@ export function resolveEvidenceSources(references: readonly EvidenceId[] = [], s
 
 export const serviceEvidence: Record<string, { description: string; references: EvidenceId[] }> = {
   'ai-adoption': {
-    description: '業務の流れを聞いて、AIを試す仕事を選ぶ進め方を公開しています。明石での社内AI導入や文章作成の質問会の告知、ソラトウミ明石がAIコンサルタントとして招くことを紹介した交流会告知も確認できます。',
-    references: ['youtube-hearing', 'akashi-workshop', 'soratoumi-ai-invitation'],
+    description: '業務の流れを聞いて、AIを試す仕事を選ぶ進め方を公開しています。明石での社内AI導入や文章作成の質問会の告知も確認できます。',
+    references: ['youtube-hearing', 'akashi-workshop'],
   },
   'workflows': {
     description: '成果のすり合わせ、社内ルールに沿った仕組みづくり、ナレッジの蓄積と活用、利用結果からの改善について公開記事・動画で紹介しています。',

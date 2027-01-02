@@ -17,7 +17,7 @@ GONE = {404, 410}
 PROBLEMS = ('missing', 'gone')
 CONFIRMED = ('matched', *PROBLEMS)
 # 公式ページが地域での活動の根拠として示す、本人以外が運営する媒体。
-MEDIA = {'akashi-journal.com': '明石じゃーなる', 'harimap.com': 'はりまっぷ', 'akashi.mypl.net': 'まいぷれ明石'}
+MEDIA = {'akashi-journal.com': '明石じゃーなる', 'harimap.com': 'はりまっぷ'}
 LISTING = re.compile(r"\burl:\s*'(https://[^']+)'")
 MEANINGS = {'name': '代表者名', 'family': '代表者の名字', 'official': '公式サイトのURL'}
 

@@ -64,7 +64,10 @@ async function probe(origin, path, fetcher, canonicalOrigin) {
   const result = (status,http_status,detail,routes=null) => ({check:{label:path,status,http_status,elapsed_ms:Date.now()-started,detail},routes});
   try {
     const response = await fetcher(origin + path, {...headRequestOptions(), ...(sitemap ? {method:'GET'} : {})});
-    const blocked = /\b(?:noindex|none|nosnippet)\b|\bmax-snippet\s*:\s*0\b/i.test(response.headers.get('X-Robots-Tag')??'');
+    const robotsTag = response.headers.get('X-Robots-Tag')??'';
+    // 配信元のpages.devだけは、正規ドメインとの重複掲載を防ぐnoindexを許す。
+    const directives = origin.endsWith('.pages.dev') ? robotsTag.replace(/\bnoindex\b/gi,'') : robotsTag;
+    const blocked = /\b(?:noindex|none|nosnippet)\b|\bmax-snippet\s*:\s*0\b/i.test(directives);
     if (response.status !== 200 || blocked) {
       if (sitemap) await response.body?.cancel();
       return result('fail',response.status,blocked?'検索掲載制限を検出':'想定外のHTTP応答');

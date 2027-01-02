@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
 from monitor_common import PRIVATE, JST, notify, read_json, write_json
 from open_items import DONE, latest_sync, notify_owner
-from operating_schedule import RETRY_TIMES, cycle_folder, lock_wait_seconds, due_review_hours
+from operating_schedule import RETRY_TIMES, REVIEW_TIME, cycle_folder, lock_wait_seconds, due_review_hours
 from owner_interview import list_requests
 from run import acquire, revision
 from search_cycle import refresh_progress, sync_dashboard
@@ -69,6 +69,23 @@ def record_progress(wait):
         notify_owner(HISTORY, datetime.now(JST), notify)
 
 
+def check_citations(now):
+    if (now.hour, now.minute) < REVIEW_TIME:
+        return 0
+    try:
+        import ai_citation
+        # 回答待ちの間は、ほかの収集が共通ロックを使えるようにする。
+        if ai_citation.collect(HISTORY):
+            with acquire(PRIVATE, patience()):
+                _, synced = sync_dashboard(ROOT, HISTORY, PRIVATE, ORIGIN, datetime.now(JST))
+                return int(not synced)
+    except Exception as error:
+        # 参考値の取得や同期で、公開の再開を止めない。
+        print(f'AI引用の確認に失敗しました（{type(error).__name__}）。', flush=True)
+        return 1
+    return 0
+
+
 def main():
     argparse.ArgumentParser(description=__doc__).parse_args()
     started = revision(ROOT)
@@ -90,6 +107,7 @@ def main():
                         _, synced = sync_dashboard(ROOT, HISTORY, PRIVATE, ORIGIN, datetime.now(JST))
                         codes.append(int(not synced))
                 codes.append(review(datetime.now(JST)))
+                codes.append(check_citations(datetime.now(JST)))
                 record_progress(patience())
     except BlockingIOError:
         return 75

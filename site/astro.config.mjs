@@ -74,7 +74,7 @@ export default defineConfig({
           writeFile(new URL('build-info.json', dir), JSON.stringify({ sourceFingerprint: fingerprint, builtAt, origin: publicOrigin ?? null }) + '\n'),
           ...(publicOrigin ? [completeLlms(dir, nodes)] : []),
           ...(publicOrigin ? [writeFile(new URL('rss.xml', dir), makeRss(articleEntries, publicOrigin)),
-            writeFile(new URL('_headers', dir), `/*\n  Content-Signal: ${publicContentSignal}\n/_astro/*\n  Cache-Control: public, max-age=31536000, immutable\n/rss.xml\n  Content-Type: application/rss+xml; charset=utf-8\n/content-journey.json\n  X-Robots-Tag: noindex\n/build-info.json\n  X-Robots-Tag: noindex\n/search-index.json\n  X-Robots-Tag: noindex\n/search-choices.json\n  X-Robots-Tag: noindex\n`)] : []),
+            writeFile(new URL('_headers', dir), `/*\n  Content-Signal: ${publicContentSignal}\n/_astro/*\n  Cache-Control: public, max-age=31536000, immutable\n/rss.xml\n  Content-Type: application/rss+xml; charset=utf-8\n/content-journey.json\n  X-Robots-Tag: noindex\n/build-info.json\n  X-Robots-Tag: noindex\n/search-index.json\n  X-Robots-Tag: noindex\n/search-choices.json\n  X-Robots-Tag: noindex\nhttps://:project.pages.dev/*\n  X-Robots-Tag: noindex\nhttps://:version.:project.pages.dev/*\n  X-Robots-Tag: noindex\n`)] : []),
         ])
         // FAQのページも書き終えてから、公開するHTMLだけを元に検索の索引をつくる。
         const searchNotes = await writeSearchFiles(dir, { ...searchTerms, summaries: searchSummaries, services: siteData.services, paths: nodes.map(node => node.path) })

@@ -126,6 +126,7 @@ const curatedFaqGroups = {
           "普段は誰が、何を使って進めているか。",
           "どの場面で時間や手間がかかるか。",
         ],
+        example: "例えば日報なら、一日分のメモで下書きを試し、確認や提出まで含めて手間を比べます。",
         references: ['x-discovery', 'youtube-hearing'],
       },
       {

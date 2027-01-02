@@ -1259,7 +1259,21 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    '公開後の同条件の表示回数・クリック・AI公式URL掲載率・相談導線を照合します。確認した日数や標本数も記録し、記事の更新頻度を判断します。',
                                    '公開後の検索・引用・相談の推移', [f'開始日 {schedule["start"]}', f'評価予定日 {review}'],
                                    impact=0.6, confidence=0.8, urgency=0.7, effort='small', automation='semi'))
-    if index.get('status') == 'warning':
+    failures = [check for row in index.get('public_checks', []) for check in row.get('response_checks', [])
+                if check.get('status') == 'fail']
+    if failures:
+        fixes = {
+            'missing': '実装担当が存在しないURLで404か410を返すように直します。',
+            'www': '本人がCloudflareの管理画面でwwwから正規ホストへの301か308の転送を設定します。',
+            'pages': '実装担当がpages.devにX-Robots-Tagのnoindexか転送を設定します。',
+        }
+        evidence = [f'{row["path"]} は {row["detail"]}' for row in failures]
+        candidate_rows.append(item('search-availability', 'search', '公開の不具合を直す',
+                                   '。'.join(evidence) + '。', ''.join(fixes[row['key']] for row in failures),
+                                   '日次の公開点検で該当項目がすべて正常', [f'観測日 {index["date"]}', *evidence],
+                                   impact=1, confidence=1, urgency=1, effort='medium', automation='manual',
+                                   review_basis=evidence))
+    elif index.get('status') == 'warning':
         public_ready = index.get('public_ready') is True and index.get('sitemap_registered') is True
         registration_wait = public_ready and status.get('measurement_warming') and index.get('registration_waiting') is True
         candidate_rows.append(item('search-availability', 'search', 'Googleの登録状況を観測する' if registration_wait else 'Googleの未登録URLの状態を確認する' if public_ready else '公式サイトの公開・検索登録を整える',

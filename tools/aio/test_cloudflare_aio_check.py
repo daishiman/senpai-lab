@@ -67,8 +67,12 @@ class CloudflareAioCheckTest(unittest.TestCase):
     def test_public_and_private_response_boundaries(self):
         for value in (response(503), response(mime='text/plain'), response(body=' '),
                       response(X_Robots_Tag='noindex, noarchive')):
-            self.assertFalse(public_response_ok(value, 'text/html'))
-        self.assertTrue(public_response_ok(response(X_Robots_Tag='index, follow'), 'text/html'))
+            self.assertFalse(public_response_ok(value, 'text/html', ORIGIN))
+        self.assertTrue(public_response_ok(response(X_Robots_Tag='index, follow'), 'text/html', ORIGIN))
+        alias = 'https://senpai-lab.pages.dev'
+        for value, allowed in (('noindex', True), ('noindex, noindex', True), ('noindex, nosnippet', False), ('none', False)):
+            self.assertEqual(public_response_ok(response(X_Robots_Tag=value), 'text/html', alias), allowed)
+            self.assertFalse(public_response_ok(response(X_Robots_Tag=value), 'text/html', ORIGIN))
         for path in ADMIN_PATHS:
             self.assertFalse(private_response_ok(ORIGIN, path, response()))
             self.assertFalse(private_response_ok(ORIGIN, path, response(302, Location=path)))

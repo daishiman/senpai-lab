@@ -49,7 +49,7 @@ test('Bright Dataの未接続・接続後の表示で重点語と追加枠を分
     rows:[], used:16,checked:16,quota:164,cap:5000,left:4984,message:'Bright Data'};
   const body = rankProgress({organic_check:report}).body;
   assert.match(body,/Bright Data[^]*本日の送信予定 164回[^]*4,984 \/ 5,000回[^]*毎朝優先[^]*追加枠/);
-  assert.match(body,/未送信分を先に[^]*15分以上[^]*非課金[^]*送信前後と予備回の残高[^]*当日1回[^]*判定がつかない場合は見送り[^]*再確認を含めて1日最大200回/);
+  assert.match(body,/未送信分を先に[^]*15秒以上[^]*最大2巡[^]*非課金の通知が届いた分だけ戻します[^]*1条件3回まで[^]*次の予備回[^]*毎月1日[^]*更新を確かめて[^]*再確認を含めて1日最大320回/);
   assert.doesNotMatch(body, /次回更新日|undefined|原則隔日/);
 });
 
@@ -152,6 +152,8 @@ test('保留の診断を同じ条件の分母で確認し、未取得や過去�
   const baseline={...health.comparison,day:'2026-12-29'};
   assert.match(html({...health,baseline}), /観測方法の変更前（2026-12-29）/);
   assert.doesNotMatch(html({...health,baseline:health.comparison}), /変更前（2026-12-31）/);
+  assert.doesNotMatch(html(health),/条件不明/);
+  assert.match(html({...health,days:[{...health.days[0],held:0,unknown:2}]}),/0件（ほかに条件不明 2件）/);
   const older=html({days:[{...health.days[0],elapsed_ms:null,adjacent:null,order:'記録なし'}]});
   assert.match(older,/比較できる/);
   assert.doesNotMatch(older,/0ミリ秒|undefined|NaN/);

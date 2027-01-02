@@ -74,10 +74,15 @@ def notify(client, database, key, now, inspect=current_pages, sender=submit):
         result.update(http_status=status, count=len(changed))
         if changed and status not in (200, 202):
             return result
-        result['status'] = ('received' if status == 200 else 'pending-validation') if changed else 'unchanged'
+        # 変更がない日は所有確認の進捗も最終通知の日時・件数も更新しない。
+        result['status'] = 'pending-validation' if status == 202 else 'received' if changed else 'unchanged'
+        last = {'last_notified_at': now.isoformat() if changed else previous.get('last_notified_at'),
+                'last_notified_count': len(changed) if changed else previous.get('last_notified_count')}
+        result.update(last)
+        accepted = {'pages': current, 'http_status': status, 'key_digest': key_digest, **last}
         query(client, database, '''INSERT INTO monitor_snapshots(kind,record_key,payload_json,updated_at) VALUES(?,?,?,?)
             ON CONFLICT(kind,record_key) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at''',
-              KIND, 'accepted', json.dumps({'pages': current, 'http_status': status, 'key_digest': key_digest}), now.isoformat())
+              KIND, 'accepted', json.dumps(accepted), now.isoformat())
     except (*ERRORS, ParseError):
         result['status'] = 'unavailable'
     return result
@@ -89,6 +94,10 @@ def run(env):
     verify_storage(client, database, writing=True)
     result = notify(client, database, env.get('SENPAI_INDEXNOW_KEY', ''), datetime.now(JST))
     print(f'IndexNow 更新通知 {result["status"]}、対象 {result["count"]} 件。')
+    if result['status'] == 'pending-validation':
+        print('所有確認待ちです。')
+    if result.get('last_notified_at'):
+        print(f'最終通知 {result["last_notified_at"]}、{result["last_notified_count"]} 件。')
     return int(result['status'] == 'unavailable')
 
 

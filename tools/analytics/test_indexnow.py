@@ -1,5 +1,5 @@
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -84,6 +84,35 @@ class IndexNowTests(TestCase):
         inspect.side_effect = ParseError('invalid sitemap XML')
         self.assertEqual(indexnow.notify(self.store, DB, KEY, NOW, inspect, send)['status'], 'unavailable')
 
+    def test_pending_receipt_survives_unchanged_days_until_next_notification(self):
+        inspect = Mock(return_value={'/': 'a', '/works/': 'b'})
+        send = Mock(return_value=202)
+        indexnow.notify(self.store, DB, KEY, NOW, inspect, send)
+        for offset in (1, 2):
+            result = indexnow.notify(self.store, DB, KEY, NOW + timedelta(days=offset), inspect, send)
+            self.assertEqual((result['status'], result['http_status'], result['count']), ('pending-validation', 202, 0))
+            self.assertEqual((result['last_notified_at'], result['last_notified_count']), (NOW.isoformat(), 2))
+        send.assert_called_once_with(KEY, ['/', '/works/'])
+        inspect.return_value['/'] = 'changed'
+        send.return_value = 200
+        later = NOW + timedelta(days=3)
+        result = indexnow.notify(self.store, DB, KEY, later, inspect, send)
+        send.assert_called_with(KEY, ['/'])
+        self.assertEqual(result['status'], 'received')
+        saved = json.loads(self.store.db.execute('SELECT payload_json FROM monitor_snapshots').fetchone()[0])
+        self.assertEqual((saved['http_status'], saved['last_notified_at'], saved['last_notified_count']), (200, later.isoformat(), 1))
+
+    def test_legacy_pending_receipt_does_not_guess_last_notification(self):
+        previous = {'pages': {'/': 'a'}, 'http_status': 202, 'key_digest': indexnow.sha256(KEY.encode()).hexdigest()}
+        self.store.db.execute('INSERT INTO monitor_snapshots VALUES(?,?,?,?)',
+                              ('indexnow', 'accepted', json.dumps(previous), NOW.isoformat()))
+        send = Mock()
+        result = indexnow.notify(self.store, DB, KEY, NOW, lambda _: previous['pages'], send)
+        self.assertEqual(result['status'], 'pending-validation')
+        self.assertIsNone(result['last_notified_at'])
+        self.assertIsNone(result['last_notified_count'])
+        send.assert_not_called()
+
     def test_request_no_success_inference(self):
         opener = MagicMock()
         opener.return_value.__enter__.return_value.status = 202
@@ -118,6 +147,16 @@ class IndexNowTests(TestCase):
         code, output, _, send = self.run_main(env)
         self.assertEqual(code, 0)
         self.assertIn('unchanged、対象 0 件', output)
+        send.assert_not_called()
+
+    def test_main_reports_pending_on_unchanged_day_without_resending(self):
+        env = {'HISTORY_DATABASE_ID': DB, 'SENPAI_INDEXNOW_KEY': KEY}
+        self.run_main(env, status=202)
+        code, output, _, send = self.run_main(env)
+        self.assertEqual(code, 0)
+        self.assertIn('pending-validation、対象 0 件', output)
+        self.assertIn('所有確認待ち', output)
+        self.assertRegex(output, r'最終通知 .*、1 件')
         send.assert_not_called()
 
     def test_main_reports_failure_without_exposing_details(self):

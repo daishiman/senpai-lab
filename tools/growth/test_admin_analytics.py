@@ -87,6 +87,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual([row['term'] for row in watch if row['priority']][:100], free_rank.schedule())
         self.assertNotIn('相談', [row['term'] for row in watch])
         self.assertEqual(snapshot['scopes']['queries']['organic_check']['status'], 'unset')
+        self.assertNotIn('auto', snapshot['regional_ai'])
         memory = snapshot['insights']['search_memory']
         self.assertEqual(memory['active'][0]['state'], 'listed')
         self.assertEqual(memory['review'][0]['state'], 'unknown')
@@ -96,6 +97,44 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(memory['missing_by_scope'], {'web': 4})
         self.assertNotIn('非公開回答', str(snapshot))
         self.assertNotIn('内部の指紋', str(snapshot))
+
+    @patch('admin_analytics.urlopen')
+    def test_cli_reference_only_sends_known_results_and_reasons(self, opened):
+        from regional_discovery import comparison_catalog
+        self.save_config()
+        self.analysis['scopes']['queries'] = dict(self.analysis['scopes']['overall'], current={})
+        identifier = comparison_catalog()[1][0]['id']
+        key = identifier + ':codex-cli'
+        other = identifier + ':claude-cli'
+        row = {'prompt_id': identifier, 'provider': 'codex-cli', 'checked_on': '2027-01-02',
+               'outcome': 'cited', 'cited_path': '/services/workflows/', 'found': True}
+        old = {'prompt_id': identifier, 'provider': 'claude-cli', 'checked_on': '2027-01-01',
+               'outcome': 'named', 'found': None}
+        state = {'day': '2027-01-02', 'updated_at': '2027-01-02T18:41:00+09:00',
+                 'attempts': {key: {'count': 1}, other: {'count': 2, 'reason': 'timeout', 'log': '非公開'}},
+                 'results': {key: dict(row, answer='非公開'), other: dict(old, cited_path='/private/'),
+                             '非公開:codex-cli': row, identifier + ':非公開': row}, 'internal': '非公開'}
+        file = self.root / 'knowledge/local/ai-citation/latest.json'
+        file.parent.mkdir(parents=True)
+
+        def upload(content):
+            file.write_text(content)
+            opened.return_value.__enter__.return_value = io.StringIO('{"success":true}')
+            self.assertTrue(self.run_sync())
+            return json.loads(opened.call_args.args[0].data)['regional_ai']
+
+        regional = upload(json.dumps(state))
+        self.assertIn(identifier, {prompt['id'] for prompt in regional['prompts']})
+        self.assertEqual(regional['auto'], {
+            'day': state['day'], 'updated_at': state['updated_at'],
+            'providers': [{'key': 'codex-cli', 'name': 'Codex（ウェブ検索）'},
+                          {'key': 'claude-cli', 'name': 'Claude Code（ウェブ検索）'}],
+            'target': 2, 'done': 1, 'results': [row, old],
+            'issues': [{'provider': 'claude-cli', 'reason': '時間内に回答が届かなかった', 'count': 1}]})
+        for broken in ('{', '{"results":[]}', json.dumps(dict(state, attempts=[]))):
+            result = upload(broken)
+            self.assertNotIn('auto', result)
+            self.assertEqual(result['prompts'], regional['prompts'])
 
     @patch('admin_analytics.urlopen')
     def test_excluded_reference_is_synced_with_only_contract_fields(self, opened):

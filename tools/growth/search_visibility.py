@@ -1,13 +1,15 @@
 """検索の公開前提と、通常の分析集計とは別日時の検索観測を統合する。"""
 
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
 import re
 import sys
-from urllib.parse import quote, urlsplit
-from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from urllib.parse import quote, urljoin, urlsplit
+from urllib.request import Request, build_opener, urlopen
 from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree
 
@@ -16,7 +18,10 @@ from knowledge import ROOT
 from monitor_common import read_json, write_json
 from public_checks import MAX_ROUTES, fetch
 from 公開前チェック import SITE_FAVICON, Page, public_sitemap_routes, required_routes, robots_issues, sitemap_urls
-from verify_deployed import BLOCKED_ROBOTS, read_response
+from verify_deployed import BLOCKED_ROBOTS, NoRedirect, read_response
+
+sys.path.insert(0, str(ROOT / 'tools/deployment'))
+from cloudflare import PROJECT_NAME
 
 VERDICTS = {'PASS', 'FAIL', 'NEUTRAL'}
 WAITING_COVERAGE = {
@@ -98,6 +103,66 @@ def inspect_favicon(origin, home, robots):
     return result('ok', '180×180 PNG・Googlebot-ImageのUAでHTTP 200・robots許可。Google検索結果への反映は未確認です。')
 
 
+# 値をコロンでつなぐ指定。クローラー名と区別する。
+# https://developers.google.com/search/docs/crawling-indexing/robots-meta-tag
+VALUED_RULES = {'max-snippet', 'max-image-preview', 'max-video-preview', 'unavailable_after'}
+
+
+def blocks_google(value):
+    """X-Robots-Tagのnoindexが、全クローラーかGooglebotに向けたものか。"""
+    rules = value.lower()
+    agent, colon, rest = rules.partition(':')
+    agent = agent.strip()
+    if colon and re.fullmatch(r'[\w-]+', agent) and agent not in VALUED_RULES:
+        if agent != 'googlebot':
+            return False
+        rules = rest
+    return not {'noindex', 'none'}.isdisjoint(rule.strip() for rule in rules.split(','))
+
+
+def inspect_responses(origin):
+    """転送先をたどると、最初の応答とトップの200を区別できない。"""
+    opener = build_opener(NoRedirect())
+
+    def direct_response(url):
+        try:
+            return opener.open(Request(url, headers={'User-Agent': 'senpai-lab-health-check/1.0'}), timeout=8)
+        except HTTPError as error:
+            # 転送と404も点検対象の応答。
+            return error
+
+    def inspect(key, label, url):
+        row = {'key': key, 'path': label, 'status': 'unknown', 'detail': '応答を取得できません。'}
+        try:
+            with direct_response(url) as response:
+                code, headers = response.status, response.headers
+            row['detail'] = f'HTTP {code}'
+            if key == 'missing':
+                if code in (404, 410):
+                    row['status'] = 'ok'
+                elif code == 200:
+                    row.update(status='fail', detail='HTTP 200（ソフト404）')
+            elif code in (301, 302, 303, 307, 308):
+                target = urlsplit(urljoin(url, headers.get('Location', '')))
+                # 別のアドレスのトップは、正規のトップへの恒久的な転送だけを正しいとみなす。
+                valid = (code in (301, 308) and target.scheme == 'https'
+                         and target.netloc.lower() == urlsplit(origin).netloc.lower()
+                         and (target.path or '/') == urlsplit(url).path and not target.query)
+                row.update(status='ok' if valid else 'fail', detail=f'HTTP {code}・' + ('転送を確認' if valid else '転送設定に不備'))
+            elif code == 200 and key == 'pages' and any(blocks_google(value) for name, value in headers.items()
+                                                        if name.lower() == 'x-robots-tag'):
+                row.update(status='ok', detail='HTTP 200・noindex')
+            elif code == 200:
+                row.update(status='fail', detail='HTTP 200・転送なし' if key == 'www' else 'HTTP 200・転送もnoindexもなし')
+        except (OSError, HTTPException, ValueError):
+            pass
+        return row
+
+    return [inspect('missing', '存在しないURL', origin + '/__missing-page-check__/'),
+            inspect('www', 'www', f'https://www.{urlsplit(origin).hostname}/'),
+            inspect('pages', f'{PROJECT_NAME}.pages.dev', f'https://{PROJECT_NAME}.pages.dev/')]
+
+
 def inspect_public(origin, routes):
     checks = []
     home = None
@@ -150,6 +215,7 @@ def inspect_public(origin, routes):
             detail = str(error)[:200]
             checks.append({'path': path, 'status': 'fail' if re.search(r'HTTP [345]\d\d', detail) else 'unknown', 'detail': detail})
     checks[0]['favicon'] = inspect_favicon(origin, home, robots)
+    checks[0]['response_checks'] = inspect_responses(origin)
     return checks
 
 
@@ -214,8 +280,9 @@ def capture(history, origin, property_url, now, *, force=False, credentials_file
             pass
     judged = sum(row['verdict'] in VERDICTS for row in checks)
     indexed = sum(row['verdict'] == 'PASS' for row in checks)
-    blockers = any(row['status'] == 'fail' for row in public) or registered is False or judged > indexed
-    status = 'warning' if blockers else 'ok' if judged == len(routes) and registered is True and all(row['status'] == 'ok' for row in public) else 'unknown'
+    public_statuses = {row['status'] for row in public + public[0].get('response_checks', [])}
+    blockers = 'fail' in public_statuses or registered is False or judged > indexed
+    status = 'warning' if blockers else 'ok' if judged == len(routes) and registered is True and public_statuses == {'ok'} else 'unknown'
     result = {'date': now.date().isoformat(), 'checked_at': now.isoformat(), 'origin': origin,
               'status': status, 'public_checks': public, 'checks': checks, 'indexed_count': indexed if judged else None,
               'judged_count': judged, 'total': len(routes), 'sitemap_registered': registered,

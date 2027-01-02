@@ -226,6 +226,19 @@ test('検索登録状態の表示で NEUTRAL の区別と未登録理由別の�
   const index = input.insights.aio.visibility.index;
   index.registration_waiting = true;
   assert.match(page(input, 'search'), /登録待ち/);
+  index.public_checks[0].response_checks = [
+    { path: '存在しないURL', status: 'fail', detail: 'HTTP 200（ソフト404）' },
+    { path: 'www', status: 'unknown', detail: '応答を取得できません。' },
+    { path: 'senpai-lab.pages.dev', status: 'ok', detail: 'HTTP 200・noindex' },
+  ];
+  const failed = page(input, 'search');
+  assert.match(failed, /公開に要対応/);
+  assert.match(failed, /存在しないURL<\/th><td>要対応<\/td><td>HTTP 200（ソフト404）/);
+  assert.match(failed, /www<\/th><td>未確認<\/td><td>応答を取得できません。/);
+  assert.match(failed, /senpai-lab\.pages\.dev<\/th><td>確認済み<\/td><td>HTTP 200・noindex/);
+  index.public_checks[0].response_checks[0] = { path: '存在しないURL', status: 'ok', detail: 'HTTP 404' };
+  assert.doesNotMatch(page(input, 'search'), /公開に要対応/);
+  assert.match(page(input, 'search'), /登録待ち/);
   index.checks[2].indexing_state = 'INDEXING_STATE_UNSPECIFIED';
   index.checks[2].robots_txt_state = 'DISALLOWED';
   index.checks[2].page_fetch_state = 'PAGE_FETCH_STATE_UNSPECIFIED';

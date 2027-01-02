@@ -38,18 +38,43 @@ def matches_cloudflare_beacon(body, expected):
     return CLOUDFLARE_BEACON.fullmatch(body[len(prefix):-len(tail)]) is not None
 
 
+def robots_blocked(origin, values):
+    """配信元のpages.devだけは、正規ドメインとの重複掲載を防ぐnoindexを許す。"""
+    alias = (urlsplit(origin).hostname or "").endswith(".pages.dev")
+    return any(BLOCKED_ROBOTS.search(re.sub(r"\bnoindex\b", "", value, flags=re.IGNORECASE) if alias else value)
+               for value in values)
+
+
 def verify_response(origin, route, expected, *, content_types, content_signal=None):
     html = "text/html" in content_types
     limit = len(expected) + (MAX_BEACON_BYTES if html else 0)
     body, content_type, robots = read_response(origin + route, limit, content_signal=content_signal)
     if content_type not in content_types:
         raise ValueError(f"{route} Content-Typeが配信ファイルの形式と一致しません。")
-    if html and any(BLOCKED_ROBOTS.search(header) for header in robots):
-        raise ValueError(f"{route} X-Robots-Tagに検索掲載・スニペットを抑止する指定があります。")
+    if html:
+        if robots_blocked(origin, robots):
+            raise ValueError(f"{route} X-Robots-Tagに検索掲載・スニペットを抑止する指定があります。")
     if body != expected and not (html and matches_cloudflare_beacon(body, expected)):
         raise ValueError(f"{route} 本番の応答が今回の検査済みファイルと一致していません。")
     detail = "（Cloudflare自動計測タグを確認）" if body != expected else ""
     print(f"{route} HTTP 200・配信内容一致{detail}", flush=True)
+
+
+def verify_not_found(origin, expected):
+    """存在しないURLが、トップページではなくHTTP 404と案内ページを返すことを確かめる。"""
+    route = "/release-check-missing-page/"
+    request = Request(origin + route, headers={"Accept-Encoding": "identity", "User-Agent": "senpai-lab-health-check/1.0"})
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=8) as response:
+            raise ValueError(f"{route} 存在しないURLがHTTP {response.status} を返しています。")
+    except HTTPError as error:
+        with error:
+            body = error.read(len(expected) + MAX_BEACON_BYTES + 1)
+        if error.code != 404 or (body != expected and not matches_cloudflare_beacon(body, expected)):
+            raise ValueError(f"{route} 存在しないURLがHTTP 404と案内ページを返していません（HTTP {error.code}）。") from error
+    except (URLError, HTTPException, OSError) as error:
+        raise ValueError(f"{route} HTTP応答を確認できません（{type(error).__name__}）。") from error
+    print(f"{route} HTTP 404・案内ページ一致", flush=True)
 
 
 def read_response(url, limit, *, content_signal=None, user_agent="senpai-lab-health-check/1.0"):
@@ -113,7 +138,11 @@ def verify(dist, origin):
     if (dist / "release-check.txt").is_file():
         verify_response(origin, "/release-check.txt", (dist / "release-check.txt").read_bytes(), content_types={"text/plain"})
 
-    verified = set(pages) | {dist / name for name in ("robots.txt", "sitemap.xml", "build-info.json", "release-check.txt", "_headers")}
+    # Pagesは/404.htmlを/404へ転送するため、資産としてではなく未知のURLの応答で確かめる。
+    if (dist / "404.html").is_file():
+        verify_not_found(origin, (dist / "404.html").read_bytes())
+
+    verified = set(pages) | {dist / name for name in ("robots.txt", "sitemap.xml", "build-info.json", "release-check.txt", "_headers", "404.html")}
     assets = sorted(file for file in dist.rglob("*") if file.is_file() and file not in verified)
     for file in assets:
         route = "/" + quote(file.relative_to(dist).as_posix())
