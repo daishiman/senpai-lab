@@ -33,7 +33,7 @@
     {
       "title": "ご相談の進め方・日程",
       "items": [
-        {"key":"meeting","verifiedId":1607681467,"title":"希望する相談方法","type":"MULTIPLE_CHOICE","required":true,"options":["対面で相談したい（兵庫県内・大阪市周辺）","オンラインで相談したい（地域を問わず）","対面・オンラインどちらでもよい（対面の対象地域内）","まずはメールで相談したい"],"other":true},
+        {"key":"meeting","verifiedId":1607681467,"title":"希望する相談方法","type":"MULTIPLE_CHOICE","required":true,"options":["対面で相談したい（兵庫県内・大阪市周辺）","オンラインで相談したい（地域を問わず）","対面・オンラインどちらでもよい（対面の対象地域内）"],"other":true},
         {"key":"timing","verifiedId":1228828479,"title":"相談・導入の希望時期","type":"MULTIPLE_CHOICE","required":false,"options":["できるだけ早く","1か月以内","3か月以内","半年以内","時期は未定"],"other":true},
         {"key":"candidate_1","verifiedId":1768509996,"title":"面談候補日時（第1希望）","type":"TEXT","required":false,"validation":"hour-slot"},
         {"key":"candidate_2","verifiedId":1330594763,"title":"面談候補日時（第2希望）","type":"TEXT","required":false,"validation":"hour-slot"},

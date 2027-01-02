@@ -6,7 +6,7 @@ const { initialConsultation, meeting, schedule } = site.contact;
 const fieldHelp = {
   meeting: initialConsultation + meeting,
   candidate_1: schedule.candidateInstruction + '例：2026/12/22 10:00〜11:00（年月日と開始・終了時刻）。未定の場合は空欄で送信できます。',
-  meeting_location: schedule.locationInstruction + '例：明石市〇〇町〇番地、またはJR明石駅周辺。オンライン・メールのみの場合は空欄で構いません。',
+  meeting_location: schedule.locationInstruction + '例：明石市〇〇町〇番地、またはJR明石駅周辺。オンラインの場合は空欄で構いません。',
 };
 
 export const intakeForm = {
