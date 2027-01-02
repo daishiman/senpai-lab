@@ -237,6 +237,52 @@ class BingWebmasterTest(unittest.TestCase):
             self.assertEqual(report['counts']['unavailable'], 1)
             self.assertEqual(report['checked_on'], '2026-12-21')
 
+    def test_one_unreadable_page_does_not_stop_the_rest(self):
+        self.fetch.return_value = sitemap('/', '/a/', '/b/', '/c/')
+        report, calls = self.pages({'/': [], '/a/': {**HOME, 'DiscoveryDate': None}, '/b/': HOME, '/c/': HOME})
+        self.assertEqual(calls, ['/', '/a/', '/b/', '/c/'])
+        self.assertEqual(report['counts'], {'crawled': 2, 'discovered': 0, 'unseen': 0, 'unavailable': 2})
+
+    def test_attempts_are_counted_even_when_results_could_not_be_saved(self):
+        paths = ['/', *[f'/p{i:02}/' for i in range(61)]]
+        self.fetch.return_value = sitemap(*paths)
+        responses = dict.fromkeys(paths, HOME)
+        with patch.object(bing, 'save_result', side_effect=lambda history, record, now: record):
+            self.assertEqual(len(self.pages(responses)[1]), 60)
+        self.assertEqual(self.pages(responses)[1], [])
+        # 送った回数を残せないときは、送らない。
+        with patch.object(bing_pages, 'store_json', side_effect=OSError('保存できない')):
+            self.assertEqual(self.pages(responses, NOW + timedelta(days=1))[1], [])
+
+    def test_broken_saved_pages_become_unconfirmed_and_are_read_again(self):
+        self.fetch.return_value = sitemap('/', '/a/', '/b/')
+        responses = dict.fromkeys(('/', '/a/', '/b/'), HOME)
+        good, _ = self.pages(responses)
+        path = self.history / 'bing-webmaster/latest.json'
+
+        def damage(**change):
+            record = json.loads(path.read_text())
+            record['url_info'] = {**good, **change}
+            path.write_text(json.dumps(record))
+        for broken in (None, '不正', {'status': 'crawled', 'last': None},
+                       {'status': 'unseen', 'last': {**good['pages']['/a/']['last'], 'day': '不明'}},
+                       {'status': 'crawled', 'last': {**good['pages']['/a/']['last'], 'crawled': 5}}):
+            with self.subTest(broken=broken):
+                damage(pages={**good['pages'], '/a/': broken})
+                loaded = bing.load_summary(self.history, ORIGIN)['url_info']
+                self.assertEqual(loaded['counts'], {'crawled': 2, 'discovered': 0, 'unseen': 0, 'unavailable': 1})
+                self.assertEqual(loaded['checked_on'], '2026-12-21')
+                report, calls = self.pages(responses)
+                self.assertEqual((calls, report['counts']['crawled']), (['/a/'], 3))
+        damage(pages=None, attempts='不明', resume=3)
+        self.assertEqual(self.pages(responses)[1], [])
+        self.assertEqual(self.pages(responses, NOW + timedelta(days=1))[1], ['/', '/a/', '/b/'])
+
+    def test_unknown_sitemap_encoding_keeps_the_search_results(self):
+        self.fetch.return_value = (b'<?xml version="1.0" encoding="no-such"?><urlset/>', 'application/xml', [])
+        report, calls = self.pages({})
+        self.assertEqual((calls, report['sitemap_current']), ([], False))
+
     def test_url_info_rejects_other_methods_and_hides_request_on_failure(self):
         for method in ('GetCrawlStats', 'GetCrawlIssues', 'GetUrlInfo'):
             with self.assertRaises(ValueError):

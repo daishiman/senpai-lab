@@ -37,8 +37,9 @@ class SearchVisibilityTest(unittest.TestCase):
         presence = {'name': True, 'brand': False, 'link': False}
         row = {'label': '掲載先', 'url': 'https://media.example/', 'status': 'matched'}
         old = {**row, 'url': 'https://other.example/', 'detail': '以前の結果'}
+        now = {**row, 'presence': presence, 'detail': '記載を確認'}
         put(self.history / 'external-profiles' / f'{TODAY}.json', {
-            'origin': ORIGIN, 'date': TODAY.isoformat(), 'items': [{**row, 'presence': presence}, old]})
+            'origin': ORIGIN, 'date': TODAY.isoformat(), 'items': [now, old]})
         result = visibility.summary(self.history, ORIGIN, TODAY)
         self.assertEqual(result['external_profiles'], [])
         self.assertEqual(result['profile_checks']['items'], [

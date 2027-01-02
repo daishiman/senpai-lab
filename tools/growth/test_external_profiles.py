@@ -67,6 +67,47 @@ class ExternalProfilesTest(unittest.TestCase):
         linked = html + '<a href="https://senpai-lab.com/?a=1&amp;b=2">公式</a>'
         self.assertTrue(self.inspect(LISTING, reply(linked))['presence']['link'])
 
+    def test_blocked_screens_and_undisplayed_data_are_not_missing(self):
+        name, site = '<p>見本 太郎</p>', '<p>https://senpai-lab.com/</p>'
+        cases = [('<title>Just a moment...</title><p>確認中</p>', 'unconfirmed', None),
+                 ('<title>見本 太郎 senpai-lab.com</title>', 'unconfirmed', None),
+                 ('<body><script>start()</script></body>', 'unconfirmed', None),
+                 # 画面を作るためのデータにだけある。
+                 ('<p>紹介</p><script>{"name":"見本 太郎","url":"https://senpai-lab.com/"}</script>', 'unconfirmed', ['name', 'official']),
+                 (name + '<script>"https://senpai-lab.com/"</script>', 'unconfirmed', ['official']),
+                 # 片方がどこにもなければ、記載の不足は確か。
+                 ('<p>紹介</p><script>"https://senpai-lab.com/"</script>', 'missing', ['name', 'official']),
+                 (name + '<p>https://senpai-lab.com.example/</p>', 'unconfirmed', ['official']),
+                 (name + '<p>example.org</p>', 'missing', ['official']),
+                 ('<p>見<span>本</span> <b>太</b>郎</p>' + site, 'matched', []),
+                 ('<p>見本</p><p>太郎</p>' + site, 'matched', []),
+                 (name + '<p>詳しくはsenpai-lab.com。</p>', 'matched', []),
+                 (name + '<p>（https://senpai-lab.com/about/）</p>', 'matched', [])]
+        for html, status, missing in cases:
+            with self.subTest(html=html):
+                item = self.inspect(PROFILE, reply(html))
+                self.assertEqual((item['status'], item.get('missing')), (status, missing))
+        self.assertEqual(self.inspect(PROFILE, reply(cases[5][0]))['detail'], '代表者名の記載を確認できない')
+
+    def test_broken_saved_rows_are_dropped_and_checked_again(self):
+        with TemporaryDirectory() as folder:
+            history, name = Path(folder), e.targets(ROOT)[0]
+            path = history / e.FOLDER / '2026-12-24.json'
+            run = lambda: e.check(ROOT, history, ORIGIN, NOW, permitted=lambda url: True, get=reply(f'{name} senpai-lab.com'))
+            good = run()
+            for items in ([*good['items'], None], [{**good['items'][0], 'detail': None}], [], None):
+                with self.subTest(items=items):
+                    path.write_text(json.dumps({**good, 'items': items}))
+                    kept = e.latest(history, ORIGIN, NOW.date())
+                    self.assertEqual(kept['items'], good['items'] if items and None in items else [])
+                    self.assertEqual(e.problems(kept), [])
+                    self.assertEqual(run()['items'], good['items'])
+                    self.assertEqual(json.loads(path.read_text()), good)
+            for content in ('{', '[]', json.dumps({**good, 'date': '2026-12-23'}), json.dumps({**good, 'origin': 'https://other.example'})):
+                path.write_text(content)
+                self.assertEqual(e.latest(history, ORIGIN, NOW.date()), {})
+                self.assertEqual(e.previous(history, ORIGIN, date(2026, 12, 25)), {})
+
     def test_targets_are_the_links_published_on_the_official_site(self):
         name, rows = e.targets(ROOT)
         self.assertTrue(name)

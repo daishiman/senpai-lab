@@ -153,7 +153,8 @@ const structuredData = canonical
         <p class="footer-social-guide">AI活用のヒントを発信中です。フォローやチャンネル登録をお願いします。</p>
         <SocialLinks label="SNSの発信先" links={primarySocialLinks} variant="icons" />
       </div>
-      {analyticsId && <Analytics measurementId={analyticsId} />}
+      {/* 404ページは入力されたURLをそのまま開くため、URL内の文字が計測へ流れないようにする。 */}
+      {analyticsId && !noindex && <Analytics measurementId={analyticsId} />}
     </footer>
     <SocialDock {pathname} />
   </body>

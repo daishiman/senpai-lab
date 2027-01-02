@@ -30,10 +30,13 @@ type Props = InferGetStaticPropsType<typeof getStaticPaths>
 const { article } = Astro.props
 const { title: mainTitle, subtitle } = splitTitle(article.title)
 const indexedSections = article.sections.map((section, index) => ({ section, index }))
-// 部門別の具体例を早く見つけられる順にする。既存の目次ID・計測IDは元の番号を使う。
-const displaySections = article.slug === 'ai-business-efficiency-examples'
-  ? [indexedSections[0], indexedSections[2], indexedSections[7], indexedSections[1], ...indexedSections.slice(3, 7), ...indexedSections.slice(8)]
-  : indexedSections
+// 読む順は表示だけで変える。後から足した節もデータの末尾に置き、公開済みの目次ID・計測IDは元の番号を保つ。
+const displayOrders: Record<string, number[]> = {
+  'ai-business-efficiency-examples': [0, 2, 7, 1],
+  'review-an-ai-workflow': [0, 1, 2, 3, 4, 6],
+}
+const leading = displayOrders[article.slug] ?? []
+const displaySections = [...leading.map(index => indexedSections[index]), ...indexedSections.filter(({ index }) => !leading.includes(index))]
 const relatedService = site.services.find(item => item.slug === article.service)
 if (article.service && !relatedService) throw new Error(`記事に関連するサービスが見つかりません: ${article.slug}`)
 const relatedPath = relatedService && servicePath(relatedService.slug)

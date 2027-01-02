@@ -414,7 +414,7 @@ class PublicCheckEntryTest(PublicCheckFixture):
                              (ALIAS_RULES.replace("noindex", "none"), 1)):
             headers.write_text(rules, encoding="utf-8")
             self.assertEqual(len(check.not_found_issues(self.dist, ORIGIN)), count, rules)
-        for html in ('<meta name="robots" content="index, follow">', good + f'<link rel="canonical" href="{ORIGIN}/404/">'):
+        for html in ('<meta name="robots" content="index, follow">', good + '<details data-analytics="G-LOCALTEST"></details>', good + f'<link rel="canonical" href="{ORIGIN}/404/">'):
             page.write_text(html, encoding="utf-8")
             self.assertEqual(len(check.not_found_issues(self.dist, None)), 1, html)
 

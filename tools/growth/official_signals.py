@@ -21,6 +21,8 @@ from owner_interview import OWNER_CONFIRMATION
 SCOPE = 'official'
 PACIFIC = ZoneInfo('America/Los_Angeles')  # Search Consoleの日付。
 WINDOW = 28
+# 検索の集計が空だった直近の日を、確定した0件とみなすまでに確かめ直す日数。
+SETTLING_DAYS = 3
 # 1日だけ・数回だけの表示は偶然を含むため、改善の根拠にしない。
 QUERY_DAYS, QUERY_VIEWS, QUERY_POSITION = 2, 3, 20
 PAGE_VIEWS = 50
@@ -406,9 +408,18 @@ def totals(history, origin, path, days, read=reports):
     return sum(row[0] for row in found), sum(row[1] for row in found), len(found)
 
 
-def comparison_days(history, origin, changed):
+def unsettled(history, origin, day, end, read=reports):
+    """確定したばかりの日の空の応答。後から件数が入ることがあるため、確定した0件と分ける。"""
+    if day <= end - timedelta(days=SETTLING_DAYS):
+        return False
+    found = [read(history, origin, [day], scope).get(day) for scope in ('overall', 'generativeAi', 'queries')]
+    return all(report is not None and not report['rows'] for report in found)
+
+
+def comparison_days(history, origin, changed, end, read=reports):
+    after = usable_days(history, origin, changed + timedelta(days=1), changed + timedelta(days=WINDOW))
     return (usable_days(history, origin, changed - timedelta(days=WINDOW), changed - timedelta(days=1)),
-            usable_days(history, origin, changed + timedelta(days=1), changed + timedelta(days=WINDOW)))
+            [day for day in after if not unsettled(history, origin, day, end, read)])
 
 
 def change_day(verified_at, zone=PACIFIC):
@@ -424,7 +435,7 @@ def compare(history, origin, path, verified_at, end, *, read=reports):
     last = changed + timedelta(days=WINDOW)
     if end < last:
         return None
-    before, after = (totals(history, origin, path, days, read) for days in comparison_days(history, origin, changed))
+    before, after = (totals(history, origin, path, days, read) for days in comparison_days(history, origin, changed, end, read))
     result = {'observation_end': last.isoformat(), 'views': after[0] if after[2] else None, 'baseline_views': before[0] if before[2] else None,
               'baseline_days': before[2], 'observed_days': after[2]}
     if min(before[2], after[2]) < EFFECT_DAYS or min(before[0], after[0]) < EFFECT_VIEWS:

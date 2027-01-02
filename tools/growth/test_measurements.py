@@ -117,10 +117,25 @@ class MeasurementsTest(unittest.TestCase):
             self.assertEqual(m.refresh_search(ROOT, self.history, self.private, ORIGIN, NOW), 0)
             self.assertEqual(call.call_count, 1)
             for scope in ('overall', 'generativeAi', 'queries'):
-                self.report('2026-12-17', scope)
+                self.report('2026-12-17', scope, rows={'/': [3, 0]} if scope == 'overall' else {})
             self.assertEqual(m.refresh_search(ROOT, self.history, self.private, ORIGIN, NOW), 0)
             self.assertEqual(call.call_count, 1)
         self.assertEqual(len(list((self.history / 'measurement-checks').glob('*.json'))), 1)
+
+    def test_empty_search_days_are_rechecked_only_while_recent_and_after_missing_days(self):
+        end = date(2026, 12, 17)
+        for day in ('2026-12-13', '2026-12-14', '2026-12-16', '2026-12-17'):
+            for scope in ('overall', 'generativeAi', 'queries'):
+                self.report(day, scope, rows={'/': [3, 0]} if (day, scope) == ('2026-12-16', 'overall') else {})
+        settings = {'measurement_started_on': '2026-12-13', 'search_property': self.config['search_property']}
+        plan = lambda: list(m.backfill_plan(self.history, ORIGIN, settings, date(2026, 12, 19), end))
+        # 12-15は欠けているので先に補う。12-17は空なので確かめ直し、3日たった12-14と12-13は0件で確定する。
+        self.assertEqual(plan(), [(date(2026, 12, 15), 'search'), (end, 'search')])
+        for scope in ('overall', 'generativeAi', 'queries'):
+            self.report('2026-12-15', scope)
+        self.assertEqual(plan(), [(end, 'search'), (date(2026, 12, 15), 'search')])
+        self.report('2026-12-17', 'queries', rows={'/': {'語': [1, 0]}})
+        self.assertEqual(plan(), [(date(2026, 12, 15), 'search')])
 
     def test_diagnosis_checks_api_identity_and_keeps_aggregate_rows_only(self):
         import sys

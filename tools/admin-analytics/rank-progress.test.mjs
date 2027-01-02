@@ -154,6 +154,10 @@ test('保留の診断を同じ条件の分母で確認し、未取得や過去�
   assert.doesNotMatch(html({...health,baseline:health.comparison}), /変更前（2026-12-31）/);
   assert.doesNotMatch(html(health),/条件不明/);
   assert.match(html({...health,days:[{...health.days[0],held:0,unknown:2}]}),/0件（ほかに条件不明 2件）/);
+  const lost=html({...health,days:[{day:'2026-12-30',goal:4,used:3,checked:2,unknown:1,order:'記録なし'}]});
+  assert.match(lost,/条件不明（送信3回・判定2件）/);
+  assert.match(lost,/条件不明 1件/);
+  assert.doesNotMatch(lost,/undefined|NaN/);
   const older=html({days:[{...health.days[0],elapsed_ms:null,adjacent:null,order:'記録なし'}]});
   assert.match(older,/比較できる/);
   assert.doesNotMatch(older,/0ミリ秒|undefined|NaN/);

@@ -30,7 +30,8 @@ def no_recharge():
 def organic(host=DOMAIN):
     return {'organic': [
         {'global_rank': 2, 'link': 'https://example.org/page?token=private', 'title': '試す'},
-        {'global_rank': 4, 'link': 'https://'+host+'/services/#menu', 'title': 'サービス'}]}
+        {'global_rank': 4, 'link': 'https://'+host+'/services/#menu', 'title': 'サービス'},
+        *({'global_rank': n, 'link': f'https://example.net/{n}', 'title': '例'} for n in range(5, 8))]}
 
 
 class BrightDataTest(unittest.TestCase):
@@ -468,6 +469,35 @@ class BrightDataTest(unittest.TestCase):
         self.assertFalse(self.reserve_round())
         self.assertEqual((len(self.sent),rank.summary(self.history)['left']),(164,4836))
         self.assertEqual(json.loads(self.path.read_text())['budget'],dict(month='2027-01',left=4836,open=5000))
+
+    def test_full_balance_after_a_full_opening_is_not_a_renewal(self):
+        # 前月の最後の観測を満額で始めた場合、満額の表示は反映の遅れでも起きる。
+        before=dict(month='2026-12',left=4840,open=5000)
+        rank.store_json(self.path,{'budget':before})
+        report=self.daily()
+        self.assertEqual((report['status'],self.sent),('limit',[]))
+        self.assertEqual(json.loads(self.path.read_text())['budget'],before)
+        # 2日目は前月の台帳のまま続け、止めたままにしない。
+        report=self.daily(NOW+timedelta(days=1))
+        self.assertTrue(self.sent)
+        self.assertEqual(report['checked'],len(self.sent))
+        self.assertEqual(json.loads(self.path.read_text())['budget']['month'],'2026-12')
+
+    def test_few_results_without_our_site_are_held_and_sent_again(self):
+        full=organic('other.'+DOMAIN)['organic']
+        for size in range(1,rank.MIN_DEPTH):
+            with self.assertRaises(rank.notes.Issue) as caught:
+                rank.extract({'organic':full[:size]},'明石')
+            self.assertEqual((caught.exception.cause,caught.exception.retryable),('few',True))
+        self.assertEqual(len(rank.extract({'organic':full},'明石')),rank.MIN_DEPTH)
+        # 自社があれば、少ない件数でも掲載は確定できる。
+        self.assertEqual(rank.position(rank.extract({'organic':organic()['organic'][:2]},'明石')),2)
+        def short(route,key,body=None):
+            answer=self.send(route,key,body)
+            return {'organic':full[:3]} if route==rank.SEARCH and len(self.sent)==1 else answer
+        report=self.daily(fetch=short)
+        self.assertEqual((report['checked'],report['unconfirmed'],report['rechecks']),(164,0,1))
+        self.assertEqual(self.sent[-1],self.sent[0])
 
     def test_late_balance_display_is_not_a_renewal(self):
         before=dict(month='2026-12',left=2999,open=3000)
@@ -1096,7 +1126,7 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual(problem.exception.cause,'redirect')
         self.assertNotIn(KEY,str(problem.exception.facts))
         row['organic'][-1]['link']='https://example.org/goto'
-        self.assertEqual(len(rank.extract(row,'明石 AI')),3)
+        self.assertEqual(len(rank.extract(row,'明石 AI')),6)
 
     def test_stricter_limit_wins_when_the_provider_sends_two_codes(self):
         import rank_notes as notes
@@ -1197,7 +1227,9 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual(set(out['diagnostics']),{'2027-01-30','2027-01-01'})
         d['checked']=1
         d['sent']=[['兵庫 AI 改善','東京']]
-        self.assertIsNone(health.outcome(d))
+        row, pairs, held = health.outcome(d)
+        self.assertEqual((row['used'],row['checked'],row['unknown'],pairs,held),(1,1,1,None,None))
+        self.assertNotIn('decided',row)
 
     def test_diagnostic_retention_and_equal_denominators(self):
         import rank_health as health
@@ -1211,13 +1243,19 @@ class BrightDataTest(unittest.TestCase):
         state={'current':log,'diagnostics':{prev['day']:prev,'2026-11-01':prev,
                                             '2026-12-30':{'checked':2,'issues':[]}}}
         result=health.summary(state,[],[])
-        self.assertEqual(len(result['days']),2)
+        # 送信した条件が残っていない日も、件数だけは消さない。
+        self.assertEqual([row['day'] for row in result['days']],[date_key,'2026-12-31','2026-12-30'])
+        self.assertEqual(result['days'][2]['checked'],2)
+        self.assertNotIn('decided',result['days'][2])
         compare=result['comparison']
         self.assertEqual((compare['count'],compare['recovered'],compare['new'],compare['both']),(2,0,1,1))
         self.assertEqual(result['baseline'],compare)
         self.assertIn('中継',result['next'])
         log['checked']=0
-        self.assertFalse(health.summary(state,[],[]))
+        unclear=health.summary(state,[],[])
+        self.assertIn('記録がそろわない',unclear['next'])
+        self.assertEqual(len(unclear['days']),3)
+        self.assertNotIn('comparison',unclear)
         log.update(checked=1,focus=pairs+[['未送信','東京']])
         self.assertIn('未送信',health.summary(state,[],[])['next'])
         log['status']='limit'
@@ -1387,6 +1425,8 @@ class BrightDataTest(unittest.TestCase):
         result = rank.summary(self.history)
         self.assertEqual((result['status'], result['unconfirmed']), ('paused', 1))
         self.assertIn('中断',result['issues'][0]['reason'])
+        # 強制終了の直後でも、予備回で送り直すことを案内する。
+        self.assertIn('予備回',result['issues'][0]['action'])
 
     def test_wait_revalidates_day_payment_and_shared_balance(self):
         for i,reason in enumerate(['date','billing','credits','cap','provider']):
@@ -1679,8 +1719,8 @@ class BrightDataTest(unittest.TestCase):
             rank.extract({'organic':items},'AI')
         items[-1].update(link=rank.ORIGIN+'/consult/',link_resolved=True)
         links=rank.extract({'organic':items},'AI')
-        self.assertEqual(links[2]['host'],DOMAIN)
-        self.assertEqual(rank.position(links),3)
+        self.assertEqual(links[5]['host'],DOMAIN)
+        self.assertEqual(rank.position(links),6)
 
     def test_missing_results_and_changed_queries(self):
         self.assertEqual(rank.extract({'organic':[],'spelling':{'original_empty':True}},'AI'),[])

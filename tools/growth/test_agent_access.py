@@ -3,7 +3,7 @@ from email.message import Message
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import open_items
 import search_practices
@@ -13,6 +13,7 @@ from monitor_common import JST
 
 NOW = datetime(2026, 12, 29, 7, 30, tzinfo=JST)
 SAMPLE = '/articles/test/'
+REQUIRED = access.required_services
 ROUTES = ('/', '/services/workflows/', SAMPLE)
 
 
@@ -39,6 +40,7 @@ class AccessTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.history = Path(temp.name)
         self.paths = pages()
+        self.required = self.enterContext(patch.object(access, 'required_services', return_value={'/services/workflows/'}))
         self.get = Mock(side_effect=lambda origin, route, accept: self.paths[route])
 
     def check(self, now=NOW):
@@ -104,9 +106,24 @@ class AccessTest(unittest.TestCase):
         self.assertEqual((restored['status'], restored['retry_articles']), ('ok', []))
         self.assertIn(route, restored['samples'])
         self.assertEqual(len(restored['samples']), 12)
+        self.required.return_value = set()
         self.assertNotIn(route, self.check(NOW + timedelta(days=3))['samples'])
 
+    def test_a_required_service_missing_from_the_sitemap_is_reported_the_first_time(self):
+        extra = [f'/services/a{i:02}/' for i in range(12)]
+        self.paths = pages(('/', SAMPLE, *extra))
+        result = self.check()
+        self.assertEqual((result['status'], result['retry_articles']), ('fail', ['/services/workflows/']))
+        self.assertIn('/services/workflows/ サイトマップ未掲載', result['issues'])
+        self.assertEqual(result['samples'][1:-1], sorted([*extra[:9], '/services/workflows/']))
+
+    def test_required_services_come_from_the_published_source(self):
+        with patch.object(access, 'required_routes', return_value={'/', '/services/', '/services/a/', '/articles/b/'}):
+            self.assertEqual(REQUIRED(), {'/services/a/'})
+        self.assertIn('/services/workflows/', REQUIRED())
+
     def test_retries_outside_the_daily_sample_and_missing_home(self):
+        self.required.return_value = set()
         services = [f'/services/a{i:02}/' for i in range(11)]
         self.paths = pages((SAMPLE, '/contact/', *services))
         result = access.inspect(ORIGIN, NOW.date(), self.get, retry_articles=[*services, '/contact/'])

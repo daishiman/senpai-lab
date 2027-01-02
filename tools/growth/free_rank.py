@@ -3,7 +3,7 @@
 from calendar import monthrange
 from collections import Counter
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import fcntl
 from getpass import getpass
 from http.client import HTTPException
@@ -33,6 +33,8 @@ KEY_NAME = 'brightdata-serp.json'
 JAPAN = ZoneInfo('Asia/Tokyo')
 MAX_MONTH, RESERVE = 5000, 8
 RECHECK_ROUNDS, RETRY_DELAY = 2, 15
+# 自社が見つからないとき、掲載なしと判定するのに必要な取得件数。画面・集計と同じ基準。
+MIN_DEPTH = 5
 BILLING = 'https://api.brightdata.com/billing/autorecharge'
 CREDITS = 'https://api.brightdata.com/trials/free_tier'
 SEARCH = 'https://ub.api.brightdata.com/request'
@@ -207,6 +209,8 @@ def extract(result, term):
                 not re.fullmatch(r'[a-zA-Z0-9.-]+', site) or not isinstance(title, str)):
             raise notes.Issue('link', retryable=True)
         links.append({'host': site, 'page': (url.path or '/')[:240], 'title': title[:90]})
+    if len(links) < MIN_DEPTH and position(links) is None:
+        raise notes.Issue('few', retryable=True)
     return links
 
 
@@ -276,8 +280,10 @@ def renewed(prior, cap, available):
     """無料枠の更新は毎月1日の朝より後に反映される。残高の増加を見てから新しい月に切り替える。
 
     表示の遅れで残高が増えて見えるのは、直前に送った分まで。1日の上限を超える増加だけを更新とみなす。
+    前月の最後の観測も満額で始めていた場合は、満額の表示が更新か反映の遅れかを区別できない。
     """
-    return available == cap or (available - prior.get('open', prior['left']) > MAX_SENDS and available * 2 > cap)
+    opened = prior.get('open', prior['left'])
+    return (available == cap and opened != cap) or (available - opened > MAX_SENDS and available * 2 > cap)
 
 
 def room(current, day):
@@ -406,7 +412,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
         notices = 0
         previous_cluster = False
         originals = {(item['term'],item['city']):item for item in rechecks}
-        overview = ai_overview.Observation(state, day, TOPICS, available)
+        overview = ai_overview.Observation(state, day, TOPICS, available, spent(current))
         for offset, (term, city) in enumerate(requests):
             original = originals.get((term, city))
             delay = minimum_wait
@@ -503,7 +509,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
                 return
             start = monotonic()
             note = problem = None
-            selected = not original and overview.includes(term, city)
+            selected = not original and overview.includes(term, city, current['left'])
             try:
                 result = fetch(SEARCH, key, payload(term, city, zone, overview=selected))
                 links = extract(result, term)
@@ -535,7 +541,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
                 records[term] = {'day': current['day'], 'links': links, 'samples': samples[-30:]}
                 current['checked'] += 1
             if selected:
-                overview.record(term, None if problem else result, ORIGIN, available)
+                overview.record(term, None if problem else result, ORIGIN)
 
             # 毎回の送信後に取得。待機がなければ次の送信前と共用する。
             current['status'] = 'blocked'
@@ -562,7 +568,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
             capture_credits(current, trace, total, available)
             if current.get('cap_changed'):
                 return
-            overview.check_balance(available)
+            overview.check_balance(available, spent(current))
             if problem and not problem.retryable:
                 current['step'] = 'query'
                 return
@@ -738,6 +744,12 @@ def summary(history):
                              'page': hits[pos-1]['page'] if pos else '', 'results': hits, 'samples': samples})
         if today['status'] == 'paused' and not today.get('can_resume') and in_progress(path):
             today['status'] = 'running'
+        if today['status'] != 'running' and today.get('sent') and notes.resumable(today):
+            # 強制終了した回は再送の時刻と配分が残らない。実際の再送と同じ手順で戻してから案内する。
+            notes.restore(today, last)
+            restore_retries(today)
+            if type(today.get('left')) is int:
+                today.setdefault('retry_room', max(0, room(today, date.fromisoformat(today['day']))))
         plan['daily'] = focus_terms(today)
         plan['ai_overview'] = ai_overview.summary(state, TOPICS)
         plan['related'] = [q for q in plan['related'] if q not in plan['daily']]

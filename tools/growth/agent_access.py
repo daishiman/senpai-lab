@@ -5,8 +5,13 @@ from xml.etree import ElementTree
 from monitor_common import read_json, store_json
 from public_checks import MAX_ROUTES
 from cloudflare_aio_check import CANONICAL_ORIGIN, content_signals_ok, fetch
-from 公開前チェック import (Page, SEARCH_CRAWLERS, llms_issues, public_sitemap_routes, robots_issues, sitemap_urls)
+from 公開前チェック import (Page, SEARCH_CRAWLERS, llms_issues, public_sitemap_routes, required_routes, robots_issues, sitemap_urls)
 from verify_deployed import BLOCKED_ROBOTS
+
+
+def required_services():
+    """公開ソースにあるサービスのページ。サイトマップから消えた場合も、異常として気づけるようにする。"""
+    return {path for path in required_routes() if path.startswith('/services/') and path != '/services/'}
 
 
 def inspect(origin, day, fetcher=fetch, *, retry_articles=()):
@@ -54,9 +59,10 @@ def inspect(origin, day, fetcher=fetch, *, retry_articles=()):
     # 以前の記録と同じキーで、記事以外の異常も復旧まで追う。
     outstanding = {path for path in retry_articles if isinstance(path, str) and path.startswith('/')
                    and '?' not in path and '#' not in path}
-    services = sorted((path for path in routes if path.startswith('/services/')),
-                      key=lambda path: (path not in outstanding, path))
-    sample = ['/', *services[:10], selected]
+    required = required_services()
+    services = sorted(required.union(path for path in routes if path.startswith('/services/')),
+                      key=lambda path: (path not in outstanding, path not in required, path))
+    sample = ['/', *sorted(services[:10]), selected]
     sample.extend(sorted(outstanding.intersection(routes).difference(sample, services)))
     # 消えたURLは再取得せず、復旧か廃止を確認するまで記録を残す。
     retry = sorted(outstanding.difference(sample))

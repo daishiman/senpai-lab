@@ -110,6 +110,18 @@ class SyncTest(unittest.TestCase):
         self.assertNotIn('内部の指紋', str(snapshot))
 
     @patch('admin_analytics.urlopen')
+    def test_unreadable_rank_changes_do_not_stop_the_sync(self, opened):
+        self.save_config()
+        self.analysis['scopes']['queries'] = dict(self.analysis['scopes']['overall'], current={})
+        opened.return_value.__enter__.return_value = io.StringIO('{"success":true}')
+        with patch('rank_drops.summary', side_effect=TypeError('非公開の値')):
+            self.assertTrue(self.run_sync())
+        sent = json.loads(opened.call_args.args[0].data)['scopes']['queries']
+        self.assertNotIn('drops', sent['organic_check'])
+        self.assertIn('reviews', sent['organic_check'])
+        self.assertTrue(sent['watch'])
+
+    @patch('admin_analytics.urlopen')
     def test_cli_reference_only_sends_known_results_and_reasons(self, opened):
         from regional_discovery import comparison_catalog
         self.save_config()

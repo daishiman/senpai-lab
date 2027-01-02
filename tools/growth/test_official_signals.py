@@ -375,6 +375,19 @@ class OfficialSignalsTest(unittest.TestCase):
         self.assertAlmostEqual(found['difference'], 0.1)
         self.assertNotIn('status', found)
 
+    def test_recent_empty_days_are_not_counted_as_zero_views(self):
+        verified, changed = '2027-01-23T11:00:00+09:00', date(2027, 1, 22)
+        end = changed + timedelta(days=28)
+        self.fill('overall', changed - timedelta(days=10), changed - timedelta(days=1), {'/services/': [10, 1]})
+        self.fill('overall', changed + timedelta(days=1), end - timedelta(days=5), {'/services/': [10, 2]})
+        for scope in ('overall', 'generativeAi', 'queries'):
+            self.fill(scope, end - timedelta(days=4), end, {})
+        days = lambda until: official.compare(self.history, ORIGIN, '/services/', verified, until)['observed_days']
+        # 直近3日の空は数えない。それより前の空と、3日たった後の空は0回として数える。
+        self.assertEqual((days(end), days(end + timedelta(days=3))), (25, 28))
+        self.fill('generativeAi', end, end, {'/services/': [1, 0]})
+        self.assertEqual(days(end), 26)
+
     def test_effect_without_enough_records_is_unmeasurable_not_zero(self):
         verified, changed = '2027-01-23T11:00:00+09:00', date(2027, 1, 22)
         end = changed + timedelta(days=28)

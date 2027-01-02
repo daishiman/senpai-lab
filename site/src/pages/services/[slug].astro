@@ -198,7 +198,7 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
               {items.map(item => <article class="service-case">
                 <p class="eyebrow">{item.category}</p>
                 <h3><SiteLink class="text-link" href={workPath(item)}><PhraseText text={item.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-                {item.brief ? <CaseBrief rows={item.brief} /> : <p><PhraseText text={sentenceSegments(item.description ?? item.details?.context ?? '')[0]} /></p>}
+                {item.brief ? <CaseBrief rows={item.brief.slice(0, 2)} /> : <p><PhraseText text={sentenceSegments(item.description ?? item.details?.context ?? '')[0]} /></p>}
               </article>)}
             </div>
             return !part ? list : items.length > 0 && <MoreFold label={`ほかの実践例も見る（${items.length}件）`}>{list}</MoreFold>

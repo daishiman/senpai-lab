@@ -35,7 +35,8 @@ REASONS = {
     'timeout': '時間内に回答が届かなかった',
     'error': 'CLIの実行に失敗した',
     'empty': '回答が空だった',
-    'no_search': 'ウェブ検索の実行を確認できなかった',
+    'no_search': 'ウェブ検索の結果を受け取れたことを確認できなかった',
+    'incomplete': '回答が途中で終わった',
 }
 MAX_ATTEMPTS = 3
 RUN_SECONDS = 15 * 60
@@ -69,7 +70,7 @@ def classify(answer, found):
 def codex_search(log):
     """質問文や検索語の中のドメインは数えない。結果が見えないときは不明。"""
     searched = completed = False
-    found = None
+    found = False
     for line in log.splitlines():
         if not line.strip():
             continue
@@ -79,24 +80,38 @@ def codex_search(log):
         if event.get('type') == 'turn.completed':
             completed = True
         item = event.get('item') or {}
+        # ページの閲覧やページ内の検索も web_search で届く。検索だけを action で見分ける（2027-01-02に実測）。
+        if (item.get('type') != 'web_search' or event.get('type') != 'item.completed'
+                or (item.get('action') or {}).get('type') != 'search'):
+            continue
         # 検索の開始だけ・失敗した検索は、結果を見た証拠にならない。
-        if (item.get('type') == 'web_search' and event.get('type') == 'item.completed'
-                and item.get('status') in (None, 'completed') and not item.get('error')):
-            searched = True
-            for source in (item, item.get('action') or {}):
-                if not isinstance(source, dict):
-                    continue
-                for row in source.get('results') or []:
-                    if isinstance(row, dict) and isinstance(row.get('domain'), str) and row['domain']:
-                        found = found or row['domain'].lower() in HOSTS
-    return completed and searched, found
+        finished = item.get('status') in (None, 'completed') and not item.get('error')
+        searched = searched or finished
+        rows = item.get('results')
+        hosts = [row.get('domain') if isinstance(row, dict) else None for row in rows] if isinstance(rows, list) else [None]
+        if any(isinstance(host, str) and host.lower() in HOSTS for host in hosts):
+            found = True
+        elif not finished or not all(isinstance(host, str) and host for host in hosts):
+            # 一覧の一部でも読めなければ、自社が見つかった場合を除いて不明にする。
+            found = found or None
+    return completed and searched, found if searched else None
 
 
-def claude_search(data):
-    """Claude CodeのWebSearchの回数は modelUsage に入り、usage 側は0のままになる（2027-01-02に実測）。"""
-    counts = [(data.get('usage') or {}).get('server_tool_use', {}).get('web_search_requests')]
-    counts += [row.get('webSearchRequests') for row in (data.get('modelUsage') or {}).values()]
-    return any(type(count) is int and count > 0 for count in counts)
+def claude_answer(log):
+    """(最後の記録, 検索結果の一覧を受け取れたか)。検索を頼んだ回数だけでは、失敗した検索と区別できない。"""
+    final, searched = {}, False
+    for line in log.splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        if event.get('type') == 'result':
+            final = event
+        output = event.get('tool_use_result')
+        if event.get('type') == 'user' and isinstance(output, dict):
+            searched = searched or any(isinstance(link, dict) and link.get('url')
+                                       for row in output.get('results') or [] if isinstance(row, dict)
+                                       for link in (row['content'] if isinstance(row.get('content'), list) else []))
+    return final, searched
 
 
 def ask(agent, question, timeout, execute):
@@ -110,7 +125,7 @@ def ask(agent, question, timeout, execute):
                        '-o', str(output), '-']
         else:
             # 毎日20問を通常の利用枠に収めるため、軽いモデルで確かめる。
-            command = ['claude', '-p', '--model', 'sonnet', '--output-format', 'json', '--no-session-persistence',
+            command = ['claude', '-p', '--model', 'sonnet', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
                        '--setting-sources', 'project', '--strict-mcp-config', '--disable-slash-commands', '--tools', 'WebSearch',
                        '--allowedTools', 'WebSearch']
         proc = execute(command, cwd=work, env=ai_launch.subscription_env(tmpdir=work), input=question,
@@ -121,13 +136,15 @@ def ask(agent, question, timeout, execute):
             answer = output.read_text(encoding='utf-8') if output.is_file() else ''
             searched, found = codex_search(proc.stdout)
         else:
-            data = json.loads(proc.stdout)
-            if data.get('is_error'):
+            # 自社のドメインに絞った検索も混ざるため、検索結果に載ったかは判定しない。
+            (data, searched), found = claude_answer(proc.stdout), None
+            if data.get('is_error') is not False or data.get('subtype') != 'success':
                 return {'reason': 'error'}
             answer = data.get('result')
-            searched, found = claude_search(data), None
         if not isinstance(answer, str) or not answer.strip():
             return {'reason': 'empty'}
+        if agent == 'claude' and data.get('stop_reason') != 'end_turn':
+            return {'reason': 'incomplete'}
         # 検索した証拠がない回答は、引用・掲載なしのどちらにも数えない。
         if not searched:
             return {'reason': 'no_search'}

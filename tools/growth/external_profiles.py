@@ -9,7 +9,8 @@ import unicodedata
 from urllib.parse import urlsplit
 
 from knowledge import ROOT
-from monitor_common import write_json
+from monitor_common import read_json, write_json
+from search_practices import CHALLENGES
 from public_source import SourceRetry, SourceUnavailable, follow, robots_checker
 
 FOLDER = 'external-profiles'
@@ -42,22 +43,68 @@ def squeeze(text):
     return re.sub(r'\s+', '', unicodedata.normalize('NFKC', unescape(text))).casefold()
 
 
-class OfficialLink(HTMLParser):
+HIDDEN = {'script', 'style', 'noscript', 'template', 'svg'}
+# 文字を区切らないタグ。これ以外のタグの前後は、別の文として扱う。
+INLINE = {'a', 'abbr', 'b', 'bdi', 'em', 'font', 'i', 'mark', 'small', 'span', 'strong', 'u', 'wbr'}
+ADDRESS = re.compile(r"[a-z0-9:/?#\[\]@!$&'()*+,;=%._~-]+")
+
+
+def same_host(value, host):
+    """URLかドメイン名を解析し、公式サイトと同じホストかを調べる。"""
+    try:
+        url = urlsplit(value.strip())
+        return (url.scheme in ('', 'http', 'https') and url.hostname == host
+                and url.username is None and url.port in (None, 80, 443))
+    except ValueError:
+        return False
+
+
+class PageText(HTMLParser):
+    """画面に出る文字と、公式サイトへのリンクだけを読む。"""
     def __init__(self, host):
         super().__init__()
         self.host = host
         self.found = False
+        self.hidden = []
+        self.parts = []
+        self.title = False
+        self.body = False
 
     def handle_starttag(self, tag, attrs):
-        if tag != 'a' or self.found:
+        if self.hidden:
+            if tag == self.hidden[-1]:
+                self.hidden.append(tag)
             return
-        try:
-            url = urlsplit((dict(attrs).get('href') or '').strip())
-            self.found = (url.scheme in ('', 'http', 'https') and url.hostname == self.host
-                          and url.username is None and url.port in (None, 80, 443))
-        except ValueError:
-            # 壊れたリンクがあっても、次のリンクを調べる。
-            pass
+        if tag in HIDDEN:
+            self.hidden.append(tag)
+            return
+        if tag == 'title':
+            self.title = True
+        if tag not in INLINE:
+            self.parts.append(' ')
+        if tag == 'a' and same_host(dict(attrs).get('href') or '', self.host):
+            self.found = True
+
+    def handle_endtag(self, tag):
+        if self.hidden:
+            if tag == self.hidden[-1]:
+                self.hidden.pop()
+            return
+        if tag == 'title':
+            self.title = False
+        if tag not in INLINE:
+            self.parts.append(' ')
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(data)
+            self.body |= bool(data.strip()) and not self.title
+
+    def mentions(self):
+        text = unicodedata.normalize('NFKC', ''.join(self.parts)).casefold()
+        # 文の終わりの記号は外す。スキームのない表記は // を補って解析する。
+        words = (word.strip(".,:;()[]'!?") for word in ADDRESS.findall(text))
+        return any(same_host(word if '//' in word else '//' + word, self.host) for word in words)
 
 
 def inspect(row, name, host, permitted, get=follow, *, brand=None):
@@ -75,20 +122,38 @@ def inspect(row, name, host, permitted, get=follow, *, brand=None):
     if not body.strip():
         return {**row, 'status': 'unconfirmed', 'detail': 'ページの内容を取得できない'}
     html = body.decode('utf-8', 'replace')
-    text = squeeze(html)
-    found = {'name': squeeze(name) in text, 'family': squeeze(name.split()[0]) in text, 'official': host in text}
-    missing = [key for key in row['needs'] if not found[key]]
-    # URLの文字だけでも従来の照合は通す。実際のリンクと屋号は参考にする。
-    link = OfficialLink(host)
+    page = PageText(host)
     try:
-        link.feed(html)
-        link.close()
+        page.feed(html)
+        page.close()
     except AssertionError:
-        link.found = None
-    presence = {'name': found['name'], 'brand': squeeze(brand or site_data(ROOT)['brand']) in text, 'link': link.found}
-    return {**row, 'status': 'missing' if missing else 'matched', 'missing': missing,
-            'presence': presence,
-            'detail': '、'.join(MEANINGS[key] for key in missing or row['needs']) + ('の記載を確認できない' if missing else 'の記載を確認')}
+        return {**row, 'status': 'unconfirmed', 'detail': 'ページの内容を読み取れない'}
+    text = squeeze(''.join(page.parts))
+    if not page.body or any(squeeze(word) in text[:200] for word in CHALLENGES):
+        return {**row, 'status': 'unconfirmed', 'detail': '取得制限の画面などで、本文を確認できない'}
+    found = {'name': squeeze(name) in text, 'family': squeeze(name.split()[0]) in text, 'official': page.found or page.mentions()}
+    missing = [key for key in row['needs'] if not found[key]]
+    # URLの文字だけでも照合は通す。実際のリンクと屋号は参考にする。
+    presence = {'name': found['name'], 'brand': squeeze(brand or site_data(ROOT)['brand']) in text, 'link': page.found}
+    # 画面を作るためのデータにだけある記載は、表示されているとも、ないとも決めない。
+    raw = squeeze(html)
+    unseen = [key for key in missing if {'name': squeeze(name), 'family': squeeze(name.split()[0]), 'official': host}[key] in raw]
+    status = 'matched' if not missing else 'unconfirmed' if unseen == missing else 'missing'
+    named = [key for key in missing if status == 'unconfirmed' or key not in unseen] or row['needs']
+    ending = {'matched': 'の記載を確認', 'missing': 'の記載を確認できない', 'unconfirmed': 'が画面に表示されるか確認できない'}[status]
+    return {**row, 'status': status, 'missing': missing, 'presence': presence,
+            'detail': '、'.join(MEANINGS[key] for key in named) + ending}
+
+
+def load(path, origin):
+    """保存済みの照合。読めない掲載だけを除き、ほかの掲載の確認結果は使う。"""
+    record = read_json(path, {})
+    if record.get('origin') != origin or record.get('date') != path.stem:
+        return {}
+    rows = record['items'] if isinstance(record.get('items'), list) else []
+    items = [row for row in rows if isinstance(row, dict)
+             and all(isinstance(row.get(key), str) for key in ('label', 'url', 'status', 'detail'))]
+    return {**record, 'items': items, 'complete': bool(items) and len(items) == len(rows)}
 
 
 def carried(item, before):
@@ -102,11 +167,8 @@ def carried(item, before):
 def previous(history, origin, day):
     """今日より前で最も新しい、同じサイトの照合をURLごとに返す。"""
     for path in sorted((history / FOLDER).glob('????-??-??.json'), reverse=True):
-        try:
-            record = json.loads(path.read_text(encoding='utf-8')) if path.stem < day.isoformat() else {}
-        except (OSError, ValueError):
-            continue
-        if record.get('origin') == origin:
+        record = load(path, origin) if path.stem < day.isoformat() else {}
+        if record.get('items'):
             return {item['url']: item for item in record['items']}
     return {}
 
@@ -114,8 +176,9 @@ def previous(history, origin, day):
 def check(root, history, origin, now, *, permitted=None, get=follow):
     """1日1回だけ照合する。同じ日の2回目以降は保存済みの結果を使う。"""
     path = history / FOLDER / f'{now.date().isoformat()}.json'
-    if path.is_file():
-        return json.loads(path.read_text(encoding='utf-8'))
+    # 壊れた記録は使い回さず、同じ日でも照合し直す。
+    if (saved := load(path, origin)).pop('complete', False):
+        return saved
     site = site_data(root)
     name, rows = targets(root, site=site)
     permitted = permitted or robots_checker()
@@ -134,13 +197,12 @@ def check(root, history, origin, now, *, permitted=None, get=follow):
 def latest(history, origin, today):
     """数日以内の照合だけを現在の状態として扱う。"""
     files = [path for path in sorted((history / FOLDER).glob('????-??-??.json')) if path.stem <= today.isoformat()]
+    record = load(files[-1], origin) if files else {}
+    record.pop('complete', None)
     try:
-        record = json.loads(files[-1].read_text(encoding='utf-8')) if files else {}
-    except (OSError, ValueError):
+        return record if record and (today - today.fromisoformat(record['date'])).days <= FRESH_DAYS else {}
+    except ValueError:
         return {}
-    if record.get('origin') != origin or (today - today.fromisoformat(record['date'])).days > FRESH_DAYS:
-        return {}
-    return record
 
 
 def problems(record):

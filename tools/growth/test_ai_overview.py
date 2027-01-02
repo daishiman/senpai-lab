@@ -22,6 +22,16 @@ class OverviewTest(unittest.TestCase):
             self.assertEqual(outcome({'references':[{'href':link}]}), 'shown')
         self.assertEqual(outcome({'text':'本文中の言及 '+rank.ORIGIN}), 'shown')
         self.assertEqual(outcome([]), 'absent')
+        # 画像の置き場所や本文中のURLは、出典として示されたことにならない。
+        for block in ({'text':'概要', 'image':{'url':rank.ORIGIN+'/og.png'}}, {'text':'概要', 'thumbnail':rank.ORIGIN+'/'},
+                      {'text':'概要', 'items':[{'type':'image', 'url':rank.ORIGIN+'/a'}]},
+                      {'text':'概要', 'references':[{'url':rank.ORIGIN+'/og.png'}]},
+                      {'references':[{'link':'https://example.org/', 'snippet':'言及 '+rank.ORIGIN}]}):
+            self.assertEqual(outcome(block), 'shown', block)
+        # 中継リンクと取得元のエラーは、行き先や中身を確定できない。
+        for block in ({'text':'概要', 'references':[{'link':'https://www.google.com/url?q='+rank.ORIGIN}]},
+                      {'text':'概要', 'error':'取得できません'}):
+            self.assertEqual(outcome(block), 'unknown', block)
         deep = {'link':rank.ORIGIN}
         for _ in range(24):
             deep = [deep]
@@ -60,6 +70,9 @@ class CollectionTest(unittest.TestCase):
         self.left = 1248
         self.failures = set()
         self.debit = 1
+        self.lag = 0
+        self.balances = []
+        self.broken = False
         self.offline = False
         self.calls = []
         self.sent = []
@@ -70,7 +83,9 @@ class CollectionTest(unittest.TestCase):
         if route == rank.CREDITS:
             if self.offline and self.selected:
                 raise TimeoutError()
-            return account(self.left)
+            # 直前の送信分は遅れて反映され、その分だけ多く見える。
+            self.balances.append(self.left)
+            return account(self.balances[max(0, len(self.balances)-1-self.lag)])
         if route == rank.BILLING:
             return no_recharge()
         self.assertEqual(route, rank.SEARCH)
@@ -88,7 +103,9 @@ class CollectionTest(unittest.TestCase):
             self.left -= self.debit
             blocks = [{'text':'概要の本文', 'refs':[rank.ORIGIN+'/hidden']},
                       [{'url':'https://external.example/secret'}], {}, []]
-            if len(self.selected) <= len(blocks):
+            if self.broken:
+                data['ai_overview'] = {'error':'取得できません'}
+            elif len(self.selected) <= len(blocks):
                 data['ai_overview'] = blocks[len(self.selected)-1]
         else:
             self.left -= 1
@@ -163,6 +180,41 @@ class CollectionTest(unittest.TestCase):
         self.debit = 1
         self.collect(8)
         self.assertEqual(len(self.selected), 5)
+
+    def test_extra_debits_are_noticed_behind_a_delayed_balance(self):
+        # 1件ごとの差は遅れに隠れるため、その日の累計で止める。
+        for lag in (1, 2):
+            with self.subTest(lag=lag):
+                self.setUp()
+                self.debit, self.lag = 4, lag
+                report = self.collect()
+                self.assertLess(len(self.selected), 5)
+                self.assertEqual((report['used'],report['checked'],report['unconfirmed']), (40,40,0))
+                self.collect(1)
+                self.assertFalse(self.selected)
+                self.debit = 1
+                self.collect(9)
+                self.assertEqual(len(self.selected), 5)
+
+    def test_small_remainder_never_requests_the_option(self):
+        self.left = overview.MIN_LEFT + 2
+        report = self.collect()
+        self.assertEqual(report['checked'], len(self.sent))
+        self.assertLessEqual(len(self.selected), 2)
+        self.assertGreater(len(self.sent), len(self.selected))
+        self.left = overview.MIN_LEFT
+        self.collect(1)
+        self.assertFalse(self.selected)
+        self.assertTrue(self.sent)
+
+    def test_unreadable_overviews_suspend_the_option_without_losing_ranks(self):
+        self.broken = True
+        report = self.collect()
+        self.assertEqual((len(self.selected),report['checked'],report['unconfirmed']), (5,40,0))
+        self.assertEqual(set(report['ai_overview'].values()), {'unknown'})
+        self.collect(1)
+        self.assertFalse(self.selected)
+        self.assertTrue(self.sent)
 
     def test_resume_keeps_the_same_five_terms(self):
         self.offline = True

@@ -148,7 +148,12 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
                 from rank_drops import summary as rank_drops
                 from rank_review import findings
                 report = rank_summary(history or root / 'knowledge/local')
-                snapshot['scopes'][source]['organic_check'] = {**report, 'reviews': findings(report), 'drops': rank_drops(report)}
+                snapshot['scopes'][source]['organic_check'] = {**report, 'reviews': findings(report)}
+                try:
+                    snapshot['scopes'][source]['organic_check']['drops'] = rank_drops(report)
+                except (ValueError, KeyError, TypeError, AttributeError) as error:
+                    # 順位の変化を読めなくても、ほかの集計の同期は続ける。
+                    print(f'順位の変化は未確認です（{type(error).__name__}）', flush=True)
                 # 非公開画面で比較する統計の確定版。集計時の外部アクセスを増やさない。
                 area = json.loads(Path(__file__).with_name('hyogo-market-2024.json').read_text(encoding='utf-8'))
                 examples = (history or root / 'knowledge/local') / 'regional-sales/hyogo-samples.json'

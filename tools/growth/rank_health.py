@@ -20,8 +20,10 @@ def outcome(day):
                if traces.get(str(i),{}).get('outcome') == 'pending'} - noted.keys()
     available = set(sent) - waiting
     if not issues.keys() <= available or len(available - issues.keys()) != day.get('checked',0):
-        # 旧記録に送信条件がない場合、成功した語の推定はできない。
-        return None
+        # 旧記録に送信条件がない場合、成功した語の推定はできない。件数だけを残し、条件別の比較には使わない。
+        return {'goal':len(focus),'used':day.get('used',0),'checked':day.get('checked',0),
+                'unknown':notes.missing_conditions(day,len(issues)) + len(issues),
+                'order':ORDERS.get(day.get('order'), '変更前' if sent else '記録なし')}, None, None
     core = available & focus
     held = core & issues.keys()
     times = [item['ms'] for item in traces.values()
@@ -90,13 +92,11 @@ def summary(state, daily, cities):
     data = {}
     for when, item in sorted(events.items(),reverse=True):
         if start <= when <= today['day']:
-            result = outcome({**item,'focus':item.get('focus') or [(t,c) for t in daily for c in cities]})
-            if result:
-                data[when]=result
-    current = data.get(today['day'])
-    if current is None:
-        return {}
+            data[when] = outcome({**item,'focus':item.get('focus') or [(t,c) for t in daily for c in cities]})
+    current = data[today['day']]
     days = [{'day':stamp,**row} for stamp, (row,_,_) in data.items()]
+    if current[1] is None:
+        return {'days':days, 'next':'送信した条件の記録がそろわないため、次回の朝の観測で確かめます。'}
     output={'days': days, 'next': suggestion(today,current[2])}
     if current[2] and today.get('status') == 'partial' and today.get('order') in ('spread-2','spread-3','spread-4'):
         queue = notes.queued(today)
@@ -110,6 +110,8 @@ def summary(state, daily, cities):
         output['stop']=STEPS[today['step']]
     # 新しい語や未送信条件で見かけの改善を作らず、実施日が一致しない昔の順位は使わない。
     for stamp, previous in list(data.items())[1:]:
+        if previous[1] is None:
+            continue
         result = compare(previous, current)
         if not result['count']:
             continue

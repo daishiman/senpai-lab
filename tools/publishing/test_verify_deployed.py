@@ -197,6 +197,14 @@ class VerifyDeployedTest(unittest.TestCase):
         fetch.return_value = self.response(url, injected, robots="noindex")
         with self.assertRaisesRegex(ValueError, "X-Robots-Tag"):
             verify_response(self.origin, "/contact/", expected, content_types={"text/html"})
+        sitemap = self.origin + "/sitemap.xml"
+        for robots, allowed in (("noindex", False), (None, True)):
+            fetch.return_value = self.response(sitemap, b"<urlset/>", mime="application/xml", robots=robots)
+            if allowed:
+                verify_response(self.origin, "/sitemap.xml", b"<urlset/>", content_types={"application/xml"})
+            else:
+                with self.assertRaisesRegex(ValueError, "X-Robots-Tag"):
+                    verify_response(self.origin, "/sitemap.xml", b"<urlset/>", content_types={"application/xml"})
         fetch.return_value = self.response(url, injected, mime="text/plain")
         with self.assertRaises(ValueError):
             verify_response(self.origin, "/contact/", expected, content_types={"text/plain"})

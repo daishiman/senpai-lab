@@ -149,6 +149,55 @@ class PageChangesTest(unittest.TestCase):
         self.assertEqual(comparisons.reference([], '/', '2027-01-23T20:00:00+09:00'), '')
         self.assertEqual(comparisons.reference([], '/', '2026-11-27T20:00:00+09:00'), '')
 
+    def test_same_day_check_fills_only_pages_that_were_not_confirmed(self):
+        changes.record(self.history, ORIGIN, NOW - timedelta(days=1), {'/': source(), '/faq/': source('質問')})
+        changes.record(self.history, ORIGIN, NOW, {'/': source(), '/faq/': None})
+        later = NOW + timedelta(hours=5)
+        changes.record(self.history, ORIGIN, later, {'/': source('別の本文'), '/faq/': source('質問追加')})
+        state = self.state()
+        self.assertEqual(state['changes'], [{'path': '/faq/', 'fields': ['body'], 'checked_at': later.isoformat()}])
+        self.assertEqual(state['unconfirmed'], [])
+        changes.record(self.history, ORIGIN, later + timedelta(hours=3), {'/': source('別の本文')})
+        self.assertEqual(self.state(), state)
+
+    def test_changes_on_two_search_days_of_one_local_day_overlap(self):
+        # 日本の2月1日13時と20時は、検索の集計では1月31日と2月1日に分かれる。
+        ats = ['2027-02-01T13:00:00+09:00', '2027-02-01T20:00:00+09:00']
+        store_json(self.path, {'origin': ORIGIN, 'checked_at': ats[1], 'fingerprints': {}, 'changes': [
+            {'path': '/', 'fields': ['body'], 'checked_at': at} for at in reversed(ats)]})
+        row, = changes.timeline(self.history, ORIGIN, self.root, [])
+        self.assertEqual((row['verified_at'], row['verified_ats']), (ats[1], ats))
+        for offset in range(-9, 9):
+            self.fill(offset, 'overall', {'/': [999, 999] if offset in (-1, 0) else [10, 1] if offset < 0 else [20, 4]})
+        row, = self.report(DAY + timedelta(days=28))['rows']
+        self.assertEqual(row['reference'], 'ほかの変更と重なるため参考')
+        self.assertEqual((row['baseline_days'], row['baseline_views'], row['views']), (8, 80, 160))
+
+    def effect(self, difference):
+        item = {'status': 'updated', 'path': '/', 'publication': {'state': 'verified', 'verified_at': '2027-02-02T07:30:00+09:00'},
+                'effect': {'scope': 'overall', 'difference': difference, 'views': 1}}
+        self.report(DAY + timedelta(days=28), [item])
+        return item['effect']
+
+    def test_saved_effect_follows_the_filled_reports(self):
+        # 測れない状態へ戻った効果は、保存した値のまま成功に数えない。
+        self.assertIn('一致しない', self.effect(.1)['reference'])
+        for offset in range(-8, 9):
+            self.fill(offset, 'overall', {'/': [10, 1] if offset < 0 else [20, 4]})
+        current = self.effect(.5)
+        self.assertNotIn('reference', current)
+        self.assertEqual((round(current['difference'], 6), current['views']), (.1, 160))
+        reversed_sign = self.effect(-.1)
+        self.assertEqual((reversed_sign['difference'], reversed_sign['views']), (-.1, 1))
+        self.assertIn('一致しない', reversed_sign['reference'])
+
+    def test_broken_change_history_is_not_read_as_no_changes(self):
+        for content in ('{', json.dumps({'origin': ORIGIN, 'changes': [{}]})):
+            with self.subTest(content=content):
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self.path.write_text(content)
+                self.assertEqual(self.effect(.1)['reference'], '変更履歴が未確認のため参考')
+
     def test_recent_results_and_failure(self):
         changes.record(self.history, ORIGIN, NOW, {'/': None})
         report = self.report(NOW.date() - timedelta(days=4))

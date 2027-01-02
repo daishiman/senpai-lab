@@ -1,11 +1,19 @@
 """明石の順位を調べるときだけ、GoogleのAIによる概要も確認する。"""
 from datetime import timedelta
+import re
 from urllib.parse import urlsplit
 
 from hyogo_areas import FIRST
 
-# 残高は1〜2件遅れて減るため、その程度の差では止めない。
+# 残高は1〜2件遅れて減る。1件ずつでは遅れに隠れるため、その日の累計で余分に減った数を見る。
 DEBIT_LIMIT, PAUSE_DAYS = 5, 7
+# 追加の消費が遅れて反映されても、残しておく予備の枠に届かない数。これより少ない日は概要を頼まない。
+MIN_LEFT = 100
+LINKS = {'url', 'link', 'href', 'target', 'ref', 'refs', 'reference', 'references', 'source', 'sources', 'citation', 'citations', 'links'}
+TEXTS = {'text', 'snippet', 'content'}
+IMAGE = re.compile(r'image|img|thumb|icon|logo|photo|picture|video', re.I)
+IMAGE_FILE = re.compile(r'\.(?:png|jpe?g|webp|gif|svg|avif|ico)$', re.I)
+RELAYS = {'google.com', 'www.google.com', 'google.co.jp', 'www.google.co.jp'}
 
 
 def targets(day, topics):
@@ -36,29 +44,43 @@ def classify(result, term, origin, *, supported=False):
             remaining -= len(value)
             if remaining < 0 or depth >= 20:
                 return 'unknown'
-            children = value.items() if isinstance(value, dict) else enumerate(value)
-            stack.extend((k, v, depth+1) for k, v in children)
-        elif isinstance(value, str) and value[:8].lower().startswith(('https://', 'http://')):
-            # 本文中の言及や転送先のパラメーターはリンクに含めない。
+            if isinstance(value, dict):
+                if value.get('error') or value.get('errors'):
+                    broken = True
+                if IMAGE.search(str(value.get('type', ''))):
+                    continue
+                # 画像は出典に含めない。一覧の中の値は、その一覧の項目名で判断する。
+                stack.extend((str(k).lower(), v, depth+1) for k, v in value.items() if not IMAGE.search(str(k)))
+            else:
+                stack.extend((key, v, depth+1) for v in value)
+        elif key in LINKS:
+            if not isinstance(value, str) or not value[:8].lower().startswith(('https://', 'http://')):
+                # 出典名だけの文字列は、リンクが壊れているとはみなさない。
+                broken = broken or key in ('url', 'link', 'href', 'target')
+                continue
             try:
                 url = urlsplit(value)
                 if not url.hostname or url.username is not None or url.port == 0 or any(c.isspace() for c in value):
                     broken = True
+                elif url.hostname in RELAYS and url.path in ('/url', '/goto'):
+                    # 中継リンクの先は確定できない。
+                    broken = True
+                elif IMAGE_FILE.search(url.path):
+                    continue
                 elif url.hostname in (own, 'www.' + own):
                     return 'cited'
                 else:
                     shown = True
             except ValueError:
                 broken = True
-        elif key in ('url', 'link', 'href'):
-            broken = True
-        elif key in ('text', 'snippet', 'content') and isinstance(value, str) and value.strip():
+        elif key in TEXTS and isinstance(value, str) and value.strip():
+            # 本文中のURLは言及であり、出典のリンクに数えない。
             shown = True
     return 'shown' if shown and not broken else 'unknown'
 
 
 class Observation:
-    def __init__(self, state, day, topics, available):
+    def __init__(self, state, day, topics, available, spent):
         self.day = day
         self.terms = targets(day, topics)
         self.log = state.setdefault('ai_overview', {})
@@ -66,25 +88,34 @@ class Observation:
         if (not isinstance(self.log, dict) or not isinstance(self.log.get('results', {}), dict)
                 or not isinstance(self.log.get('pause_until', ''), str)
                 or not isinstance(self.log.get('recent', []), list)
-                or not all(type(ok) is bool for ok in self.log.get('recent', []))):
+                or not all(type(ok) is bool for ok in self.log.get('recent', []))
+                or not isinstance(self.log.get('balance', {}), dict)
+                or not all(type(n) is int for n in self.log.get('balance', {}).values())):
             self.log = {}
             self.terms = set()
-        self.check_balance(available)
         if self.log.get('day') != day.isoformat():
+            # 前日の最後の消費が遅れて反映された分は、朝の残高で確かめる。
+            self.check_balance(available)
             self.log.update(day=day.isoformat(), results={})
+            self.log.pop('balance', None)
+        else:
+            self.check_balance(available, spent)
+        self.now = available, spent
         self.results = self.log.setdefault('results', {})
 
-    def includes(self, term, city):
+    def includes(self, term, city, left):
         return (city == FIRST and term in self.terms and term not in self.results and len(self.results) < 5
-                and self.day.isoformat() > self.log.get('pause_until', ''))
+                and left > MIN_LEFT and self.day.isoformat() > self.log.get('pause_until', ''))
 
-    def record(self, term, result, origin, before):
+    def record(self, term, result, origin):
         supported = any(value in ('shown', 'cited') for value in self.results.values())
-        self.results[term] = classify(result, term, origin, supported=supported)
-        if result is not None:
-            self.log['balance_before'] = before
-        # 概要が出なくても順位が取れれば成功。再開後は新しい5件で判断する。
-        recent = (self.log.get('recent', []) + [result is not None])[-5:]
+        outcome = self.results[term] = classify(result, term, origin, supported=supported)
+        # 最初に概要を頼む直前の残高と送信数を、その日の比較の基準にする。
+        available, spent = self.now
+        self.log.setdefault('balance', {'left': available, 'spent': spent, 'latest': spent + 1})
+        # 概要が出ないだけなら成功。届いた概要を読み取れない応答は、順位が取れても失敗に数える。
+        fine = result is not None and not (result.get('ai_overview') and outcome == 'unknown')
+        recent = (self.log.get('recent', []) + [fine])[-5:]
         if len(recent) == 5 and sum(recent) < 4:
             self.pause()
             recent = []
@@ -93,11 +124,18 @@ class Observation:
     def pause(self):
         self.log['pause_until'] = (self.day + timedelta(days=PAUSE_DAYS)).isoformat()
 
-    def check_balance(self, available):
-        # 送信直後の照会に失敗したら、再開時の照会で比べる。
-        before = self.log.pop('balance_before', None)
-        if type(before) is int and before - available > DEBIT_LIMIT:
+    def check_balance(self, available, spent=None):
+        """概要を頼み始めてから、送信数より余分に減った数を確かめる。"""
+        self.now = available, spent
+        balance = self.log.get('balance')
+        if not balance:
+            return
+        if spent is not None:
+            balance['latest'] = spent
+        if balance['left'] - available - (balance['latest'] - balance['spent']) > DEBIT_LIMIT:
             self.pause()
+            # 同じ差で翌日も止め直さない。
+            self.log.pop('balance')
 
 
 def summary(state, topics):

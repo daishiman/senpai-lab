@@ -21,6 +21,7 @@ WHY = {
     'http': 'HTTPエラー',
     'changed': '検索語が自動で変更された',
     'missing': '自然検索の一覧を取得できない',
+    'few': '自然検索の件数が少なく、掲載の有無を確定できない',
     'redirect': '中継リンクのため順位を確定できない',
     'link': '掲載先や見出しの形式が不正',
     'format': '応答形式が想定外',
@@ -38,6 +39,7 @@ ACTIONS = {
     'throttle': '時間を置いて再開',
     'changed': '補正された語を集計から除外',
     'redirect': 'リンク解決の応答を確認',
+    'few': '時間を空けて再送',
     'legacy': '次回から判定理由を記録',
     'interrupted': '残枠から差し引いて再送',
 }
@@ -181,7 +183,7 @@ def non_billable(facts):
 
 # 課金された可能性がある送信は、1条件につきこの回数まで。非課金の通知が届いた分は数えない。
 MAX_CHARGES = 3
-RETRYABLE = {'empty','non_json','network','timeout','interrupted','missing','redirect','link'}
+RETRYABLE = {'empty','non_json','network','timeout','interrupted','missing','few','redirect','link'}
 
 
 def temporary(item):

@@ -70,6 +70,26 @@ class RankDropsTest(unittest.TestCase):
         self.assertLess(check.index(rank_review.CHECKS['/']), check.index('重なって'))
         self.assertNotRegex(check, '題名|説明文')
 
+    def test_absence_is_known_only_down_to_the_depth_that_was_read(self):
+        def found(*samples):
+            return rank_drops.summary({'rows': [dict(samples[-1], term=TERM, city='北町', device='mobile', samples=list(samples))]})['items']
+
+        # 10位だった語は、5位までの結果だけでは掲載なしと言えない。
+        self.assertEqual(found(sample(1, 10), sample(2, None, 5), sample(3, None, 5)), [])
+        self.assertEqual(found(sample(1, None, 5), sample(2, 10)), [])
+        # 直前の回が浅ければ、掲載なしが2回続いたとは数えない。
+        item, = found(sample(1, 8), sample(2, None, 5), sample(3, None))
+        self.assertEqual((item['kind'], item['investigate']), ('lost', False))
+        item, = found(sample(1, 5), sample(2, None, 5), sample(3, None, 5))
+        self.assertEqual((item['kind'], item['investigate']), ('lost', True))
+
+    def test_unreadable_samples_do_not_hide_the_other_days(self):
+        first = row(2, None)
+        first['samples'] += [None, '不正', dict(sample(3, None), day='unknown'), dict(sample(4, None), day=20270204), dict(sample(5, 1), day=None)]
+        item, = rank_drops.summary({'rows': [first]})['items']
+        self.assertEqual((item['kind'], item['latest']), ('lost', sample(2, None)))
+        self.assertEqual(rank_drops.summary({'rows': [dict(row(2), samples=None)]}), {'checked': 0, 'total': 1, 'items': []})
+
     def test_two_drops_share_the_previous_seven_checks(self):
         base = [10, 10, 10, 10, 2, 2, 2, 2]
         def changes(*positions):

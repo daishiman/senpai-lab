@@ -1159,6 +1159,8 @@ def not_found_issues(dist, origin):
         return ["404.htmlがありません。存在しないURLがトップページとして扱われます。"]
     if page.robots != ["noindex"] or page.canonicals:
         issues.append("404.htmlは検索対象から外し、正規URLを持たせないでください。")
+    if page.measurement_ids:
+        issues.append("404.htmlにアクセス計測を入れないでください。入力されたURLがそのまま計測先へ送られます。")
     if not origin:
         return issues
     rules, target = {}, None

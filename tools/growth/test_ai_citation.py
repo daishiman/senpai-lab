@@ -15,9 +15,23 @@ import ai_citation as ai
 from admin_analytics import citation_summary
 
 NOW = datetime(2027, 1, 2, 7, 30, tzinfo=ai.JST)
-# 公式CLIの実測: 検索しても usage は0のままで、モデル別の欄にだけ回数が入る。
-SEARCHED = {'usage': {'server_tool_use': {'web_search_requests': 0}},
-            'modelUsage': {'claude-haiku': {'webSearchRequests': 0}, 'claude-sonnet': {'webSearchRequests': 6}}}
+# 公式CLIの実測（2027-01-02）: 検索結果は利用者側の行、回答は最後の行で届く。一覧の後ろに要約文も混ざる。
+HITS = {'type': 'user', 'tool_use_result': {'query': '検索語の原文', 'results': [
+    {'tool_use_id': 'x', 'content': [{'title': '例', 'url': 'https://other.invalid/'}]}, '要約文']}}
+
+
+def claude_log(answer, *events, **changes):
+    final = {'type': 'result', 'subtype': 'success', 'is_error': False, 'stop_reason': 'end_turn', 'result': answer, **changes}
+    return '\n'.join(json.dumps(event, ensure_ascii=False) for event in (*events, final))
+
+
+def codex_log(*items):
+    return '\n'.join([*(json.dumps({'type': 'item.completed', 'item': {'type': 'web_search', **item}}, ensure_ascii=False)
+                        for item in items), '{"type":"turn.completed"}'])
+
+
+def found(*hosts, **changes):
+    return {'action': {'type': 'search'}, 'results': [{'domain': host} for host in hosts], **changes}
 
 
 class CitationTest(unittest.TestCase):
@@ -50,14 +64,15 @@ class CitationTest(unittest.TestCase):
             self.assertEqual(command[-1], '-')
             self.assertEqual(Path(command[-2]).parent, work)
             Path(command[-2]).write_text('回答原文 https://other.invalid/ [根拠](https://senpai-lab.com/services/?secret#部分)')
-            item = {'type': 'web_search', 'query': '検索語の原文', 'results': [{'domain': 'other.invalid'}]}
-            log = json.dumps({'type': 'item.completed', 'item': item}, ensure_ascii=False) + '\n{"type":"turn.completed"}'
+            log = codex_log(found('other.invalid', query='検索語の原文'), {'action': {'type': 'open_page'}})
         else:
             self.assertEqual(command[0], 'claude')
             self.assertIn('--no-session-persistence', command)
             self.assertEqual(command[command.index('--model') + 1], 'sonnet')
+            self.assertIn('--verbose', command)
+            self.assertEqual(command[command.index('--output-format') + 1], 'stream-json')
             self.assertEqual(command[-4:], ['--tools', 'WebSearch', '--allowedTools', 'WebSearch'])
-            log = json.dumps({'result': '回答原文 SenpAI Lab', 'is_error': False, **SEARCHED})
+            log = claude_log('回答原文 SenpAI Lab', HITS)
         return subprocess.CompletedProcess(command, 0, log)
 
     def test_answers_use_exact_hosts_and_the_existing_brand(self):
@@ -162,17 +177,25 @@ class CitationTest(unittest.TestCase):
 
     def test_empty_error_and_unused_search_are_not_observations(self):
         for agent, log, reason in (
-            ('claude', '{"result":"   "}', 'empty'),
-            ('claude', '{"result":"回答","is_error":true}', 'error'),
-            ('claude', '{"result":"回答","usage":{"server_tool_use":{"web_search_requests":0}}}', 'no_search'),
-            ('claude', '{"result":"回答"}', 'no_search'),
-            ('claude', '{"result":"回答","modelUsage":{"m":{"webSearchRequests":0}}}', 'no_search'),
+            ('claude', claude_log('   ', HITS), 'empty'),
+            ('claude', claude_log('回答', HITS, is_error=True), 'error'),
+            ('claude', claude_log('回答', HITS, subtype='error_max_turns'), 'error'),
+            ('claude', json.dumps(HITS), 'error'),
+            ('claude', claude_log('回答の途中', HITS, stop_reason='max_tokens'), 'incomplete'),
+            ('claude', claude_log('回答'), 'no_search'),
+            # 検索を頼んだ回数があっても、結果の一覧が届いていなければ数えない。
+            ('claude', claude_log('回答', {'type': 'user', 'tool_use_result': 'Error: 検索に失敗'},
+                                  modelUsage={'m': {'webSearchRequests': 1}}), 'no_search'),
+            ('claude', claude_log('回答', {'type': 'user', 'tool_use_result': {'results': [{'content': []}, '要約文']}}), 'no_search'),
+            ('claude', claude_log('回答', {'type': 'user', 'tool_use_result': {'results': None}}), 'no_search'),
+            # ページを開いただけの記録は検索に数えない。
+            ('codex', codex_log({'action': {'type': 'open_page'}}, {'action': {'type': 'other'}}), 'no_search'),
             ('codex', '{"type":"turn.completed"}', 'no_search'),
             ('codex', '{"item":{"type":"web_search"}}', 'no_search'),
             # 検索を始めただけ・失敗した検索の後の回答は、掲載なしにしない。
             ('codex', '{"type":"item.started","item":{"type":"web_search"}}\n{"type":"turn.completed"}', 'no_search'),
-            ('codex', '{"type":"item.completed","item":{"type":"web_search","status":"failed"}}\n{"type":"turn.completed"}', 'no_search'),
-            ('codex', '{"type":"item.completed","item":{"type":"web_search","error":{"message":"x"}}}\n{"type":"turn.completed"}', 'no_search'),
+            ('codex', codex_log(found('other.invalid', status='failed')), 'no_search'),
+            ('codex', codex_log(found('other.invalid', error={'message': 'x'})), 'no_search'),
         ):
             def execute(command, **options):
                 if agent == 'codex':
@@ -181,12 +204,22 @@ class CitationTest(unittest.TestCase):
             with self.subTest(agent=agent, reason=reason):
                 self.assertEqual(ai.ask(agent, '質問', 180, execute), {'reason': reason})
         self.assertEqual(ai.codex_search('{"item":{"type":"web_search","query":"senpai-lab.com"}}'), (False, None))
-        self.assertEqual(ai.codex_search('{"type":"item.completed","item":{"type":"web_search","action":{"results":[{"domain":"www.senpai-lab.com"}]}}}'),
-                         (False, True))
+        for items, expected in (
+            ([found('www.senpai-lab.com')], True),
+            ([found('other.invalid')], False),
+            # 一覧の一部でも読めなければ、自社が見つかった場合を除いて不明にする。
+            ([found('other.invalid', None)], None),
+            ([found(None, 'senpai-lab.com')], True),
+            ([found('other.invalid'), {'action': {'type': 'search'}}], None),
+            ([found('other.invalid'), {'action': {'type': 'open_page'}}], False),
+        ):
+            with self.subTest(items=items):
+                self.assertEqual(ai.codex_search(codex_log(*items)), (True, expected))
 
     def test_claude_stops_at_the_first_missing_answer_while_codex_continues(self):
-        for index, (reason, log) in enumerate((('error', None), ('timeout', None), ('empty', '{"result":""}'),
-                                               ('no_search', '{"result":"回答"}'))):
+        for index, (reason, log) in enumerate((('error', None), ('timeout', None), ('empty', claude_log('', HITS)),
+                                               ('no_search', claude_log('回答')),
+                                               ('incomplete', claude_log('回答の途中', HITS, stop_reason='max_tokens')))):
             def limited(command, **options):
                 if command[0] == 'claude':
                     self.calls.append(('claude', options['input'], None))
@@ -267,9 +300,9 @@ class CitationTest(unittest.TestCase):
         def reply(command, **options):
             if command[0] == 'codex':
                 Path(command[-2]).write_text('別の候補 https://example.org/')
-                log = '{"type":"item.completed","item":{"type":"web_search","results":[{"domain":"senpai-lab.com"}]}}\n{"type":"turn.completed"}'
+                log = codex_log(found('senpai-lab.com'))
             else:
-                log = '{"result":"別の候補","usage":{"server_tool_use":{"web_search_requests":1}}}'
+                log = claude_log('別の候補', HITS)
             return subprocess.CompletedProcess(command, 0, log)
 
         with patch.object(ai, 'HISTORY', self.history), patch('sys.argv', ['ai_citation', '--run']), \

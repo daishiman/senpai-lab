@@ -21,7 +21,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 from monitor_common import PRIVATE, write_json, atomic_write
-from bing_pages import refresh_pages
+from bing_pages import PageDataError, refresh_pages, saved_report
 
 ORIGIN = 'https://senpai-lab.com'
 API = 'https://ssl.bing.com/webmaster/api.svc/json/'
@@ -79,8 +79,7 @@ def load_summary(history, origin):
                 raise ValueError('集計形式不正')
             result[section].update(row[section])
         result['collected_at'] = row.get('collected_at')
-        if isinstance(row.get('url_info'), dict):
-            result['url_info'] = row['url_info']
+        result['url_info'] = saved_report(row.get('url_info'))
         # 旧版は検索統計の失敗も接続失敗として保存していた。
         # 同一試行でサイト所有権とサイトマップ取得まで成立した記録だけを表示時に補正する。
         connection, registration, sitemap, search = (result[key] for key in ('api_connection', 'registration', 'sitemap', 'search'))
@@ -152,7 +151,7 @@ def api_get(method, authorization, site_url=None, opener=official_open, *, url=N
     rows = result.get('d') if isinstance(result, dict) else None
     if method == 'GetUrlInfo':
         if not isinstance(rows, dict):
-            raise ValueError('ページの応答形式を確認できません')
+            raise PageDataError('ページの応答形式を確認できません')
         return rows
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError('公式APIの応答形式を確認できません')
@@ -204,7 +203,8 @@ def refresh_locked(history, private, origin, now, opener):
     record = load_summary(history, origin)
 
     def finish(get_info=None):
-        record['url_info'] = refresh_pages(record['url_info'], origin, now, api_day, get_info)
+        record['url_info'] = refresh_pages(record['url_info'], origin, now, api_day, get_info,
+                                           Path(history) / 'bing-webmaster/page-attempts.json')
         return save_result(history, record, now)
 
     try:

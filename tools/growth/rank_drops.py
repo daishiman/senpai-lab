@@ -1,8 +1,16 @@
 """非公開の順位履歴で、同じ条件のまま変わった検索語を探す。"""
 from collections import defaultdict
+from datetime import date
 from statistics import median
 
 import rank_review
+
+
+def recorded(day):
+    try:
+        return date.fromisoformat(day).isoformat() == day
+    except (TypeError, ValueError):
+        return False
 
 
 def histories(report, terms):
@@ -11,12 +19,13 @@ def histories(report, terms):
     for row in report['rows']:
         if row['term'] not in terms:
             continue
-        samples = row.get('samples', [])
+        # 読めない記録と日付の分からない回だけを除き、残りの回は比べる。
+        samples = [s for s in row.get('samples') or [] if isinstance(s, dict)]
         # 最新行に端末がなくても、同日の記録にある端末を引き継ぐ。
         latest = next((s for s in reversed(samples) if s.get('day') == row.get('day')), {})
         for sample in [*samples, {**latest, **row}]:
             depth, position = sample.get('depth'), sample.get('position')
-            if not sample.get('day') or type(depth) is not int or depth < 5 or 'position' not in sample:
+            if not recorded(sample.get('day')) or type(depth) is not int or depth < 5 or 'position' not in sample:
                 continue
             if position is not None and (type(position) is not int or not 1 <= position <= depth):
                 continue
@@ -30,11 +39,14 @@ def histories(report, terms):
 def change(samples):
     previous, latest = samples[-2:]
     last = next((s for s in reversed(samples[:-1]) if s['position'] is not None), None)
+    # 掲載なしと言えるのは、取得できた深さまで。届かない順位は変化に数えない。
     if latest['position'] is None:
-        if not last:
+        if not last or latest['depth'] < last['position']:
             return None
-        result = {'kind': 'lost', 'investigate': previous['position'] is None}
+        result = {'kind': 'lost', 'investigate': previous['position'] is None and previous['depth'] >= last['position']}
     elif previous['position'] is None:
+        if previous['depth'] < latest['position']:
+            return None
         result = {'kind': 'returned' if last else 'new', 'investigate': False}
     else:
         # 2回とも同じ基準で比べる。掲載なしに仮の順位は付けない。

@@ -51,9 +51,8 @@ def verify_response(origin, route, expected, *, content_types, content_signal=No
     body, content_type, robots = read_response(origin + route, limit, content_signal=content_signal)
     if content_type not in content_types:
         raise ValueError(f"{route} Content-Typeが配信ファイルの形式と一致しません。")
-    if html:
-        if robots_blocked(origin, robots):
-            raise ValueError(f"{route} X-Robots-Tagに検索掲載・スニペットを抑止する指定があります。")
+    if (html or route == "/sitemap.xml") and robots_blocked(origin, robots):
+        raise ValueError(f"{route} X-Robots-Tagに検索掲載・スニペットを抑止する指定があります。")
     if body != expected and not (html and matches_cloudflare_beacon(body, expected)):
         raise ValueError(f"{route} 本番の応答が今回の検査済みファイルと一致していません。")
     detail = "（Cloudflare自動計測タグを確認）" if body != expected else ""
