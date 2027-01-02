@@ -93,8 +93,12 @@ jobs:
           retention-days: 7
       - name: プレビューを組み立てて検査
         if: steps.plan.outputs.production == 'false'
+        env:
+          # 計測の説明や最新の開催案内は本番だけに出るため、同じ条件にしてからブラウザーで検査する。
+          GA4_MEASUREMENT_ID: G-LOCALTEST
         run: |
           npm --prefix site run check
+          npm --prefix site run refresh:publishing
           npm --prefix site run build
           python3 tools/aio/公開前チェック.py
       - name: 本番設定の公開内容もプルリクで検査

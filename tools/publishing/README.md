@@ -59,7 +59,7 @@ python3 tools/publishing/evidence_review.py status --run knowledge/local/evidenc
 
 ## GitHub ActionsからCloudflare Pagesへ配信する
 
-明石AIラボの次回勉強会は、同じ本番ビルド時に `akashi_events.py` で公式Peatixグループの公開イベント一覧を確認します。公開している `akashi-events.json` の確認日時を基準に7日経過すると再取得し、取得失敗時は確認日時を進めず次の日次配信で再試行します。開催開始時刻を過ぎた告知はページの生成時に表示対象から外します。開催予定がない場合はPeatixグループへの案内を表示します。
+明石AIラボの次回勉強会は、同じ本番ビルド時に `akashi_events.py` で公式Peatixグループの公開イベント一覧を確認します。公開している `akashi-events.json` の確認日時を基準に7日経過すると再取得し、取得失敗時は確認日時を進めず次の日次配信で再試行します。説明文に【開催日時】があれば、日時欄より優先してその時刻を使います（日時欄の午前・午後の入れ間違いに備えるため）。日付まで違う回は掲載せず、実行記録に残します。開催開始時刻を過ぎた告知はページの生成時に表示対象から外します。開催予定がない場合はPeatixグループへの案内を表示します。
 
 明示的に更新して確認する場合は、`python3 tools/publishing/akashi_events.py --force` を使用します。公開する項目は開催名・日時・会場・参加費・説明の抜粋・申込リンクに限定します。
 

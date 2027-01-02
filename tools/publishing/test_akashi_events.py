@@ -35,6 +35,20 @@ class EventTests(unittest.TestCase):
         self.assertEqual(event['fee'], '1,000円')
         self.assertEqual(a.validate(snapshot(events=[event]))['events'], [event])
 
+    def test_written_time_corrects_the_date_field(self):
+        def event(text, start='2026-12-22T21:30:00Z', end='2026-12-23T00:00:00Z'):
+            base = item()
+            return a.public_event({**base, 'start': {'utc': start}, 'end': {'utc': end},
+                                   'details': {**base['details'], 'description': text}}, NOW)
+        written = '<p>【開催日時】</p><p>2026年12月23日（水） 18:30 〜 21:00<br>※日時欄の6:30は誤りです</p>'
+        fixed = event(written)
+        self.assertEqual((fixed['startAt'], fixed['endAt']), ('2026-12-23T09:30:00+00:00', '2026-12-23T12:00:00+00:00'))
+        self.assertEqual(event('<p>時刻の記載なし</p>')['startAt'], '2026-12-22T21:30:00+00:00')
+        # 日付まで違えば、正しいほうを決められないので載せない。
+        self.assertIsNone(event(written.replace('23日', '24日')))
+        with self.assertRaises(ValueError):
+            event(written.replace('18:30', '25:30'))
+
     def test_description_limits_and_privacy(self):
         intro, topics = a.excerpt('<p>連絡 user@example.com</p><p>https://example.com</p><h2>イベント概要</h2><p>公開概要</p><p>'+'長'*221+'</p><p>二</p><p>三</p><p>四</p><h2>テーマ</h2><ul><li>ハーネス</li><li>一</li><li>二</li><li>三</li><li>四</li><li>五</li></ul>')
         self.assertEqual(intro, ['公開概要', '二', '三'])
