@@ -28,6 +28,9 @@ HEADERS = {
 }
 API_HEADERS = {**HEADERS, 'Origin': GROUP_URL.rstrip('/'), 'Referer': GROUP_URL,
                'Peatix-API-Version': '2025-01-31'}
+TOKYO = timezone(timedelta(hours=9))
+# 説明文の「【開催日時】 2027年1月16日（土） 13:30 〜 16:00」。
+WRITTEN_TIME = re.compile(r'開催日時】?\s*(\d{4})年(\d{1,2})月(\d{1,2})日[^\d]{0,8}(\d{1,2})[:：](\d{2})\s*[〜～~\-–—]\s*(\d{1,2})[:：](\d{2})')
 ERRORS = (URLError, TimeoutError, OSError, ValueError, KeyError, TypeError, AttributeError)
 
 
@@ -89,14 +92,34 @@ class Description(HTMLParser):
             self.parts.append(data)
 
 
-def excerpt(description):
+def blocks(description):
     parser = Description()
     parser.feed(description)
     parser.close()
     parser.flush()
+    return parser.blocks
+
+
+def held_at(item):
+    """開催の開始と終了。日時欄の午前・午後の入れ間違いに備え、説明文に開催日時があればその時刻を使う。
+
+    日付まで違うときは、どちらが正しいか決められないので None を返す。
+    """
+    start, end = date(item['start']['utc']), date(item['end']['utc'])
+    written = WRITTEN_TIME.search(' '.join(text for _, text in blocks(item['details'].get('description') or '')))
+    if written:
+        year, month, day, *clock = map(int, written.groups())
+        times = [datetime(year, month, day, *pair, tzinfo=TOKYO) for pair in (clock[:2], clock[2:])]
+        if times[0].date() != start.astimezone(TOKYO).date():
+            return None
+        start, end = times
+    return start, end
+
+
+def excerpt(description):
     intro, topics = [], []
     section = ''
-    for tag, text in parser.blocks:
+    for tag, text in blocks(description):
         if tag.startswith('h'):
             section = text
             continue
@@ -117,7 +140,11 @@ def public_event(item, now):
         raise ValueError('別グループのイベントが含まれています')
     if item['privacySettings']['type'] != 'public' or item['status'] != 'open':
         return None
-    start, end = date(item['start']['utc']), date(item['end']['utc'])
+    held = held_at(item)
+    if held is None:
+        print(f'イベント{item["id"]}は、日時欄と説明文の開催日が違うため掲載しません。Peatixを確かめてください。', file=sys.stderr)
+        return None
+    start, end = held
     if start >= end:
         raise ValueError('イベントの日時が不正です')
     if start <= now:
