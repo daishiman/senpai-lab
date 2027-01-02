@@ -1610,6 +1610,32 @@ class EvaluationTest(Verified):
         self.assertIn('リポジトリの外', str(stopped.exception))
         self.assertTrue(xr.evaluation_ok(self.root, self.run_dir))
 
+    def test_linked_records_are_accepted_and_denied_to_agents(self):
+        self.verified()
+        before = xr.evaluation_target(self.root, self.run_dir)
+        self.assertEqual(xr.launcher.linked_dirs(self.root), [])
+        local = self.root / 'knowledge/local'
+        shared = Path(self.tmp.name).resolve() / 'shared'
+        local.rename(shared)
+        local.symlink_to(shared)
+        real = shared / 'cross-review' / self.run_dir.name
+        for run in (self.run_dir, real):
+            self.assertEqual(xr.evaluation_target(self.root, run), before)
+        xr.record_evaluation(self.root, self.run_dir, self.record())
+        self.assertTrue(xr.evaluation_ok(self.root, real))
+        # リンク先でも、相互レビューの記録の外は拒む。
+        for outside in (shared / 'insights/x', shared.parent / 'elsewhere', local / '../../../elsewhere'):
+            with self.assertRaises(SystemExit):
+                xr.evaluation_target(self.root, outside)
+        # 実体のパスを直接指定しても、担当に読ませず書かせない。
+        folder = xr.stage(self.run_dir, 'improve', 'claude')
+        claude = xr.command(self.root, 'claude', 'improve', folder, Path('/ws'))
+        denied = claude[claude.index('--disallowedTools') + 1:]
+        self.assertIn(f'Read(/{shared}/**)', denied)
+        self.assertIn(f'Edit(/{shared}/**)', denied)
+        grok = xr.command(self.root, 'grok', 'review', folder, Path('/ws'))
+        self.assertEqual(grok[grok.index(f'Read(/{shared}/**)') - 1], '--deny')
+
 
 class ApplyTest(Verified):
     """T20: 照合したバイト列を反映が終わるまで固定し、反映を排他にし、失敗しても無関係な変更を残す。"""
