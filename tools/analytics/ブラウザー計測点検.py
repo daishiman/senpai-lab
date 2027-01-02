@@ -6,6 +6,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from urllib.parse import unquote
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -16,6 +17,11 @@ LONG_PUBLIC_PATH = "/customer-harassment-policy/"  # 伏せ字の規則（英数
 class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
+
+
+class InspectionServer(ThreadingHTTPServer):
+    # 同時に読み込むファイルの接続待ちを確保し、スクリプトが届かないことによる不合格を防ぐ。
+    request_queue_size = 128
 
 
 def events(page):
@@ -408,6 +414,39 @@ def check_referrers(browser, url):
         context.close()
 
 
+def check_site_search(browser, url):
+    """サイト内検索は3つの操作だけを数え、探した言葉と選んだ質問をどこにも残さない。"""
+    query = "お問い合わせで送った情報は何に使われますか？"
+    names = ["site_search_open", "site_search_results", "site_search_select"]
+    for choice in ("allow", "deny"):
+        context = browser.new_context(viewport={"width": 1280, "height": 900}, service_workers="block")
+        context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
+        context.route("**/api/site-search", lambda route: route.fulfill(json={"fits": .9, "pages": []}))
+        context.add_init_script(f"localStorage.setItem('analytics-consent', '{choice}')")
+        context.add_init_script("document.addEventListener('site-search', event => (window.searchSteps ??= []).push(event.detail.name))")
+        try:
+            page = context.new_page()
+            page.goto(url + "/faq/", wait_until="load")
+            page.locator("[data-search-open]").click()
+            page.locator("[data-search-input]").fill(query)
+            page.wait_for_function("window.searchSteps.includes('results')")
+            page.locator("[data-search-results] a[href='/faq/#faq-privacy-contact-purpose']").click()
+            expect(page.locator("#faq-privacy-contact-purpose")).to_be_in_viewport()
+            assert page.evaluate("window.searchSteps") == ["open", "results", "select"]
+            recorded = events(page)
+            assert [name for name in recorded if name.startswith("site_search")] == (names if choice == "allow" else []), recorded
+            assert not {"site_link_click", "faq_select"} & set(recorded), recorded
+            assert event_parameters(page, "site_search_open") == {}
+            if choice == "allow":
+                assert event_parameters(page, "site_search_results") == {"result_type": "ai"}
+                position = event_parameters(page, "site_search_select")
+                assert list(position) == ["position"] and isinstance(position["position"], int), position
+            layer = unquote(page.evaluate("JSON.stringify((window.dataLayer ?? []).map(item => Array.from(item)))"))
+            assert query not in layer and "faq-privacy-contact-purpose" not in layer, layer
+        finally:
+            context.close()
+
+
 def check_form_journey(browser, url, width):
     context = browser.new_context(viewport={"width": width, "height": 812 if width == 375 else 900}, reduced_motion="reduce")
     context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
@@ -452,7 +491,7 @@ def main():
                   if 'data-interest-section="article_part_4"' in file.read_text(encoding="utf-8")), None)
     if not route:
         parser.error("第4節を含む記事の静的出力がありません。")
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=args.dist))
+    server = InspectionServer(("127.0.0.1", 0), partial(QuietHandler, directory=args.dist))
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     url = f"http://127.0.0.1:{server.server_port}"
@@ -463,6 +502,8 @@ def main():
                 check_all_pages(browser, url, args.dist)
                 check_referrers(browser, url)
                 print('参照元15条件で公開ページ、外部記事、ドメイン、未取得、非公開ページの除外を確認しました。', flush=True)
+                check_site_search(browser, url)
+                print("サイト内検索の3つの操作だけを記録し、検索語を残さないこと、計測しない選択では0件になることを確認しました。", flush=True)
                 for width in (1280, 375):
                     check_form_journey(browser, url, width)
                 print("Googleフォームへの直接・相談ページ経由のクリックと計測停止を確認しました。", flush=True)

@@ -84,11 +84,12 @@ def main():
             arguments = ["--url", origin, "--output", str(output)]
             if options.chrome:
                 arguments += ["--chrome", options.chrome]
-            # 動きの点検は実時間で待つので長い。止まった画面の寸法を測る2つを、その間に順に済ませる。
+            # 動きの点検は実時間で待つので長い。止まった画面の寸法を測る2つと検索の操作を、その間に順に済ませる。
             with ThreadPoolExecutor(max_workers=1) as pool:
                 running = pool.submit(inspect, "アニメーション点検.py", arguments)
                 layout = inspect("ブラウザー点検.py", [*arguments, "--dist", str(dist)])
                 readability = inspect("見やすさ点検.py", [*arguments, "--dist", str(dist)])
+                search = inspect("検索点検.py", arguments)
                 animation = running.result()
         finally:
             server.shutdown()
@@ -99,10 +100,11 @@ def main():
     measurements = read_report(output / "readability-result.json")
     rows = measurements.get("pages", [])
     summary = {
-        "status": "ok" if layout == animation == readability == 0 and measurements.get("status") == "ok" else "fail",
+        "status": "ok" if layout == animation == readability == search == 0 and measurements.get("status") == "ok" else "fail",
         "layout": {"exit_code": layout, "pages": len({row["page"] for row in pages}), "conditions": len(pages)},
         "animation": {"exit_code": animation, "conditions": len(motion.get("conditions", [])),
                       "routes": motion.get("routes", []), "auxiliary_checks": motion.get("auxiliary_checks", [])},
+        "search": {"exit_code": search},
         "readability": {"exit_code": readability, "pages": len({row["page"] for row in rows}),
                         "conditions": len(rows), "errors": measurements.get("errors", []),
                         "review": "ページ別の確認表.md"},

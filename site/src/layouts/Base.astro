@@ -9,6 +9,7 @@ import BrandLogo from '../components/BrandLogo.astro'
 import Breadcrumbs from '../components/Breadcrumbs.astro'
 import PhraseText from '../components/PhraseText.astro'
 import SiteNavigation from '../components/SiteNavigation.astro'
+import SiteSearch from '../components/SiteSearch.astro'
 import SocialDock from '../components/SocialDock.astro'
 import SocialLinks from '../components/SocialLinks.astro'
 import { works } from '../data/works'
@@ -106,6 +107,7 @@ const structuredData = canonical
         <div class="brand-line">
           <BrandLogo current={pathname === '/'} />
           {site.preview && <span class="preview-note">確認用プレビュー</span>}
+          <SiteSearch />
         </div>
         <SiteNavigation {pathname} />
       </div>
@@ -394,6 +396,11 @@ const structuredData = canonical
   }
   @media (min-width: 1200px) {
     html { --frame-gutter: clamp(1rem, 3vw, 3.25rem); }
+  }
+  /* 確認用だけに出る文字はロゴの下へ重ね、メニューと検索を公開版と同じ配置にする。 */
+  @media (min-width: 901px) {
+    .brand-line { position: relative; }
+    .preview-note { position: absolute; top: 100%; left: 0; line-height: 1; }
   }
   @media (max-width: 900px) {
     html {
