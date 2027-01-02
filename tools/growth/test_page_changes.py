@@ -99,6 +99,22 @@ class PageChangesTest(unittest.TestCase):
         self.assertEqual(rows, [{'path': '/', 'date': '2027-02-02', 'fields': list(changes.FIELDS), 'verified_at': at},
                                 {'path': '/faq/', 'date': '2027-02-01', 'fields': []}])
 
+    def test_manual_change_seen_the_next_morning_is_counted_once(self):
+        store_json(self.manual, {'manualPageUpdates': [{'path': '/', 'date': '2027-02-02', 'fields': ['body']}]})
+        days = lambda: [row['date'] for row in changes.timeline(self.history, ORIGIN, self.root, [])]
+        # 2日の朝に確認した後の手動変更を、3日の朝に見つける。
+        for offset, text in enumerate(('前', '手動変更', '別の再編集')):
+            changes.record(self.history, ORIGIN, NOW + timedelta(days=offset), {'/': source(text)})
+            self.assertEqual(days(), [['2027-02-02'], ['2027-02-02'], ['2027-02-04', '2027-02-02']][offset])
+
+    def test_manual_change_does_not_hide_another_field_or_a_second_edit(self):
+        store_json(self.manual, {'manualPageUpdates': [{'path': '/', 'date': '2027-02-02', 'fields': ['body']}]})
+        # 2日の朝に見つけた変更が手動の分なので、3日の変化は別の再編集として残す。
+        for offset, page in ((-1, source('前')), (0, source('手動変更')), (1, source('再編集', title='別の題名'))):
+            changes.record(self.history, ORIGIN, NOW + timedelta(days=offset), {'/': page})
+        rows = changes.timeline(self.history, ORIGIN, self.root, [])
+        self.assertEqual([(row['date'], row['fields']) for row in rows], [('2027-02-03', ['title', 'body']), ('2027-02-02', ['body'])])
+
     def test_only_the_observed_value_published_since_the_last_check_is_counted_once(self):
         at = '2027-02-01T20:00:00+09:00'
         item = {'status': 'updated', 'path': '/', 'after': {'description': '公開した説明'},

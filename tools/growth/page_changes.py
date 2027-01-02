@@ -128,13 +128,14 @@ def timeline(history, origin, root, improvements, state=None):
             times.setdefault(key, {}).setdefault(moment(verified_at), set()).update(fields)
         return row
 
-    published = {}
+    published, manual_days = {}, {}
     for row in read_json(root / 'site/src/data/search-intents.json', {}).get('manualPageUpdates', []):
         try:
             change = add(row['path'], row['date'], row.get('fields', []))
             # 公開値のない手動変更も、同じ項目の照合を区切る。
             for field in change['fields'] or FIELDS:
                 published.setdefault((row['path'], field), []).append((moment(row['date']), ''))
+                manual_days.setdefault((row['path'], field), set()).add(row['date'])
         except (KeyError, TypeError, ValueError):
             state['incomplete'] = True
     for item in improvements:
@@ -159,15 +160,19 @@ def timeline(history, origin, root, improvements, state=None):
             published.setdefault((item['path'], field), []).append((moment(at), value))
 
     if state.get('origin') == origin:
-        next_change = {}
+        next_change, observed = {}, []
         for row in reversed(state.get('changes', [])):
             if (not isinstance(row, dict) or not isinstance(row.get('path'), str) or not row['path']
                     or not (at := moment(row.get('checked_at'))) or not isinstance(row.get('fields'), list)
                     or not all(field in FIELDS for field in row['fields']) or not isinstance(row.get('observed', {}), dict)):
                 state['incomplete'] = True
                 continue
+            observed.append((row, at))
+        seen = {(row['path'], field, at.astimezone(JST).date().isoformat()) for row, at in observed for field in row['fields']}
+        for row, at in observed:
             # 日次観測が先のときも、同じ項目の次の変更をまたいで照合しない。
             previous, path = moment(row.get('previous_at')), row['path']
+            day, since = (value and value.astimezone(JST).date().isoformat() for value in (at, previous))
             fields = []
             for field in row['fields']:
                 key = path, field
@@ -176,6 +181,9 @@ def timeline(history, origin, root, improvements, state=None):
                 following = min((pair for pair in candidates if at < pair[0] and
                                  (key not in next_change or pair[0] < next_change[key])), default=None)
                 next_change[key] = at
+                # 手動変更は日付だけなので、その日の後で最初に見つけた変化を同じ変更とみなす。
+                if since and any(since <= edited < day and (path, field, edited) not in seen for edited in manual_days.get(key, ())):
+                    continue
                 value = row.get('observed', {}).get(field)
                 if not value or not any(pair and pair[1] == value for pair in (latest, following)):
                     fields.append(field)

@@ -12,6 +12,10 @@ export interface WorkPhoto {
 
 type WorkGroup = 'hyogo-ai' | 'akashi-ai-lab' | 'practice'
 
+/** 事例を続けて読む話として見せる項目名。この名前だけで書いた要点は、項目名を文の上に置く。 */
+export const storyLabels = ['困りごと', '取り組み', '変化', '学び'] as const
+type BriefLabel = typeof storyLabels[number] | '会場' | '回数' | '内容'
+
 interface WorkFields {
   id: string
   category: string
@@ -22,7 +26,7 @@ interface WorkFields {
   services: string[]
   description?: string
   /** 一覧で見せる要点。descriptionとdetailsに書いた事実だけを、見出しと短い一文の組にする。 */
-  brief?: readonly (readonly [label: string, text: string])[]
+  brief?: readonly (readonly [label: BriefLabel, text: string])[]
   details?: {
     context: string
     approach: string
@@ -39,6 +43,8 @@ export type Work = WorkFields & (
   { group: 'practice'; practiceKind: 'company' | 'community' | 'own'; featuredCase?: boolean }
   | { group: Exclude<WorkGroup, 'practice'>; practiceKind?: never }
 )
+/** いくつもの事例から選ぶ一覧で使う大きな分類。詳しいページでは、事例ごとの category を見せる。 */
+export const practiceLabels = { company: '企業への支援・研修', community: '地域での活動', own: '自社の実践' }
 
 export const hyogoTalkPhoto: WorkPhoto = {
   src: '/images/hyogo-ai-talk.webp',
@@ -266,7 +272,7 @@ export const works: Work[] = [
     services: ['ai-adoption'],
     brief: [
       ['取り組み', '業務と欲しい成果を聞き取り、要望を改善につなげる手順を整えました。'],
-      ['学び', '成果につなげられなかった経験から、作る前に目安と条件を確認します。'],
+      ['学び', '目に見える成果が出なかった経験から、作る前に目安と条件を確認します。'],
     ],
     articleSlug: 'set-a-finish-line',
     details: {
@@ -377,7 +383,7 @@ export const works: Work[] = [
     services: ['workflows'],
     brief: [
       ['取り組み', '自身の開発で、AIの成果物を仕事ごとの基準で検査・修正しました。'],
-      ['変化', '品質が高まった試行も、評価の工程が重く進まない試行もありました。'],
+      ['変化', '品質が高まった試行も、評価が重く進みの遅い試行もありました。'],
       ['学び', '動く試作品を先に作り、確かめながら評価の方法を見直します。'],
     ],
     articleSlug: 'review-an-ai-workflow',
@@ -416,7 +422,7 @@ export const works: Work[] = [
     services: ['workflows'],
     brief: [
       ['困りごと', '情報や指示が食い違い、AIから意図した回答を得にくくなりました。'],
-      ['取り組み', '自身の情報を足すとき、既存の情報との食い違いを確認しました。'],
+      ['取り組み', '似た情報を足すとき、既存の情報との食い違いを確認しました。'],
       ['変化', '自身の運用で、意図した回答を得やすくなりました。'],
     ],
     details: {

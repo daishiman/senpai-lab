@@ -1,6 +1,7 @@
 ---
 // 全文は詳細ページか「取り組みの詳細を見る」の中に置く。
 import PhraseText from './PhraseText.astro'
+import { storyLabels } from '../data/works'
 
 export type Step = string | { text: string; human: true }
 
@@ -18,7 +19,7 @@ const sequence = steps?.map(step => typeof step === 'string' ? { text: step, hum
 const long = sequence?.find(step => step.text.length > limit)?.text ?? rows.find(([, text]) => text.length > limit)?.[1]
 if (long) throw new Error(`一覧の要点は${limit}字までにしてください（${long.length}字）: ${long}`)
 // 事例は続けて読む話なので、項目名を小見出しとして文の上に置く。
-const story = rows.every(([label]) => ['困りごと', '取り組み', '変化', '学び'].includes(label))
+const story = rows.every(([label]) => (storyLabels as readonly string[]).includes(label))
 ---
 
 {sequence

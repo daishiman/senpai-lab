@@ -18,7 +18,7 @@ import SectionBand from '../components/SectionBand.astro'
 import ServiceArea from '../components/ServiceArea.astro'
 import ServiceGuide from '../components/ServiceGuide.astro'
 import ServicePriceBrief from '../components/ServicePriceBrief.astro'
-import { challengePath, hyogoAiLabel, workById, workPath } from '../data/works'
+import { challengePath, hyogoAiLabel, practiceLabels, workById, workPath } from '../data/works'
 import { faqGroups } from '../data/faq'
 import { serviceBriefs } from '../data/service-briefs'
 import Base from '../layouts/Base.astro'
@@ -158,10 +158,10 @@ const entity = {
     <section id="efficiency-practice" class="efficiency-practice" aria-labelledby="efficiency-practice-title">
       <h2 id="efficiency-practice-title">AI業務効率化の導入実績・実践例</h2>
       <p><PhraseText text="AIを使う範囲、人が確認する部分、次の仕事への引き継ぎを一緒に整理します。" /></p>
-      <ul class="fact-cards efficiency-cases">
+      <ul class="fact-cards">
         {homeCases.map(work => (
           <li class="fact-card">
-            <CasePreview {work} label={work.practiceKind === 'own' ? '自社の実践例' : '企業への支援事例'} />
+            <CasePreview {work} label={work.practiceKind && practiceLabels[work.practiceKind]} />
           </li>
         ))}
       </ul>
@@ -283,8 +283,8 @@ const entity = {
   .hero-example > p { margin: 0; color: var(--muted); font-size: var(--type-small); font-weight: 600; }
   .hero-summary { display: grid; justify-items: start; gap: .25rem; margin: .75rem 0 0; color: var(--muted); }
   .hero-summary :global(.fact-list) { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; margin: 0; }
-  /* 地域名の途中で折り返さず、入らないときは項目ごと次の行へ送る。 */
-  .hero-summary :global(.fact-list > div) { display: flex; flex: none; gap: .75rem; white-space: nowrap; }
+  /* 入らないときは項目ごと次の行へ送る。1行より長いときだけ、項目の中で折り返す。 */
+  .hero-summary :global(.fact-list > div) { display: flex; gap: .75rem; }
   .hero-summary > :global(.text-link) { font-size: var(--type-small); }
   .hero-actions { display: grid; justify-items: start; gap: .35rem; }
   .hero-primary {display:flex; flex-wrap:wrap; gap:.65rem; width:100%}
@@ -318,7 +318,7 @@ const entity = {
   }
   .service-links { position: relative; margin: .5rem 0 0; padding: 0; list-style: none; }
   .service-links::before { position: absolute; inset: 0 0 auto; border-top: var(--row-rule); content: ''; transform-origin: left center; }
-  .service-links li { margin: 0; }
+  .service-links li { margin: 0; container-type: inline-size; }
   .service-links li + li { border-top: var(--row-rule); }
   .service-links a {
     display: grid;
@@ -332,7 +332,8 @@ const entity = {
   .service-title { margin: 0; font-size: var(--type-small); font-weight: 650; color: var(--muted); }
   .service-rate { margin-block: .4rem; }
   .service-links :global(.fact-list) { row-gap: .25rem; }
-  @media (min-width: 720px) {
+  /* 画面の幅ではなく、文字の大きさに対して余裕があるときだけ料金を右に並べる。 */
+  @container (min-width: 34rem) {
     .service-links a { grid-template-columns: minmax(0, 1fr) 15rem; column-gap: 1rem; }
     .service-rate { grid-area: 1 / 2 / 4 / 3; margin: 0; }
     .service-links :global(.fact-list) { grid-column: 1; }

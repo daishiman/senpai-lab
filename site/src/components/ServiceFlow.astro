@@ -19,7 +19,7 @@ const flowSteps = steps.map(step => 'kind' in step
   <ol class="flow-steps" data-workflow-example={workflow ? '' : undefined}>
     {flowSteps.map((step, index) => (
       <li data-workflow-step={step.kind} data-motion-flow-step={motion && !workflow && index < flowSteps.length - 1 ? '' : undefined}>
-        <span class="flow-order" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+        <span class="flow-order" aria-hidden="true">{index + 1}</span>
         <div class="flow-card">
           <h3>{step.period && <span class="flow-period">{step.period}</span>}<PhraseText text={step.title} /></h3>
           <div class="flow-copy">

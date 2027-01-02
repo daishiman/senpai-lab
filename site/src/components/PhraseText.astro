@@ -21,14 +21,14 @@ const keyPhrase = emphasis && (phraseMotions[emphasis].entry ? 'entry' : 'scroll
   <span class="sentence">{segments.map((phrase, phraseIndex) => <>
     {phraseIndex > 0 && <wbr />}
     {arrow && index === sentences.length - 1 && phraseIndex === segments.length - 1
-      ? <span class="title-end">{phrase}<span aria-hidden="true" class:list={{ 'motion-arrow': arrow === '→' }}>{arrow}</span></span>
+      ? <>{phrase.slice(0, -1)}<span class="title-end">{phrase.slice(-1)}<span aria-hidden="true" class:list={{ 'motion-arrow': arrow === '→' }}>{arrow}</span></span></>
       : phrase}
   </>)}</span>
 </>)}</span>
 
 <style>
   .phrase-text { word-break: keep-all; overflow-wrap: anywhere; }
-  /* 矢印だけが次の行に落ちないよう、最後の文節とまとめる。 */
+  /* 矢印だけが次の行に落ちないよう、最後の1文字とまとめる。 */
   .title-end { white-space: nowrap; }
   .title-end > span { display: inline-block; margin-inline-start: .3em; }
   /* 本文は文ごとにブロック表示するため、文の間の折り返し候補が空行を作らないようにする。 */

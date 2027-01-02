@@ -15,14 +15,13 @@ import ServiceComparison from '../../components/ServiceComparison.astro'
 import ToolPolicy from '../../components/ToolPolicy.astro'
 import { faqGroups } from '../../data/faq'
 import { articlePath } from '../../data/articles'
-import { works } from '../../data/works'
+import { practiceLabels, works } from '../../data/works'
 import { areasServed, canonicalUrl, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
 
 // 先頭の段落だけを見せ、2つ目以降はPageIntroの開閉に入る。どれを選ぶかの基準は先頭に置く。
 const introParagraphs = ['仕事の困りごとに合わせて、3つの支援から選べます。違いは、自社専用の機能を開発するかどうかです。', 'AI業務自動化支援では、仕事に合わせて仕組みを開発します。AI導入・業務改善支援では、開発せずに既存のAIや業務ツールを活用します。社員が使い方を学ぶ場合は法人向けAI研修です。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean)
 const description = 'AI導入・業務改善、自動化の仕組みの開発、法人向けAI研修の支援範囲と料金を比べられます。日報を例に、開発が必要な作業と今のツールでできる作業の違いを説明します。兵庫県内と大阪市周辺は対面、全国はオンラインで相談できます。初回相談は無料です。'
 // サービスごとに見せる代表例。企業への支援と自社の実践は、記録の種別からラベルを分ける。
-const caseLabels = { company: '企業への支援・研修', community: '地域での活動', own: '自社の実践' }
 const casesFor = (slug: string) => works.filter(work =>
   work.group === 'practice' && work.featuredCase && work.services.includes(slug))
 const outline = [
@@ -105,9 +104,9 @@ const entity = {
               </div>}
             </div>
           </section>
-          <ul class="fact-cards service-cases" aria-label={`${service.title}の実績・実践例`}>
+          <ul class="fact-cards" aria-label={`${service.title}の実績・実践例`}>
             {casesFor(service.slug).map(item => <li class="fact-card">
-              <CasePreview work={item} label={item.practiceKind && caseLabels[item.practiceKind]} />
+              <CasePreview work={item} label={item.practiceKind && practiceLabels[item.practiceKind]} />
             </li>)}
           </ul>
         </section>

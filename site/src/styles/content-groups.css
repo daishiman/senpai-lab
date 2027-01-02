@@ -1,6 +1,7 @@
 /* 本文の開閉項目は、見出しから最後の操作までを一つの範囲にする。目次は独自の固定配置。 */
 main {
   --link-row-gap: .5rem;
+  /* 1つの話題は1つの面。囲いは章の境目だけに使い、中の事例や要点は枠で区切らない。 */
   --card-line: 1px solid color-mix(in srgb, var(--accent) 16%, var(--border));
   --head-face: color-mix(in srgb, var(--wash-color) 44%, var(--surface));
   --card-gap: clamp(.75rem, 1.6vw, 1.25rem);
@@ -21,7 +22,9 @@ main :where(.group-card, .section-band, .content-column > .bottom-actions) {
   padding-block: var(--space-section);
   padding-inline: var(--card-inline);
   background: var(--surface);
+  border: var(--card-line);
   border-radius: var(--card-radius);
+  box-shadow: var(--shadow-rest);
 }
 /* 相談の面だけは濃い色にし、どのページでも一番目立たせる。中のボタンは白、文字とリンクは白抜きにする。 */
 main :is(.contact-panel, .section-band:has(.contact-panel), .content-column > .bottom-actions) { background: var(--deep); color: var(--accent-text); }
@@ -31,9 +34,9 @@ main :is(.contact-panel, .content-column > .bottom-actions) :is(h2, a) { color: 
 main :is(.contact-panel, .content-column > .bottom-actions) a:focus-visible { outline-color: var(--accent-text); }
 main :is(.contact-panel, .content-column > .bottom-actions) .action { background: var(--surface); color: var(--accent-hover); }
 main :is(.contact-panel, .content-column > .bottom-actions) .action:hover { background: var(--surface-alt); }
-/* トップの後半の章は見出しを白くして細い線で始め、支援・事例・代表と最後の相談の面を目立たせる。
+/* トップの後半の章は見出しを白くし、支援・事例・代表と最後の相談の面を目立たせる。
    --head-faceは上に残る題名にも使うので、透明にしない。 */
-main .section-band.quiet { --head-face: var(--surface); border-top: var(--card-line); border-radius: 0; }
+main .section-band.quiet { --head-face: var(--surface); }
 main :where(section section, .group-card section) {
   padding-block: var(--space-group);
   border-top: var(--row-rule);
@@ -57,7 +60,7 @@ main .group-card > .group-head {
   margin: calc(var(--head-pull) * -1) calc(var(--card-inline) * -1) clamp(.75rem, 1.4vw, 1.1rem);
   padding: clamp(.8rem, 1.4vw, 1.1rem) var(--card-inline);
   background: var(--head-face);
-  border-radius: var(--radius-control);
+  border-radius: var(--head-radius) var(--head-radius) 0 0;
 }
 main section:not(section section, .contact-panel) > h2:first-child,
 main .group-head h2 {
@@ -74,7 +77,7 @@ main .group-head p { margin: 0; font-size: var(--type-small); }
 main section.content-split:not(section section):has(> .group-head) { row-gap: clamp(.75rem, 1.4vw, 1.1rem); }
 main section.content-split:not(section section) > .group-head { grid-column: 1 / -1; margin-block-end: 0; }
 
-/* 面を画面の端の手前（--card-edge）まで広げ、その分だけ内側の余白を減らして文字の幅を狭めない。 */
+/* 携帯でも囲いを残す。面を画面の端の手前（--card-edge）まで広げ、その分だけ内側の余白を減らして文字の幅を狭めない。 */
 @media (max-width: 719px) {
   main {
     --card-edge: .5rem;
@@ -140,9 +143,10 @@ main .fact-list-wide dt, main .reading-table tbody th {
 }
 main .fact-list-wide dd + dd { margin-top: .6rem; }
 main .fact-attributes { column-gap: 1.25rem; }
-main .fact-attributes time { white-space: nowrap; }
+/* 日付と時刻は、1行に入る限り途中で折り返さない。 */
+main .fact-attributes time { display: inline-block; }
 @media (max-width: 600px) {
-  main .fact-attributes { grid-template-columns: 1fr; gap: 1rem; }
+  main .fact-attributes { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   main .fact-attributes > div { gap: .15rem; }
 }
 
