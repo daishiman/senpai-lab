@@ -264,9 +264,19 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
       if (link instanceof HTMLAnchorElement) recordFormClick(link)
     })
 
+    document.addEventListener('site-search', event => {
+      if (preference !== 'allow') return
+      const { name, result_type, position } = (event as CustomEvent<{ name: string, result_type?: string, position?: number }>).detail
+      if (name === 'open') gtag('event', 'site_search_open')
+      else if (name === 'results') gtag('event', 'site_search_results', { result_type })
+      else if (name === 'select') gtag('event', 'site_search_select', { position })
+    })
+
     document.addEventListener('click', event => {
       if (preference !== 'allow' || !(event.target instanceof Element)) return
       if (document.querySelector('dialog[open]') && !event.target.closest('dialog[open]')) return
+      // サイト内検索は上の3つだけを数える。選んだページや言葉を、ほかの計測から拾わない。
+      if (event.target.closest('[data-site-search]')) return
       const question = event.target.closest('[data-faq-id] > summary')?.parentElement
       if (question instanceof HTMLDetailsElement && !question.open) {
         gtag('event', 'faq_select', { faq_id: question.dataset.faqId, destination_path: location.pathname })

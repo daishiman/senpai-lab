@@ -4,7 +4,7 @@ import FindBar from './FindBar.astro'
 import ArticleDates from './ArticleDates.astro'
 import PhraseText from './PhraseText.astro'
 import { articlePath, articles, articleSummary } from '../data/articles'
-import { articleSearchEntry, groupReadings, newestFirst } from '../lib/article-directory'
+import { groupReadings, newestFirst } from '../lib/article-directory'
 import { splitTitle } from '../lib/phrase-text'
 import { formatSiteDate } from '../lib/site-data'
 
@@ -40,14 +40,7 @@ const tabs = [
     </SiteLink>
   </li>)}
 </ul> : <div class="reading-directory" id="reading-list">
-  <FindBar name="reading" label="読みものを検索（題名・要点・章名）" placeholder="例：議事録" clearLabel="検索をクリア" result={`全${articles.length}件の読みもの`} choicesLabel="読みものの分類" choices={tabs} tabs />
-  <div class="reading-empty" data-reading-empty hidden>
-    <p>該当する読みものが見つかりません。別の言葉でお試しください。</p>
-    <ul class="link-row">
-      <li><SiteLink class="text-link" href="#reading-list">すべての読みものを見る</SiteLink></li>
-      <li><SiteLink class="text-link" href="/faq/">よくある質問で探す</SiteLink></li>
-    </ul>
-  </div>
+  <FindBar name="reading" result={`全${articles.length}件の読みもの`} choicesLabel="読みものの分類" choices={tabs} tabs />
   {groups.map(group => <section class="group-card" id={`readings-${group.id}`} aria-labelledby={`readings-title-${group.id}`} data-reading-group>
     <div class="group-head">
       <h2 id={`readings-title-${group.id}`}>{group.title}</h2>
@@ -58,9 +51,7 @@ const tabs = [
       return <Fold class:list={{ 'older-readings': list.older }} data-reading-older={list.older ? '' : undefined}>
         {list.older && <summary>ほかの記事（{list.items.length}件）</summary>}
         <ul class="article-list">
-          {list.items.map(({ item, title, subtitle }) => {
-            const entry = articleSearchEntry(item)
-            return <li data-article-text={entry.body}>
+          {list.items.map(({ item, title, subtitle }) => <li>
               <SiteLink href={articlePath(item.slug)} data-article-link>
                 <div class="article-copy">
                   <h3><PhraseText text={title} />{subtitle && <span class="article-subtitle"><span class="visually-hidden">｜</span><PhraseText text={subtitle} /></span>}</h3>
@@ -75,11 +66,10 @@ const tabs = [
               <details class="article-chapters" data-article-chapters>
                 <summary>書いてあること（{item.sections.length}項目）</summary>
                 <ul>
-                  {item.sections.map((section, index) => <li><SiteLink href={`${articlePath(item.slug)}#article-section-${index + 1}`} data-chapter-text={entry.chapters[index]}>{section.outlineTitle}</SiteLink></li>)}
+                  {item.sections.map((section, index) => <li><SiteLink href={`${articlePath(item.slug)}#article-section-${index + 1}`}>{section.outlineTitle}</SiteLink></li>)}
                 </ul>
               </details>
-            </li>
-          })}
+            </li>)}
         </ul>
       </Fold>
     })}
@@ -98,14 +88,7 @@ const tabs = [
 
   .reading-directory { scroll-margin-top: 1rem; }
   .reading-directory [hidden] { display: none !important; }
-  .reading-empty { margin-block: var(--space-group); }
-  .reading-empty p { margin: 0; }
-  .reading-empty ul { margin: .35rem 0 0; padding: 0; list-style: none; }
-  .reading-empty li { margin: 0; }
-
-  /* 絞り込みで先頭の記事が隠れても、見えている記事の間だけに線を引く。 */
-  .group-card .article-list > li { border-top: 0; }
-  .group-card .article-list > li:not([hidden]) ~ li { border-top: var(--row-rule); }
+  .group-card .article-list > li:first-child { border-top: 0; }
   .group-card .article-list a[data-article-link] { gap: .75rem; padding-block: 1rem .35rem; }
   .group-card h3 { font-weight: 650; }
   .group-card .article-subtitle { margin-top: .2rem; font-size: var(--type-body); font-weight: 400; color: var(--text); }
@@ -117,7 +100,6 @@ const tabs = [
   .article-chapters ul { list-style: none; margin: 0; padding: 0; }
   .article-chapters li { margin: 0; }
   .article-chapters a { display: flex; align-items: center; min-height: 44px; padding-block: .35rem; font-size: var(--type-small); line-height: 1.55; }
-  .article-chapters a[data-hit] { padding-inline: .5rem; border-radius: var(--radius-control); background: var(--surface-alt); font-weight: 650; }
   .older-readings { border-top: var(--row-rule); }
   .older-readings > summary { padding-block: .6rem; font-weight: 600; }
   /* 外側の白い面がすでに括りを示すため、開いた枠を重ねない。 */

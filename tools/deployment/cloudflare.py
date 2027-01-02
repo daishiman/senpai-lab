@@ -148,6 +148,8 @@ def deployment_config(env, client, output):
                                for binding, database in ids.items()]}
     output.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
     print('本番Pagesと2つのD1、分析KVの設定を照合しました。')
+    # AIの接続は、無料枠を使い始める判断なので自動では足さない。なくても検索は言葉だけで動く。
+    print('サイト内検索のAI：' + ('接続あり' if 'AI' in (production.get('ai_bindings') or {}) else '接続なし（言葉の検索だけで動きます）'))
     return access_issuer
 
 
