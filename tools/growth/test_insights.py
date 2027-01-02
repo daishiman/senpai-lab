@@ -1304,6 +1304,34 @@ process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'imp
         row = next(row for row in result['recommendations'] if row['id'] == insights.recommendation_id(signal))
         self.assertEqual((row['executable'], row['automation'], row['evidence']), (True, 'auto', signal['evidence']))
 
+    def test_public_response_failures_take_priority_until_fixed(self):
+        responses = [{'key': key, 'path': label, 'status': 'fail', 'detail': 'HTTP 200'}
+                     for key, label in [('missing', '存在しないURL'), ('www', 'www'), ('pages', 'senpai-lab.pages.dev')]]
+        index = {'date': END.isoformat(), 'status': 'warning', 'registration_waiting': True, 'public_ready': True,
+                 'sitemap_registered': True, 'public_checks': [{'path': '/', 'status': 'ok', 'response_checks': responses}]}
+
+        def recommendations():
+            with patch('insights.search_visibility_summary', return_value={'index': index}), \
+                    patch('insights.system_status', return_value={'measurement_warming': True, 'configured': []}):
+                return insights.build(ORIGIN, END, {'scopes': {}, 'opportunities': [], 'traffic': []}, configured=[],
+                                      private=self.private, history=self.history, root=self.root, observation_day=END)['recommendations']
+
+        rows = recommendations()
+        self.assertEqual([row['id'] for row in rows].count('search-availability'), 1)
+        first = rows[0]
+        self.assertEqual((first['id'], first['automation']), ('search-availability', 'manual'))
+        self.assertIn('公開の不具合', first['title'])
+        for text in ('存在しないURL', 'www', 'pages.dev', 'HTTP 200'):
+            self.assertIn(text, first['why'])
+        for text in ('実装担当', '404', '本人がCloudflareの管理画面', '301', 'noindex'):
+            self.assertIn(text, first['how'])
+        for row in responses:
+            row['status'] = 'ok'
+        self.assertEqual(recommendations()[0]['title'], 'Googleの登録状況を観測する')
+        responses[0]['status'] = 'unknown'
+        index.update(status='unknown', registration_waiting=False)
+        self.assertNotIn('search-availability', [row['id'] for row in recommendations()])
+
     def test_missing_external_listing_is_recommended_until_it_is_confirmed(self):
         for listings, expected in (([{'title': '地域媒体', 'gap': '代表者名の記載を確認できない'}], True), ([], False)):
             with self.subTest(expected=expected), patch('insights.search_visibility_summary', return_value={

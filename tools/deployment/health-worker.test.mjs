@@ -187,13 +187,30 @@ test('公開ページの異常・管理者ページの露出・通信障害を�
   const result=await runHealth({scheduledTime:0},env,async url=>{
     if(url.endsWith('/contact/'))throw Error('private error');
     if(url.endsWith('/robots.txt'))return new Response(null,{status:500});
-    if(url.endsWith('/services/'))return new Response(null,{status:200,headers:{'X-Robots-Tag':'noindex'}});
+    if(url.endsWith('/services/'))return new Response(null,{status:200,headers:{'X-Robots-Tag':'none'}});
     return url.endsWith('/sitemap.xml')?sitemap(env.PUBLIC_ORIGIN):new Response(null,{status:200});
   });
   assert.equal(result.status,'failure');
   assert.equal(result.checks.filter(check=>check.status==='fail').length,5);
   assert.doesNotMatch(writes[0][1].params[1],/private error/);
   await assert.rejects(runHealth({scheduledTime:0},{...env,PUBLIC_ORIGIN:'https://invalid.example'},fetch));
+});
+
+test('配信元のpages.devのnoindexは正常、正規ドメインのnoindexは異常として扱う',async()=>{
+  for(const [origin,tag,status] of [
+    ['https://senpai-lab.pages.dev','noindex, noindex','success'],
+    ['https://senpai-lab.pages.dev','noindex, nosnippet','failure'],
+    ['https://senpai-lab.com','noindex','failure'],
+  ]) {
+    const {env}=fixture();
+    env.PUBLIC_ORIGIN=origin;
+    const result=await runHealth({scheduledTime:0},env,async url=>{
+      const response=normalResponse(url,origin);
+      response.headers.set('X-Robots-Tag',tag);
+      return response;
+    });
+    assert.equal(result.status,status,origin+' '+tag);
+  }
 });
 
 test('共有Access点検の発行者をCron監視でも確認する',async()=>{

@@ -37,6 +37,9 @@ class BrightDataTest(unittest.TestCase):
         clock = patch.object(rank, 'japan_day', return_value=NOW.date())
         self.clock = clock.start()
         self.addCleanup(clock.stop)
+        timer = patch.object(rank,'datetime',wraps=datetime)
+        timer.start().now.side_effect = lambda tz: datetime.combine(self.clock.return_value,NOW.timetz())
+        self.addCleanup(timer.stop)
         scratch = TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.private = Path(scratch.name)
@@ -185,6 +188,171 @@ class BrightDataTest(unittest.TestCase):
                                                  'x-brd-error-code':'invalid_x_resolve_links'})['provider_code'],
                          'invalid_x_resolve_links')
 
+    def test_empty_serp_errors_retry_in_two_batches_with_a_gap_between_locations(self):
+        waits, times = [], []
+        def unstable(route, key, body=None):
+            if route == rank.CREDITS:
+                # 先に2件まとめて反映した後、表示が1件戻る。
+                return account([100,100,100,100,98,99,98,98][min(len(self.sent),7)])
+            result = self.send(route,key,body)
+            if route == rank.SEARCH:
+                times.append(sum(waits))
+                n = len(self.sent)
+                if n in (1,3,5):
+                    code = 'captcha' if n == 3 else 'no_peers'
+                    return rank.notes.decode(b'',200,{'x-brd-error-code':code,'x-brd-status-code':'502'})
+            return result
+        with patch.object(rank,'datetime',wraps=datetime) as clock:
+            clock.now.return_value=NOW
+            rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=unstable,wait=waits.append)
+        report=rank.summary(self.history)
+        self.assertEqual(self.sent[4:],[self.sent[0],self.sent[2],self.sent[0]])
+        self.assertTrue(all(times[i]-times[i-1] >= 15 for i in (4,5,6)))
+        self.assertEqual((report['status'],report['checked'],report['unconfirmed'],report['left']),('ok',4,0,96))
+        self.assertEqual(report['rechecks'],3)
+        self.assertEqual([r['reason'] for r in report['recovered']],
+                         ['取得元の一時的な混雑','取得元が検索エンジン側の確認画面に当たった'])
+        for row,code in zip(report['recovered'], ('no_peers','captcha')):
+            self.assertIn(code,row['detail'])
+            self.assertIn('非課金',row['detail'])
+        self.assertNotIn('上限が変わった',report['message'])
+        self.assertFalse(self.reserve_round())
+
+    def test_unresolved_retry_is_eligible_again_until_the_final_slot(self):
+        waits=[]
+        def temporary(route,key,body=None):
+            if route == rank.CREDITS:
+                return account(100-len(self.sent)+len(self.waived))
+            result=self.send(route,key,body)
+            if route==rank.SEARCH and (len(self.sent)==1 or 5 <= len(self.sent) <= 12):
+                self.waived.add(len(self.sent))
+                return rank.notes.decode(b'',200,{'x-brd-error-code':'no_peers'})
+            return result
+        with patch.object(rank,'datetime',wraps=datetime) as clock:
+            clock.now.return_value=NOW
+            rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=temporary,wait=waits.append)
+            for i,hour in enumerate((12,15,18,21)):
+                report=rank.summary(self.history)
+                self.assertEqual((report['used'],report['checked'],report['unconfirmed']),(6+2*i,3,1))
+                self.assertIn('再確認も保留',report['issues'][0]['action'])
+                self.assertIn('予備回',report['issues'][0]['action'])
+                self.assertFalse(report['recovered'])
+                at=NOW.replace(hour=hour,minute=30)
+                clock.now.return_value=at
+                self.assertTrue(rank.resume_if_due(self.history,self.private,rank.ORIGIN,at,fetch=temporary,wait=waits.append))
+                self.assertFalse(rank.resume_if_due(self.history,self.private,rank.ORIGIN,at,fetch=temporary))
+        report=rank.summary(self.history)
+        self.assertEqual((report['used'],report['checked'],report['unconfirmed'],report['status']),(13,4,0,'ok'))
+        self.assertEqual(self.sent[4:],[self.sent[0]]*9)
+        self.assertEqual(len(report['recovered']),1)
+        self.assertIn('日中の再開は4回',report['message'])
+
+    def test_resume_account_or_pause_finishes_plan_before_legacy_failures(self):
+        day=NOW.date().isoformat()
+        pairs=[[f'確認用{i}',city] for i in range(4) for city in rank.LOCATIONS]
+        issues=[dict(seq=i+1,term=pairs[i][0],city=pairs[i][1],cause=cause,http=200,
+                     credit_cap=5000,credits_before=5000,credits_after=4999)
+                for i,cause in ((1,'empty'),(2,'non_json'))]
+        for status in ('blocked','paused'):
+            self.sent.clear()
+            current=dict(day=day,provider='brightdata',status=status,step='account',plan=pairs,
+                         sent=pairs[:3],used=3,checked=1,quota=8,unconfirmed=2,cap=5000,left=4997,
+                         credit_open=5000,credit_gap=True,credit_moved=True,issues=issues,
+                         timings={str(x['seq']):dict(at='07:01:00',ms=100,outcome=x['cause']) for x in issues})
+            locations={pairs[0][1]:{pairs[0][0]:dict(day=day,links=[])}}
+            rank.store_json(self.path,dict(current=current,locations=locations,budget=dict(month='2027-01',left=4997)))
+            self.assertNotIn('上限が',rank.summary(self.history)['message'])
+            with patch.object(rank,'datetime',wraps=datetime) as clock:
+                clock.now.return_value=NOW.replace(hour=18,minute=30)
+                self.assertTrue(rank.resume_if_due(self.history,self.private,rank.ORIGIN,clock.now.return_value,
+                                                  fetch=self.send,wait=lambda _:None))
+            report=rank.summary(self.history)
+            self.assertEqual(self.sent,[(t,rank.LOCATIONS[c]) for t,c in pairs[3:]+pairs[1:3]])
+            self.assertEqual((report['status'],report['checked'],report['unconfirmed'],report['left']),('ok',8,0,4990))
+            self.assertEqual((len(report['recovered']),report['used'],report['quota']),(2,10,10))
+
+    def test_retry_stops_after_three_failures_and_keeps_all_holds(self):
+        waits=[]
+        def outage(route,key,body=None):
+            if route==rank.CREDITS:
+                return account(200-len(self.sent)+len(self.waived))
+            result=self.send(route,key,body)
+            if route==rank.SEARCH and (len(self.sent)%2 or len(self.sent)>8):
+                self.waived.add(len(self.sent))
+                return rank.notes.decode(b'',200,{'x-brd-error-code':'captcha'})
+            return result
+        with patch.object(rank,'datetime',wraps=datetime) as clock:
+            clock.now.return_value=NOW
+            rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=outage,wait=waits.append)
+        report=rank.summary(self.history)
+        self.assertEqual((report['used'],report['rechecks'],report['unconfirmed']),(11,3,4))
+        self.assertLessEqual(sum(waits[4:]),60)
+        self.assertEqual(len(report['issues']),4)
+        self.assertFalse(report['recovered'])
+
+    def test_unsettled_charge_covers_only_the_reserved_debit(self):
+        def mixed(route,key,body=None):
+            if route==rank.CREDITS:
+                return account(100-len(self.sent)+len(self.waived))
+            result=self.send(route,key,body)
+            if route==rank.SEARCH and len(self.sent)==1:
+                raise TimeoutError()
+            if route==rank.SEARCH and len(self.sent)==2:
+                self.waived.add(2)
+                return rank.notes.decode(b'',200,{'x-brd-error-code':'no_peers'})
+            return result
+        report=self.daily(fetch=mixed)
+        self.assertEqual(self.sent[4:],[self.sent[1]])
+        self.assertEqual((report['checked'],report['unconfirmed'],report['left']),(3,1,96))
+        self.assertEqual(report['issues'][0]['seq'],1)
+        self.assertEqual(report['recovered'][0]['seq'],2)
+
+    def test_retry_wait_rechecks_cap_recharge_reserve_and_unexpected_debit(self):
+        for stop in ('cap','billing','reserve','debit'):
+            with self.subTest(stop=stop):
+                self.path.unlink(missing_ok=True)
+                self.sent.clear()
+                waiting=False
+                def wait(delay):
+                    nonlocal waiting
+                    waiting = len(self.sent)==4
+                def restricted(route,key,body=None):
+                    if route==rank.CREDITS:
+                        if waiting and stop=='cap':
+                            return account(97,included_credits=200,used_credits=103)
+                        if waiting and stop in ('reserve','debit'):
+                            return account(rank.RESERVE if stop=='reserve' else 96)
+                        return account(100-max(0,len(self.sent)-1))
+                    if route==rank.BILLING and waiting and stop=='billing':
+                        return {**no_recharge(),'regular':{'enabled':True}}
+                    result=self.send(route,key,body)
+                    if route==rank.SEARCH and len(self.sent)==1:
+                        return rank.notes.decode(b'',200,{'x-brd-error-code':'captcha'})
+                    return result
+                rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=restricted,wait=wait)
+                report=rank.summary(self.history)
+                self.assertTrue(waiting)
+                self.assertEqual((len(self.sent),report['rechecks'],report['unconfirmed']),(4,0,1))
+                self.assertEqual(report['status'],dict(reserve='limit',debit='partial').get(stop,'blocked'))
+                if stop!='debit':
+                    self.assertFalse(self.reserve_round())
+                self.assertEqual(len(self.sent),4)
+
+    def test_monthly_ledger_at_reserve_prevents_retry_even_with_delayed_balance(self):
+        rank.store_json(self.path,{'budget':dict(month='2027-01',left=rank.RESERVE+4)})
+        def delayed(route,key,body=None):
+            if route==rank.CREDITS:
+                return account()
+            result=self.send(route,key,body)
+            if route==rank.SEARCH and len(self.sent)==1:
+                raise TimeoutError()
+            return result
+        report=self.daily(fetch=delayed)
+        self.assertEqual((report['left'],report['unconfirmed'],report['rechecks']),(rank.RESERVE,1,0))
+        self.assertTrue(self.reserve_round(delayed))
+        self.assertEqual(len(self.sent),4)
+        self.assertEqual(json.loads(self.path.read_text())['budget']['left'],rank.RESERVE)
+
     def test_shared_pool_drift_during_wait_and_cap_change_stop_rechecks(self):
         self.measure_failure(header='billed=false')
         saved=self.path.read_bytes()
@@ -199,11 +367,12 @@ class BrightDataTest(unittest.TestCase):
         self.path.write_bytes(saved)
         raw=json.loads(saved)
         state=raw['current']
-        with self.assertRaises(ValueError):
-            rank.capture_credits(state,{'credits_before':4837},5000,4838)
-        self.assertTrue(state['credit_gap'])
+        rank.capture_credits(state,{'credits_before':4837},5000,4838)
+        self.assertEqual((state['left'],state['credit_close']), (4837,4838))
+        self.assertFalse(state['credit_moved'])
+        self.assertIn('上限が変わった',data['message'])
 
-    def test_only_proven_free_transient_responses_are_rechecked_at_a_later_slot(self):
+    def test_delayed_balance_excludes_billed_responses_and_retries_temporary_errors_twice(self):
         from urllib.error import HTTPError
         # 残高反映は遅れ、課金済みも毎回同じ残高に見える。
         def provider(route,key,body=None):
@@ -230,30 +399,30 @@ class BrightDataTest(unittest.TestCase):
         with patch.object(rank,'datetime',wraps=datetime) as clock:
             clock.now.return_value=NOW.replace(hour=12,minute=20)
             first=self.daily(fetch=provider)
-        self.assertEqual((first['used'],first['checked'],first['unconfirmed'],first['left']),(164,159,5,4838))
-        self.assertIn('一時障害2件',first['health']['next'])
-        self.assertEqual(len([i for i in first['issues'] if '予備回' in i['action']]),2)
-        self.assertIn('課金対象',first['issues'][2]['detail'])
-        self.assertIn('非課金を確認できない',first['issues'][1]['action'])
-        def retry(hour,minute=30):
-            return rank.resume_if_due(self.history,self.private,rank.ORIGIN,
-                                      NOW.replace(hour=hour,minute=minute),fetch=provider,wait=lambda _:None)
-        self.assertFalse(retry(12))
-        self.assertTrue(retry(15))
-        report=rank.summary(self.history)
-        self.assertEqual((report['used'],report['checked'],report['unconfirmed'],report['rechecks']),(166,160,4,2))
-        self.assertEqual(self.sent[-2:],[self.sent[0],self.sent[6]])
-        self.assertEqual((len(set(self.sent)),len(report['recovered'])), (164,1))
-        self.assertEqual(report['health']['days'][0]['held'],4)
-        self.assertEqual(report['health']['days'][0]['sent'],160)
-        self.assertIn('再確認',report['recovered'][0]['timing'])
-        self.assertIn('再確認も保留',next(i for i in report['issues'] if i['seq']==7)['action'])
+        # 残高の反映が遅れても課金通知のある条件は送らず、再送の失敗だけ2巡目へ。
+        self.assertEqual((first['used'],first['checked'],first['unconfirmed'],first['left']),(169,163,1,4834))
+        self.assertEqual(self.sent[164:],[self.sent[i] for i in (0,6,8,2,6)])
+        self.assertEqual((first['rechecks'],len(first['recovered']),len(set(self.sent))),(5,4,164))
+        self.assertEqual(first['issues'][0]['seq'],5)
+        self.assertIn('課金対象',first['issues'][0]['detail'])
+        self.assertEqual(first['health']['days'][0]['held'],1)
+        self.assertEqual(first['health']['days'][0]['sent'],160)
+        self.assertIn('再確認',first['recovered'][0]['timing'])
         self.assertNotIn(KEY,self.path.read_text())
         self.assertNotIn('ip=secret',self.path.read_text())
-        self.assertFalse(retry(15))
-        self.assertFalse(retry(21))
+        self.assertFalse(self.reserve_round(provider))
         self.assertFalse(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(day=2,hour=13),fetch=provider))
-        self.assertEqual(len(self.sent),166)
+        self.assertEqual(len(self.sent),169)
+
+    def before_rechecks(self, fetch):
+        # 初回の計画を送り切った直後に中断し、予備回の照合を独立して試す。
+        def interrupt(delay):
+            if len(self.sent) == 164:
+                raise KeyboardInterrupt
+        with patch.object(rank,'datetime',wraps=datetime) as clock, self.assertRaises(KeyboardInterrupt):
+            clock.now.return_value = NOW
+            rank.refresh(self.history,self.private,rank.ORIGIN,NOW,fetch=fetch,wait=interrupt)
+        return rank.summary(self.history)
 
     def measure_failure(self, *, charged=False, delayed=False, header=None):
         def observe(route,key,body=None):
@@ -265,9 +434,11 @@ class BrightDataTest(unittest.TestCase):
                     self.waived.add(1)
                 return rank.notes.decode(b'',200,{'x-brd-debug':header} if header else {})
             return result
-        with patch.object(rank,'datetime',wraps=datetime) as clock:
-            clock.now.return_value = NOW
-            return self.daily(fetch=observe)
+        if charged:
+            with patch.object(rank,'datetime',wraps=datetime) as clock:
+                clock.now.return_value = NOW
+                return self.daily(fetch=observe)
+        return self.before_rechecks(observe)
 
     def reserve_round(self, fetch=None):
         return rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=13),
@@ -315,7 +486,7 @@ class BrightDataTest(unittest.TestCase):
 
     def test_debit_wins_over_free_notification(self):
         report = self.measure_failure(charged=True,header='billed=false')
-        self.assertFalse(self.reserve_round())
+        self.assertTrue(self.reserve_round())  # 予備回で残高だけ再照合する。
         self.assertEqual(len(self.sent),164)
         self.assertIn('残高が減った',report['issues'][0]['action'])
         self.assertEqual(report['left'],4836)
@@ -353,7 +524,7 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual(self.sent[164:],[self.sent[0]])
         self.assertNotIn(KEY,self.path.read_text())
 
-    def test_late_debit_and_stale_counter_both_hold(self):
+    def test_only_excess_debit_cap_or_billing_stops_reserve_round(self):
         for mode in ('stale','changed','debit','increased','autopay'):
             with self.subTest(mode=mode):
                 self.path.unlink(missing_ok=True)
@@ -369,8 +540,12 @@ class BrightDataTest(unittest.TestCase):
                         return {}
                     return self.send(route,key,body)
                 self.reserve_round(verify)
-                self.assertEqual(len(self.sent),164)
-                self.assertEqual(rank.summary(self.history)['rechecks'],0)
+                expected = int(mode in ('stale','increased'))
+                self.assertEqual(len(self.sent),164+expected)
+                report=rank.summary(self.history)
+                self.assertEqual(report['rechecks'],expected)
+                self.assertEqual(report['unconfirmed'],1-expected)
+                self.assertEqual(report['left'],4836-expected)
 
     def test_unavailable_post_send_balance_does_not_license_retry(self):
         def lost(route,key,body=None):
@@ -397,9 +572,7 @@ class BrightDataTest(unittest.TestCase):
                 self.waived.add(len(self.sent))
                 return rank.notes.decode(b'',200,{'x-brd-debug':'billed=false'})
             return answer
-        with patch.object(rank,'datetime',wraps=datetime) as clock:
-            clock.now.return_value=NOW
-            self.daily(fetch=reject)
+        self.before_rechecks(reject)
         state=json.loads(self.path.read_text())
         # 重複した保留ログがあっても、再送の予約は各検索条件につき一度だけ。
         state['current']['issues'].append(dict(state['current']['issues'][0]))
@@ -430,17 +603,17 @@ class BrightDataTest(unittest.TestCase):
         with patch.object(rank,'datetime',wraps=datetime) as clock:
             clock.now.return_value=NOW
             data=self.daily(fetch=shortage)
-        self.assertEqual((data['used'],data['unconfirmed']),(164,41))
+        self.assertEqual((data['used'],data['unconfirmed']),(200,5))
         for hour in (13,16,19,22):
-            self.assertEqual(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=hour),
-                                                fetch=self.send,wait=lambda _: None),hour==13)
+            self.assertFalse(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=hour),
+                                                fetch=self.send,wait=lambda _: None))
         report=rank.summary(self.history)
         self.assertEqual((report['used'],report['checked'],report['unconfirmed'],report['rechecks']),(200,159,5,36))
         self.assertNotIn('予備回で',report['health']['next'])
         self.assertEqual(len(set(self.sent)),164)
         self.assertEqual(max(Counter(self.sent).values()),2)
 
-    def test_rechecks_require_consistent_records_and_fifteen_full_minutes(self):
+    def test_rechecks_require_consistent_records_and_fifteen_full_seconds(self):
         def interrupt(route,key,body=None):
             answer=self.send(route,key,body)
             if route==rank.SEARCH and len(self.sent)==1:
@@ -456,7 +629,7 @@ class BrightDataTest(unittest.TestCase):
         raw=json.loads(self.path.read_text())
         state=raw['current']
         self.assertEqual(state['used'],state['quota'])
-        at=NOW.replace(hour=7,minute=15,microsecond=750000)
+        at=NOW.replace(second=15,microsecond=750000)
         self.assertFalse(rank.due_rechecks(state,at.replace(microsecond=749999)))
         self.assertEqual(len(rank.due_rechecks(state,at)),1)
         edited=json.loads(self.path.read_text())['current']
@@ -475,9 +648,9 @@ class BrightDataTest(unittest.TestCase):
                 self.assertFalse(rank.due_rechecks(opposite,at))
         for stamp in ('2027-01-01T03:30:00.750000+00:00','2027-01-01T00:01:12','2027-01-01Tbad'):
             state['issues'][0]['retry_after']=stamp
-            self.assertFalse(rank.due_rechecks(state,at.replace(hour=12, minute=30, microsecond=749999)))
+            self.assertFalse(rank.due_rechecks(state,at.replace(hour=12, minute=30, second=0, microsecond=749999)))
         state['issues'][0]['retry_after']='2027-01-01T03:30:00.750000+00:00'
-        self.assertEqual(len(rank.due_rechecks(state,at.replace(hour=12, minute=30))),1)
+        self.assertEqual(len(rank.due_rechecks(state,at.replace(hour=12, minute=30, second=0))),1)
         self.assertTrue(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=13),fetch=self.send))
         result=rank.summary(self.history)
         self.assertEqual(self.sent[-1],self.sent[0])
@@ -521,9 +694,7 @@ class BrightDataTest(unittest.TestCase):
                 self.waived.add(len(self.sent))
                 return rank.notes.decode(b'',200,{'x-brd-debug':'billed=false'})
             return answer
-        with patch.object(rank,'datetime',wraps=datetime) as clock:
-            clock.now.return_value=NOW
-            self.daily(fetch=fail)
+        self.before_rechecks(fail)
         original=self.path.read_bytes()
         for route,data in [(rank.CREDITS,account(8)), (rank.BILLING,{})]:
             self.path.write_bytes(original)
@@ -535,8 +706,8 @@ class BrightDataTest(unittest.TestCase):
             self.assertIn(rank.summary(self.history)['status'],('blocked','limit'))
         self.path.write_bytes(original)
         at=NOW.replace(hour=12,minute=30)
-        self.assertEqual(rank.due_rechecks(json.loads(original)['current'],at.replace(hour=7,minute=14)),[])
-        self.assertEqual(len(rank.due_rechecks(json.loads(original)['current'],at.replace(hour=7,minute=15))),1)
+        self.assertEqual(rank.due_rechecks(json.loads(original)['current'],at.replace(hour=7,minute=0,second=14)),[])
+        self.assertEqual(len(rank.due_rechecks(json.loads(original)['current'],at.replace(hour=7,minute=0,second=15))),1)
         self.assertFalse(rank.resume_if_due(self.history,self.private,rank.ORIGIN,at.replace(day=2),fetch=self.send))
 
     def test_conflicting_and_non_individual_charges_never_qualify(self):
@@ -563,9 +734,7 @@ class BrightDataTest(unittest.TestCase):
                 self.waived.add(len(self.sent))
                 return rank.notes.decode(b'',200,{'X-Brd-Debug':'billed=false'})
             return answer
-        with patch.object(rank,'datetime',wraps=datetime) as clock:
-            clock.now.return_value=NOW
-            self.daily(fetch=initial)
+        self.before_rechecks(initial)
         def crash(route,key,body=None):
             answer=self.send(route,key,body)
             if route==rank.SEARCH:

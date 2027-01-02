@@ -3,6 +3,14 @@ export const providers = new Map([
   ['chatgpt-web', 'ChatGPT'], ['gemini-web', 'Gemini'], ['claude-web', 'Claude'],
   ['grok-web', 'Grok'], ['google-ai-mode', 'Google AIモード'], ['copilot-web', 'Copilot'],
 ]);
+// 契約中の公式CLIで毎日確かめる参考値。画面で見る回答とは条件が違うため、手動の記録とは足さない。
+export const autoProviders = new Map([
+  ['codex-cli', 'Codex（ウェブ検索）'], ['claude-cli', 'Claude Code（ウェブ検索）'],
+]);
+export function autoChecks(report, id) {
+  return (report?.auto?.results ?? []).filter(row => row.prompt_id === id
+    && autoProviders.has(row.provider) && ['cited', 'named', 'absent'].includes(row.outcome));
+}
 export const outcomes = new Map([
   ['cited', '公式サイトを引用'], ['linked', '公式リンクのみ'], ['named', '社名のみ'],
   ['absent', '掲載なし'], ['unclear', '引用元を判定できず'],

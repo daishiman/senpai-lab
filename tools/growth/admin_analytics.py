@@ -1,7 +1,9 @@
 """同意済みの日次集計結果を管理者画面専用の非公開KVへ同期する。"""
 
 import json
+from collections import Counter
 from copy import deepcopy
+from datetime import date, datetime
 import re
 import sqlite3
 from pathlib import Path
@@ -29,6 +31,49 @@ def search_summary(memory):
                                                               'target_known', 'target_same', 'google_only', 'api_only') if key in row}
                                     for row in memory['api_comparison']]
     return result
+
+
+def citation_summary(history, prompts):
+    """CLIの参考値だけを組み立てる。壊れた記録があっても従来の表示を保つ。"""
+    from ai_citation import PAGE, PROVIDERS, REASONS
+    from monitor_common import JST, read_json
+    try:
+        state = read_json(history / 'ai-citation/latest.json', {})
+        if not state:
+            return None
+        day = date.fromisoformat(state['day'])
+        updated = datetime.fromisoformat(state['updated_at'])
+        if updated.tzinfo is None:
+            return None
+        known = {prompt['id'] for prompt in prompts}
+        results, completed = [], set()
+        for key, row in state['results'].items():
+            identifier, provider = key.split(':')
+            if identifier not in known or provider not in PROVIDERS:
+                continue
+            checked = date.fromisoformat(row['checked_on'])
+            outcome, found = row['outcome'], row['found']
+            if checked > day or outcome not in ('cited', 'named', 'absent') or (found is not None and type(found) is not bool):
+                return None
+            result = {'prompt_id': identifier, 'provider': provider, 'checked_on': checked.isoformat(),
+                      'outcome': outcome, 'found': found}
+            if outcome == 'cited' and PAGE.fullmatch(row.get('cited_path', '')):
+                result['cited_path'] = row['cited_path']
+            results.append(result)
+            if checked == day:
+                completed.add(key)
+        issues = Counter()
+        for key, trial in state['attempts'].items():
+            identifier, provider = key.split(':')
+            if identifier in known and provider in PROVIDERS and key not in completed:
+                issues[provider, REASONS[trial['reason']]] += 1
+        return {'day': day.isoformat(), 'updated_at': updated.astimezone(JST).isoformat(timespec='seconds'),
+                'providers': [{'key': key, 'name': name} for key, name in PROVIDERS.items()],
+                'target': len(completed) + issues.total(), 'done': len(completed),
+                'issues': [{'provider': key, 'reason': reason, 'count': count} for (key, reason), count in issues.items()],
+                'results': results}
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+        return None
 
 
 def load_sync_credentials(config_path, root, origin):
@@ -110,6 +155,8 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
                     area['examples'] = json.loads(examples.read_text(encoding='utf-8'))
                 snapshot['scopes'][source]['hyogo'] = area
                 snapshot['regional_ai'] = {**answers, 'archive_end': SCREEN_SEARCH_STOP.date().isoformat()}
+                if auto := citation_summary(history or root / 'knowledge/local', answers['prompts']):
+                    snapshot['regional_ai']['auto'] = auto
                 observed = {term for rows in scope['current'].values() for term in rows}
                 destinations = {}
                 for row in catalog.values():

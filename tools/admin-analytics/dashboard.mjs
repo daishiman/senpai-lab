@@ -662,12 +662,14 @@ function searchVisibilitySection(visibility) {
   const index = visibility.index;
   if (!index?.date) return block('search-availability', title, '<p class="notice">公開・登録状態の初回検査待ち</p>');
   const publicChecks = list(index.public_checks);
-  const favicon = publicChecks.find(row => row.path === '/')?.favicon;
-  const displayChecks = favicon ? [...publicChecks, { path: '検索結果ロゴ（公開画像）', ...favicon }] : publicChecks;
+  const home = publicChecks.find(row => row.path === '/');
+  const responses = list(home?.response_checks);
+  const displayChecks = [...publicChecks, ...(home?.favicon ? [{ path: '検索結果ロゴ（公開画像）', ...home.favicon }] : []), ...responses];
   const urls = list(index.checks);
   const published = publicChecks.find(row => row.path === '/sitemap.xml')?.published_urls;
   const registration = index.sitemap_registered === true ? '登録済み' : index.sitemap_registered === false ? '未登録' : '未確認';
-  const stateLabel = index.status === 'ok' ? badge('good', '確認済み') : index.registration_waiting === true ? badge('neutral', '登録待ち') : index.status === 'warning' ? badge('critical', '要対応') : badge('neutral', '未確認');
+  const stateLabel = responses.some(row => row.status === 'fail') ? badge('critical', '公開に要対応')
+    : index.status === 'ok' ? badge('good', '確認済み') : index.registration_waiting === true ? badge('neutral', '登録待ち') : index.status === 'warning' ? badge('critical', '要対応') : badge('neutral', '未確認');
 
   // 未登録理由別に集計
   const reasonCounts = new Map();

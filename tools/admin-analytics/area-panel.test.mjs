@@ -200,3 +200,21 @@ test('優先語が重複していても要約・地域内訳と順位表の件�
   assert.match(html, /優先1語/);
   assert.equal(html.split(daily[0]).length - 1, 1);
 });
+
+test('自動確認は参考値と分かる言葉で出し、手動の引用数には足さない',()=>{
+  const auto=rows=>({day,results:rows.map(row=>({prompt_id:'兵庫-0',provider:'codex-cli',checked_on:day,found:null,...row}))});
+  const view=(rows,checks)=>words(areaPanel(report,params,regionalReview({prompts,focus_topics:themes,auto:auto(rows)},checks)));
+  const only=view([{outcome:'cited'},{outcome:'absent',provider:'claude-cli'},{prompt_id:'兵庫-1',outcome:'absent'}],[]);
+  assert.match(only,/兵庫県 自動確認は2問中1問で引用/);
+  assert.match(only,/自動確認：Codex（ウェブ検索）で引用/);
+  assert.match(only,/自動確認：掲載なし/);
+  assert.match(only,new RegExp(`自動確認 2問（${day}まで）`));
+  assert.doesNotMatch(only,/未判定です|undefined/);
+  const both=view([{outcome:'absent'}],[check(0,'cited')]);
+  assert.match(both,/引用 1問 一部未判定 自動確認は1問中0問で引用/);
+  assert.match(both,/Geminiで引用/);
+  assert.match(view([{outcome:'cited'}],null),/兵庫県 自動確認は1問中1問で引用/);
+  const broken=view([{outcome:'invalid'},{outcome:'cited',provider:'other'}],[]);
+  assert.match(broken,/兵庫県 未記録/);
+  assert.doesNotMatch(broken,/自動確認[はあ：]/);
+});

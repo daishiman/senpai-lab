@@ -23,14 +23,15 @@ interface Props {
   shareImage?: { src: string; alt: string; width: number; height: number }
   fullWidth?: boolean
   layout?: 'standard' | 'wide' | 'reading'
+  noindex?: boolean
 }
 
-const { title, searchTitle, description, entity, shareImage, fullWidth = false, layout = 'standard' } = Astro.props
+const { title, searchTitle, description, entity, shareImage, fullWidth = false, layout = 'standard', noindex = false } = Astro.props
 const pathname = Astro.url.pathname
 const seo = pageOverrides[pathname]
 const pageTitle = `${seo?.title ?? searchTitle ?? title} | ${site.brand}`
 const pageDescription = seo?.description ?? description
-const canonical = canonicalUrl(pathname)
+const canonical = noindex ? null : canonicalUrl(pathname)
 const services = { url: '/services/', label: 'サービス' }
 const articles = { url: '/articles/', label: '読みもの' }
 const activities = { url: '/works/', label: '活動・発信' }
@@ -73,7 +74,7 @@ const structuredData = canonical
     <meta name="description" content={pageDescription} />
     <link rel="icon" type="image/png" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <meta name="robots" content={site.preview ? 'noindex' : 'index, follow, max-image-preview:large'} />
+    <meta name="robots" content={site.preview || noindex ? 'noindex' : 'index, follow, max-image-preview:large'} />
     {canonical && (
       <>
         <link rel="canonical" href={canonical} />

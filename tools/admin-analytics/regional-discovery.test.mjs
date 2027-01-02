@@ -133,3 +133,32 @@ test('Bing公式の根拠語は手動回答と分離して数え、地域の重�
   const html=adminDashboard(input,new URLSearchParams({view:'aio'}));
   assert.match(html,/BingのAI引用に使われた検索語と引用数[^]*明石<[^]*?>3<[^]*兵庫<[^]*報告行なし[^]*神戸<[^]*?>6<[^]*加古川<[^]*?>2<[^]*複数地域/);
 });
+
+test('自動確認（CLI参考値）の列に Codex と Claude の結果を表示し、検索結果の有無を添える', () => {
+  const input = structuredClone(sample);
+  input.regional_ai.auto = {
+    day: '2026-12-27', updated_at: '2026-12-27T18:41:00+09:00',
+    providers: [{ key: 'codex-cli', name: 'Codex（ウェブ検索）' }, { key: 'claude-cli', name: 'Claude Code（ウェブ検索）' }],
+    target: 6, done: 5,
+    issues: [{ provider: 'codex-cli', reason: '時間内に回答が届かなかった', count: 1 }],
+    results: [
+      { prompt_id: 'sample0', provider: 'codex-cli', checked_on: '2026-12-27', outcome: 'cited', cited_path: '/services/', found: true },
+      { prompt_id: 'sample0', provider: 'claude-cli', checked_on: '2026-12-27', outcome: 'absent', found: null },
+      { prompt_id: 'sample1', provider: 'codex-cli', checked_on: '2026-12-27', outcome: 'named', found: false },
+      { prompt_id: 'sample1', provider: 'claude-cli', checked_on: '2026-12-27', outcome: 'cited', cited_path: '/services/<workflows>/', found: null },
+      { prompt_id: 'sample2', provider: 'claude-cli', checked_on: '2026-12-27', outcome: 'absent', found: true },
+    ]
+  };
+  const html = adminDashboard(input, new URLSearchParams('view=aio'), null, '', null, null, false, null, null, { aiChecks:[] });
+  assert.match(html, /自動確認（CLI参考値）/);
+  assert.match(html, /2026-12-27に6回答中5回答を取得。未取得の理由　時間内に回答が届かなかった/);
+  assert.match(html, /Codex（ウェブ検索）　公式サイトを引用　\/services\/　2026-12-27/);
+  assert.match(html, /Claude Code（ウェブ検索）　掲載なし　　2026-12-27/);
+  assert.match(html, /Codex（ウェブ検索）　社名のみ・検索結果にも掲載なし/);
+  assert.match(html, /Claude Code（ウェブ検索）　公式サイトを引用　\/services\/&lt;workflows&gt;\//);
+  assert.match(html, /Claude Code（ウェブ検索）　掲載なし・検索結果には掲載あり/);
+  const malformed = structuredClone(input);
+  malformed.regional_ai.auto.results[0].outcome = 'invalid';
+  const html2 = adminDashboard(malformed, new URLSearchParams('view=aio'), null, '', null, null, false, null, null, { aiChecks:[] });
+  assert.doesNotMatch(html2, /Codex（ウェブ検索）　公式サイトを引用/);
+});

@@ -1,0 +1,22 @@
+---
+import PageIntro from '../components/PageIntro.astro'
+import SiteLink from '../components/SiteLink.astro'
+import Base from '../layouts/Base.astro'
+
+const title = 'ページが見つかりません'
+const description = 'ページが移動したか、URLが変わった可能性があります。下の一覧から、お探しの内容をご確認ください。'
+const links = [
+  { href: '/services/', label: '支援内容と料金を見る' },
+  { href: '/articles/', label: '読みものを見る' },
+  { href: '/faq/', label: 'よくある質問を見る' },
+  { href: '/contact/', label: '無料相談について見る' },
+]
+---
+
+<Base {title} {description} noindex>
+  <PageIntro {title} {description} />
+  <section>
+    <h2>お探しの内容はこちらですか</h2>
+    <ul>{links.map(link => <li><SiteLink class="text-link" href={link.href}>{link.label}</SiteLink></li>)}</ul>
+  </section>
+</Base>

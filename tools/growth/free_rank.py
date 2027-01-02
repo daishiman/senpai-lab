@@ -29,6 +29,7 @@ ORIGIN = 'https://senpai-lab.com'
 KEY_NAME = 'brightdata-serp.json'
 JAPAN = ZoneInfo('Asia/Tokyo')
 MAX_MONTH, RESERVE = 5000, 8
+RECHECK_ROUNDS, RETRY_DELAY = 2, 15
 BILLING = 'https://api.brightdata.com/billing/autorecharge'
 CREDITS = 'https://api.brightdata.com/trials/free_tier'
 SEARCH = 'https://ub.api.brightdata.com/request'
@@ -43,11 +44,11 @@ TOPICS = PRIMARY + RELATED
 COST = len(REGIONS) * len(LOCATIONS)
 MESSAGES = {
     'unset': 'Bright Dataは未接続です。無料枠と接続設定の確認後、毎朝の調査が始まります。',
-    'blocked': '接続設定・無料枠・自動入金オフを確認できないため、検索を停止しました。',
+    'blocked': '検索を停止しました。停止箇所と取得元の設定を確認してください。',
     'running': '検索結果を取得中です。応答待ちの条件は判定保留に含めていません。',
     'paused': '検索を一時停止しています。順位を確認できた条件だけを集計しました。',
-    'limit': '両地点を調べる無料枠が足りないため、本日の検索を止めました。',
-    'partial': '取得できた条件だけを集計しました。判定保留の条件は次回の観測で確認します。',
+    'limit': '無料枠の残りまたは本日の送信上限により、検索を止めました。',
+    'partial': '取得できた条件だけを集計しました。判定保留の条件は集計から除いています。',
     'ok': '本日分の取得を完了しました。',
 }
 
@@ -206,17 +207,33 @@ def japan_day():
     return datetime.now(JAPAN).date()
 
 
+def restore_retries(current):
+    # 旧版で残高が動いた応答には再送時刻がない。記録された送信時刻と応答時間を使う。
+    for item in current.get('issues', []):
+        trace = current.get('timings',{}).get(str(item.get('retry_seq',item['seq'])),{})
+        if item.get('recheck') and trace.get('outcome') == item['recheck']:
+            for key in ('credit_cap','credits_before','credits_after'):
+                if key in trace:
+                    item.setdefault('evidence',{}).setdefault(key,trace[key])
+        failure = notes.latest(item)
+        if ('retry_after' in item or not notes.eligible(failure)
+                or trace.get('outcome') != failure['cause'] or type(trace.get('ms')) is not int):
+            continue
+        try:
+            start = datetime.fromisoformat(current['day'] + 'T' + trace.get('at','')).replace(tzinfo=JAPAN)
+        except ValueError:
+            continue
+        item['retry_after'] = (start + timedelta(milliseconds=trace['ms'], seconds=RETRY_DELAY+1)).isoformat()
+
+
 def due_rechecks(current, local):
     """当日の計画を全て送信後、時間と残高の再照合に進める一時障害を選ぶ。"""
     sent = current.get('sent', [])
     if (current.get('day') != local.date().isoformat() or current.get('provider') != 'brightdata'
-            or not sent or sent != current.get('plan') or len({tuple(pair) for pair in sent}) != len(sent)
+            or not notes.resumable(current) or not sent or sent != current.get('plan')
+            or (current.get('quota') != current.get('used') and not current.get('rechecking'))
+            or len({tuple(pair) for pair in sent}) != len(sent)
             or len(sent) + len(current.get('repairs', [])) != current.get('used')):
-        return []
-    # 最後の初回送信の直後に終了しても、その未確定分だけを除き他の候補は残す。
-    complete = (current.get('status') in ('partial','paused') and current['used'] == current.get('quota')
-                and current.get('can_resume', True) is True)
-    if not (complete or (current.get('rechecking') and ready_to_resume(current, local.date()))):
         return []
     due = []
     for item in notes.queued(current):
@@ -230,40 +247,36 @@ def due_rechecks(current, local):
 
 
 def reconcile_credits(current, cap, available):
-    """朝の共有残高と予備回の値を照合する。共有残高だけで送信の予約を戻さない。"""
+    """共有残高は開始時から照合する。表示が増えても台帳は増やさない。"""
+    current['left'] = min(current['left'], available)
+    if cap != current.get('cap', cap):
+        current.update(step='account', cap_changed=True)
+        return
     if not current.get('used'):
         current['credit_open'] = available
-        return
-    # 中断した別の送信は台帳で1件予約済み。直前の確定残高がなければ照合のみの再送は保留。
-    changed = cap != current.get('cap') or available != current.get('credit_close', available)
-    if changed:
-        current['credit_moved'] = True
-    if changed or 'credit_close' not in current:
-        current['credit_gap'] = True
-    # 同じ計測で成功した分の減少が確認できなければ、表示の遅延を疑う。
-    settled = (not current.get('credit_gap') and type(current.get('credit_open')) is int and current['checked'] > 0
-               and current['credit_open'] - available == current['checked'])
-    for note in current.get('issues', []):
-        if not note.get('recheck') and note.get('retry_after'):
-            note['balance_hold'] = bool(current.get('credit_moved')) or not (settled or notes.non_billable(note))
+    current.pop('credit_gap', None)
+    opening = current.get('credit_open')
+    # 通知で非課金が確定した分を除き、成功と課金未確定の予約までを見込む。
+    reserved = current['used'] - current.get('no_charge', 0)
+    current['credit_moved'] = type(opening) is not int or opening - available > reserved
+    # 通知のない候補は、自身の予約を除いても減少を説明できた場合だけ日枠を再利用する。
+    candidates = notes.queued(current, include_held=True)
+    reusable = sum(not notes.non_billable(notes.latest(item)) for item in candidates)
+    for item in candidates:
+        if (not current['credit_moved'] and not notes.non_billable(notes.latest(item))
+                and opening - available > reserved - reusable):
+            item['balance_hold'] = True
+        else:
+            item.pop('balance_hold', None)
 
 
 def capture_credits(current, trace, cap, available):
     """送信直後の取得元残高。ローカルの残枠見込みと混同しない。"""
-    if cap != current['cap'] or available > trace['credits_before']:
-        current['credit_gap'] = True
-        current['step'] = 'account'
-        current['left'] = min(current['left'], available)
-        raise ValueError('無料枠の変更')
+    reconcile_credits(current, cap, available)
+    if current.get('cap_changed'):
+        return
     trace['credits_after'] = available
-    expected = 1 if trace['outcome'] == 'ok' else 0
-    consumed = trace['credits_before'] - available
-    if consumed != expected:
-        current['credit_gap'] = True
-    if consumed > expected:
-        current['credit_moved'] = True
     current['credit_close'] = available
-    current['left'] = min(current['left'], available)
 
 
 def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rechecks=()):
@@ -272,7 +285,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
         # 明示的な追加取得では、すでに観測した語と地点を残して日次予定の不足分だけ調べる。
         current = state['current']
         previous_status = current['status']
-        paused = previous_status == 'paused'
+        paused = notes.resumable(current)
         current['status'] = 'blocked'
         current.pop('can_resume', None)
         current.pop('pause_notices', None)
@@ -283,51 +296,60 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
     try:
         current['step'] = 'balance'
         current.pop('credit_unavailable', None)
+        previous_left = current.get('left')
         try:
             cap, available = credits(fetch(CREDITS, key))
         except (OSError, HTTPException) as problem:
             # 検索送信前の照会タイムアウトは判定を進めず、次の時刻に残高から確認し直す。
             if extend and notes.describe(problem).cause in ('network','timeout'):
                 current.update(status=previous_status, credit_unavailable=True)
+                if previous_status == 'blocked':
+                    current['step'] = 'account'
                 return
             raise
         month = day.strftime('%Y-%m')
         prior = state.get('budget', {})
         left = min(available, prior['left']) if prior.get('month') == month else available
+        if extend and previous_left is not None:
+            left = min(left, previous_left)
         state['budget'] = {'month': month, 'left': left}
         current['left'] = left
         current['step'] = 'billing'
         require_no_recharge(fetch(BILLING, key))
         reconcile_credits(current, cap, available)
-        if extend and cap != current.get('cap', cap):
-            current['step'] = 'account'
+        if current.get('cap_changed'):
             return
         if extend and left <= RESERVE:
             current['status'] = 'limit'
             return
         if rechecks:
             rechecks = [item for item in rechecks if not item.get('balance_hold')]
-            if not rechecks:
+            if not rechecks or current['credit_moved']:
                 current['status'] = 'partial'
                 return
         current['step'] = 'account'
         # 日次予算は課金見込み、送信上限は実際の送信数で別々に守る。
-        reserved = current['used'] - current.get('no_charge', 0)
-        # 残高照合分は初回予約を再利用できるが、共有残高や月の台帳は増額しない。
-        reusable = sum(not notes.non_billable(item) for item in rechecks)
+        reserved = current['used'] - current.get('no_charge', 0) - current.get('reused', 0)
         requests = plan(day, left + reserved)
-        capacity = len(requests) - reserved + reusable
+        capacity = len(requests) - reserved
         if not extend:
             # 残枠が少ない日にも、枠を切る前に重点80語を全て比較する。
             pool = [(term, city) for term in schedule()[:len(TOPICS)*len(PRIORITY)] for city in LOCATIONS]
             ordered = prioritize_gaps(pool, last)
             requests = stagger_locations((ordered + requests[len(pool):])[:len(requests)])
-            current['plan'] = requests
+            current['plan'] = [list(pair) for pair in requests]
             current['order'] = 'spread-4'
             current['focus'] = [(q,c) for q in focus_terms(current) for c in LOCATIONS]
         elif rechecks:
-            current['rechecking'] = True
-            requests = [(item['term'], item['city']) for item in rechecks]
+            # 残高照合分の予約は同じ条件だけに使い、月の台帳は増額しない。
+            requests = []
+            for item in rechecks:
+                if notes.non_billable(notes.latest(item)):
+                    if capacity <= 0:
+                        continue
+                    capacity -= 1
+                requests.append((item['term'],item['city']))
+            capacity = len(requests)
         elif paused and current.get('plan'):
             # 当日の再開は、取得後の順位やプログラム更新で順番が変わっても朝の予定を守る。
             requests = [tuple(pair) for pair in current['plan'][:len(requests)]]
@@ -344,10 +366,22 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
             if not requests:
                 current['status'] = 'limit' if paused or rechecks else 'ok'
                 return
+        # 同じ語の別地点は後半にまとめ、巡ごとの待機を2回までにする。
+        split = None
+        if rechecks:
+            first = {}
+            later = []
+            for pair in requests:
+                if pair[0] in first:
+                    later.append(pair)
+                else:
+                    first[pair[0]] = pair
+            split = len(first)
+            requests = list(first.values()) + later
         streak = 0
         checkpoint = None
         cooldowns = iter((60, 120))
-        expected = current['quota'] if extend and paused and not rechecks else current['used'] + len(requests)
+        expected = current['quota'] if extend and paused else current['used'] + len(requests)
         current.update(cap=cap, left=left, quota=expected, daily_max=MAX_SENDS)
         minimum_wait = 0
         notices = 0
@@ -359,7 +393,9 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
             minimum_wait = 0
             # 成功を挟む障害は連続失敗だけでは検出できない。再開時は新しい10件で判断。
             cluster = False
-            if offset and offset % 10 == 0:
+            if original:
+                delay = RETRY_DELAY if offset == split else 0
+            elif offset and offset % 10 == 0:
                 cluster = notices >= 5
                 # この中断は一日に一度だけ。再開後も集中する場合は待機を延ばす。
                 if cluster and previous_cluster and not current.get('notice_stop'):
@@ -370,7 +406,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
                 previous_cluster = cluster
                 notices = 0
             # 同じ検索を直後に繰り返さず、次の条件を待たせる。3連続の後は一度だけ進捗ゼロでも回復を試す。
-            if streak or delay:
+            if delay or (streak and not original):
                 if streak == 3:
                     delay = next(cooldowns, None)
                     if delay is None or current['checked'] == checkpoint:
@@ -378,7 +414,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
                         return
                     checkpoint = current['checked']
                     streak = 0
-                elif streak:
+                elif streak and not original:
                     delay = max(delay, 10 if streak == 1 else 30)
                 store_json(path, state)
                 wait(delay)
@@ -398,28 +434,29 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
                 current['step'] = 'balance'
                 total, available = credits(fetch(CREDITS, key))
                 current['step'] = 'account'
-                if total != cap:
-                    current['credit_gap'] = True
+                reconcile_credits(current, total, available)
+                if current.get('cap_changed'):
                     return
-                if available != current.get('credit_close', available):
-                    current['credit_gap'] = True
-                    current['credit_moved'] = True
-                current['left'] = min(current['left'], available)
             if day != japan_day():
                 current['status'] = 'partial'
                 return
-            if original and (current.get('credit_moved') or
-                             (not notes.non_billable(original) and current.get('credit_gap'))):
-                original['balance_hold'] = True
-                current['quota'] -= 1
+            if original and original.get('balance_hold'):
                 continue
-            if current['left'] <= RESERVE:
+            if original and current.get('credit_moved'):
+                current['status'] = 'partial'
+                return
+            if current['left'] <= RESERVE or current['used'] >= MAX_SENDS:
                 current['status'] = 'limit'
                 return
-            if current.get('retry_slot') is not None and offset == 0:
+            if current.get('retry_slot') is not None and offset == 0 and current.get('resumed_slot') != current['retry_slot']:
+                current['resumed_slot'] = current['retry_slot']
                 current['resumes'] = current.get('resumes', 0) + 1
+            before = current['left']
             current.update(status='paused', used=current['used'] + 1, left=current['left'] - 1)
             if original:
+                if not notes.non_billable(notes.latest(original)):
+                    current['reused'] = current.get('reused', 0) + 1
+                current['quota'] = current['used']
                 current.setdefault('repairs', []).append(dict(seq=current['used'], original=original['seq'],
                                                               term=term, city=city))
                 original.update(retry_seq=current['used'], recheck='interrupted')
@@ -443,13 +480,14 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
                 problem = notes.describe(error)
                 if original:
                     original.update(recheck=problem.cause, evidence=notes.evidence(problem))
+                    note = original['evidence']
                 else:
                     note = notes.add(current, term, city, problem)
                 trace['outcome'] = problem.cause
                 if problem.facts.get('provider_flag'):
                     notices += 1
                 if problem.facts.get('provider_code') in notes.QUERY_CODES:
-                    minimum_wait = 15
+                    minimum_wait = RETRY_DELAY
                 streak += 1
             finally:
                 trace['ms'] = round((monotonic()-start)*1000)
@@ -478,21 +516,25 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
                     current.update(status='paused', can_resume=True)
                     return
                 raise
+            if note is not None:
+                note.update(credit_cap=cap, credits_before=trace['credits_before'], credits_after=available)
+                if notes.eligible(dict(note,cause=problem.cause)):
+                    earliest = datetime.now(JAPAN) + timedelta(seconds=RETRY_DELAY)
+                    (original or note)['retry_after'] = earliest.isoformat()
+            if problem and notes.non_billable(problem.facts):
+                current['no_charge'] = current.get('no_charge', 0) + 1
+                current['left'] = before
             capture_credits(current, trace, total, available)
+            if current.get('cap_changed'):
+                return
             if problem and not problem.retryable:
                 current['step'] = 'query'
                 return
             current['status'] = 'paused'
             current['step'] = 'query'
-            if note:
-                note.update(credit_cap=cap, credits_before=trace['credits_before'], credits_after=available)
-                if notes.eligible(note):
-                    earliest = datetime.now(JAPAN) + timedelta(minutes=15)
-                    if earliest.date() == day and (earliest.hour,earliest.minute) <= max(RETRY_TIMES):
-                        note['retry_after'] = earliest.isoformat()
-            if problem and notes.non_billable(problem.facts) and notes.unchanged(trace):
-                current['no_charge'] = current.get('no_charge', 0) + 1
-                current['left'] += 1
+            if original and streak >= 3:
+                current['status'] = 'partial'
+                return
             if available <= RESERVE and offset + 1 < len(requests):
                 current['status'] = 'limit'
                 return
@@ -502,6 +544,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
             current['status'] = 'partial'
         else:
             current['status'] = 'ok' if current['checked'] else 'limit'
+        return True
     finally:
         if 'left' in current and 'budget' in state:
             state['budget']['left'] = current['left']
@@ -517,8 +560,8 @@ def check(key, zone):
 def ready_to_resume(current, day):
     # 初回の送信直後にプロセスが終わった場合も、予約済みの条件は再送しない。
     return (current.get('day') == day.isoformat() and current.get('provider') == 'brightdata'
-            and current.get('status') == 'paused' and current.get('can_resume', True) is True
-            and 0 < len(current['sent']) + len(current.get('repairs', [])) == current['used'] < current['quota'])
+            and current.get('status') in ('paused','blocked') and notes.resumable(current) and not current.get('rechecking')
+            and 0 < len(current.get('sent', [])) + len(current.get('repairs', [])) == current['used'] < current['quota'])
 
 
 def refresh(history, private, origin, now, *, fetch=request_json, extend=False, wait=sleep, slot=None):
@@ -539,6 +582,8 @@ def refresh(history, private, origin, now, *, fetch=request_json, extend=False, 
             current = state.get('current', {})
             rechecks = []
             if extend:
+                if notes.resumable(current):
+                    restore_retries(current)
                 if slot is not None:
                     rechecks = due_rechecks(current, now.astimezone(JAPAN))
                 paused = ready_to_resume(current, day)
@@ -579,7 +624,24 @@ def refresh(history, private, origin, now, *, fetch=request_json, extend=False, 
                 return
             if slot is not None:
                 current['retry_slot'] = slot
-            collect(path, day, state, key, zone, fetch, extend=extend, wait=wait, rechecks=rechecks)
+            if not rechecks:
+                if not collect(path, day, state, key, zone, fetch, extend=extend, wait=wait):
+                    return True
+                current = state['current']
+            for _ in range(RECHECK_ROUNDS):
+                if not rechecks:
+                    if (current.get('status') != 'partial' or current.get('credit_moved')
+                            or current['left'] <= RESERVE or current['used'] >= MAX_SENDS):
+                        break
+                    rechecks = due_rechecks(current, datetime.now(JAPAN) + timedelta(seconds=RETRY_DELAY))
+                    if not rechecks:
+                        break
+                    wait(RETRY_DELAY)
+                    current['waits'] = current.get('waits', 0) + 1
+                    current['wait_seconds'] = current.get('wait_seconds', 0) + RETRY_DELAY
+                if not collect(path, day, state, key, zone, fetch, extend=True, wait=wait, rechecks=rechecks):
+                    break
+                rechecks = []
             return True
     except (OSError, ValueError, KeyError, AttributeError, TypeError, IndexError, OverflowError, HTTPException):
         print('順位APIの確認を停止しました。無料枠・接続・保存記録を確認してください。')
@@ -648,23 +710,26 @@ def summary(history):
             message += f" 取得元の通知が集中し、{today['slowdowns']}回、待ち時間を延ばしました。"
         if today.get('pause_notices'):
             message += f" 取得元の通知が直近10件中{today['pause_notices']}件に達し、2区間続いたため中断しました。"
-        elif today.get('can_resume'):
+        elif today.get('can_resume') and today.get('step') == 'query':
             message += ' 直近3回の応答を判定できませんでした。'
-        if today['status'] == 'paused' and today.get('step') == 'balance':
-            message += ' 送信後の残高を取得できず、この送信分は保留します。'
-        if today['status'] == 'paused' and today.get('used',0) < today.get('quota',0):
-            message += ' 当日の予備時刻に未送信分を確認します。'
+        if today['status'] == 'paused' and today.get('step') == 'balance' and not today.get('credit_unavailable'):
+            message += ' 送信後の残高を取得できず、送信予約を維持しています。'
+        if notes.resumable(today) and notes.has_reserve_slot(today):
+            if today.get('used',0) < today.get('quota',0):
+                message += ' 予備回で無料枠と自動入金を確認し、未送信分から再開します。'
+            if notes.queued(today):
+                message += ' 一時障害は予備回で残高を照合し、条件がそろえば再送します。'
         issues = notes.report(state)
         if 'credit_open' in today and 'credit_close' in today:
             message += f" 取得元の残高は開始時{today['credit_open']:,}件、直近の送信後{today['credit_close']:,}件です。"
-        if today.get('status') == 'blocked' and today.get('step') == 'account' and today.get('credit_gap'):
-            message += " 無料枠の上限が途中で変わりました。"
-        if today.get('credit_unavailable'):
-            message += " 予備回の残高照会に失敗しました。次の予備回で再照合します。"
-        if today.get('credit_moved'):
-            message += " 予定外の残高変動があったため、再送を見送りました。"
-        elif today.get('credit_gap'):
-            message += " 残高の変化と取得件数が合わないため、残高だけでの再送を停止しました。"
+        if today.get('cap_changed'):
+            message += " 無料枠の上限が変わったため停止しました。"
+        elif today.get('credit_unavailable'):
+            message += " 予備回の残高照会に失敗しました。"
+            if notes.has_reserve_slot(today):
+                message += "次の予備回で再照合します。"
+        elif today.get('credit_moved') and not today.get('credit_gap') and today.get('unconfirmed'):
+            message += " 開始時からの残高の減少を説明できないため、再送を見送りました。"
         if today.get('no_charge'):
             message += f" 非課金を確認した応答は{today['no_charge']}件です。"
         health = rank_health.summary(state, plan['daily'], LOCATIONS)

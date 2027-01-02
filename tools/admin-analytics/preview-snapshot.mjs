@@ -25,13 +25,45 @@ function regionalSamples(day) {
     else if (pick !== 6) rows.push({ term, day, city, depth: 10, position: pick < 3 ? 1 + (seed * 2 + c) % 9 : null, page: pick < 3 ? '/' : '', results: [], samples: [] });
   });
   const answers = ['cited', 'absent', 'linked', 'named', 'unclear'];
+  const autoAnswers = ['cited', 'named', 'absent'];
+  const providers = ['codex-cli', 'claude-cli'];
+  const totalTarget = entries.length * providers.length;
+  const autoResults = entries.flatMap(({ area, topic, seed }) =>
+    providers.map((provider, pi) => {
+      const pick = (seed + pi) % 3;
+      return {
+        prompt_id: `${area}-${topics.indexOf(topic)}`,
+        provider,
+        checked_on: day,
+        outcome: autoAnswers[pick],
+        cited_path: pick === 0 ? '/services/workflows/' : null,
+        found: (seed + pi) % 2 === 0
+      };
+    })
+  ).filter(r => r.outcome);
+  const autoIssue = Math.floor(totalTarget * 0.1);
   return {
     organic_check: { day, daily: entries.map(entry => entry.term), cities: spots, rows, issues, related: [], backend: 'brightdata', status: 'partial',
       message: '表示確認用の合成データです。', quota: 200, used: rows.length + issues.length, checked: rows.length, reasons: { '応答の一部が欠けています': issues.length } },
     watch: entries.map(({ area, topic, term }) => ({ term, area, topic, path: '/', priority: cities[0].startsWith(area), ranking: null, aliases: [] })),
-    regional_ai: { archive_end: day, focus_topics: topics, other: [], prompts: entries.map(({ area, topic, seed }) => ({
-      id: `${area}-${topics.indexOf(topic)}`, region: area, topic, path: '/', question: `${area}で${topic}について相談できる会社はありますか？`,
-      results: seed % 3 ? { 'grok-web': { state: answers[seed % answers.length], date: day, slot: 7 } } : {} })) },
+    regional_ai: {
+      archive_end: day, focus_topics: topics, other: [],
+      prompts: entries.map(({ area, topic, seed }) => ({
+        id: `${area}-${topics.indexOf(topic)}`, region: area, topic, path: '/', question: `${area}で${topic}について相談できる会社はありますか？`,
+        results: seed % 3 ? { 'grok-web': { state: answers[seed % answers.length], date: day, slot: 7 } } : {} })),
+      auto: {
+        day,
+        updated_at: new Date(new Date(day).getTime() + 18 * 3600000).toISOString().replace('Z', '+09:00'),
+        providers: providers.map(key => ({
+          key,
+          name: key === 'codex-cli' ? 'Codex（ウェブ検索）' : 'Claude Code（ウェブ検索）'
+        })),
+        target: totalTarget,
+        done: totalTarget - autoIssue,
+        issues: [{ provider: 'codex-cli', reason: '時間内に回答が届かなかった', count: autoIssue }],
+        results: autoResults
+      }
+    },
   };
 }
 

@@ -1,12 +1,13 @@
 from email.message import Message
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import sys
 import unittest
 from unittest.mock import MagicMock, patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
-from verify_deployed import asset_content_types, main, read_response, verify, verify_response
+from verify_deployed import asset_content_types, main, read_response, robots_blocked, verify, verify_not_found, verify_response
 
 
 class VerifyDeployedTest(unittest.TestCase):
@@ -77,12 +78,41 @@ class VerifyDeployedTest(unittest.TestCase):
                 if mime == 'text/html':
                     responses[self.origin + route].headers['Content-Signal'] = 'search=yes, ai-input=yes'
             (dist / '_headers').write_text('/*\n  Content-Signal: search=yes, ai-input=yes\n')
-            opener.return_value.open.side_effect = lambda request, **kwargs: responses[request.full_url]
+            (dist / '404.html').write_bytes(b'guidance')
+            missing = self.origin + '/release-check-missing-page/'
+
+            def fetch(request, **kwargs):
+                if request.full_url == missing:
+                    raise HTTPError(missing, 404, 'not found', {}, BytesIO(b'guidance'))
+                return responses[request.full_url]
+            opener.return_value.open.side_effect = fetch
             verify(dist, self.origin)
             del responses[self.origin + '/'].headers['Content-Signal']
             with self.assertRaisesRegex(ValueError, 'Content-Signal'):
                 verify(dist, self.origin)
-        self.assertEqual({call.args[0].full_url for call in opener.return_value.open.call_args_list}, set(responses))
+        self.assertEqual({call.args[0].full_url for call in opener.return_value.open.call_args_list}, {*responses, missing})
+
+    @patch("verify_deployed.build_opener")
+    def test_missing_urls_must_return_the_guidance_page_with_404(self, opener):
+        guidance = b"<html><body>not found</body></html>"
+        url = self.origin + "/release-check-missing-page/"
+        fetch = opener.return_value.open
+        fetch.side_effect = HTTPError(url, 404, "not found", {}, BytesIO(guidance))
+        verify_not_found(self.origin, guidance)
+        for response in (HTTPError(url, 404, "not found", {}, BytesIO(b"other")),
+                         HTTPError(url, 500, "error", {}, BytesIO(guidance)), URLError("offline")):
+            fetch.side_effect = response
+            with self.assertRaises(ValueError):
+                verify_not_found(self.origin, guidance)
+        fetch.side_effect = None
+        fetch.return_value = self.response(url, guidance)
+        with self.assertRaisesRegex(ValueError, "HTTP 200"):
+            verify_not_found(self.origin, guidance)
+
+    def test_only_the_hosting_alias_may_be_noindex(self):
+        for value, allowed in (("noindex", True), ("noindex, NOINDEX", True), ("noindex, nosnippet", False), ("none", False)):
+            self.assertEqual(robots_blocked("https://senpai-lab.pages.dev", [value]), not allowed)
+            self.assertTrue(robots_blocked("https://senpai-lab.com", [value]))
 
     @patch("verify_deployed.build_opener")
     def test_rejects_missing_corrupt_and_wrong_type_assets(self, opener):

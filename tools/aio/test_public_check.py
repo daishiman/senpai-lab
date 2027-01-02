@@ -107,6 +107,10 @@ def build_site(dist, origin, pages=None, robots=None, sitemap=None):
         feed.unlink(missing_ok=True)
 
 
+ALIAS_RULES = ("https://:project.pages.dev/*\n  X-Robots-Tag: noindex\n"
+               "https://:version.:project.pages.dev/*\n  X-Robots-Tag: noindex\n")
+
+
 class PublicCheckFixture(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory(prefix="aio-public-check-")
@@ -389,12 +393,30 @@ class PublicCheckEntryTest(PublicCheckFixture):
     def test_main_reports_success_and_failure(self):
         build_site(self.dist, ORIGIN)
         with patch.object(check, "required_routes", return_value={"/", "/articles/", "/articles/a/"}):
+            self.assertIn("404.htmlがありません", self.call_main("--dist", str(self.dist), "--origin", ORIGIN)[2])
+            (self.dist / "404.html").write_text('<meta name="robots" content="noindex">', encoding="utf-8")
+            (self.dist / "_headers").write_text(ALIAS_RULES, encoding="utf-8")
             code, out, err = self.call_main("--dist", str(self.dist), "--origin", ORIGIN)
             self.assertEqual((code, err), (0, ""))
             self.assertIn("本番設定の3ページを検査しました。", out)
             code, out, err = self.call_main("--dist", str(self.dist))
         self.assertEqual((code, out), (1, ""))
         self.assertIn("プレビューの検索除外", err)
+
+    def test_missing_urls_and_hosting_aliases_stay_out_of_search(self):
+        page, headers = self.dist / "404.html", self.dist / "_headers"
+        good = '<meta name="robots" content="noindex">'
+        page.write_text(good, encoding="utf-8")
+        self.assertEqual(check.not_found_issues(self.dist, None), [])
+        self.assertIn("pages.dev", check.not_found_issues(self.dist, ORIGIN)[0])
+        for rules, count in ((ALIAS_RULES, 0), ("/build-info.json\n  X-Robots-Tag: noindex\n" + ALIAS_RULES, 0),
+                             ("/*\n  X-Robots-Tag: noindex\n" + ALIAS_RULES, 1),
+                             (ALIAS_RULES.replace("noindex", "none"), 1)):
+            headers.write_text(rules, encoding="utf-8")
+            self.assertEqual(len(check.not_found_issues(self.dist, ORIGIN)), count, rules)
+        for html in ('<meta name="robots" content="index, follow">', good + f'<link rel="canonical" href="{ORIGIN}/404/">'):
+            page.write_text(html, encoding="utf-8")
+            self.assertEqual(len(check.not_found_issues(self.dist, None)), 1, html)
 
     def test_script_entry_point(self):
         out = io.StringIO()
@@ -407,6 +429,7 @@ class PublicCheckEntryTest(PublicCheckFixture):
 
     def test_measurement_cli(self):
         with patch.object(check, "os") as system, patch.object(check, "required_routes", return_value={"/"}), \
+                patch.object(check, "not_found_issues", return_value=[]), \
                 patch.object(check, "verify", return_value=([], 1)) as verify:
             system.getenv.return_value = "G-ENV"
             self.assertEqual(self.call_main("--measurement-id", "G-TEST")[0], 0)

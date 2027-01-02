@@ -1,9 +1,11 @@
 from datetime import date, datetime, timezone
+from email.message import Message
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
 
 import search_visibility as visibility
 
@@ -27,6 +29,40 @@ class SearchVisibilityTest(unittest.TestCase):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.history = Path(self.temp.name)
+        opener = self.enterContext(patch.object(visibility, 'build_opener'))
+        self.open = opener.return_value.open
+        self.open.side_effect = OSError('offline')
+
+    def test_direct_responses_check_missing_path_and_aliases_without_following(self):
+        def redirect(code, location):
+            return HTTPError(ORIGIN, code, '', {'Location': location}, None)
+
+        def page(*robots):
+            headers = Message()
+            for value in robots:
+                headers['X-Robots-Tag'] = value
+            response = MagicMock(status=200, headers=headers)
+            response.__enter__.return_value = response
+            return response
+
+        for missing, www, pages, expected in [
+            (404, redirect(301, ORIGIN + '/'), page('follow', 'NoIndex, nofollow'), ['ok']*3),
+            (410, redirect(308, ORIGIN), redirect(302, ORIGIN), ['ok']*3),
+            (200, page(), page('nosnippet'), ['fail']*3),
+            (200, redirect(301, ORIGIN + '.invalid/'), page(), ['fail']*3),
+            (404, redirect(302, ORIGIN), redirect(308, ORIGIN), ['ok', 'fail', 'ok']),
+            (None, TimeoutError(), OSError(), ['unknown']*3),
+        ]:
+            with self.subTest(missing=missing, www=www, pages=pages):
+                first = page() if missing == 200 else HTTPError(ORIGIN, missing, '', {}, None) if missing else OSError()
+                self.open.side_effect = [first, www, pages]
+                rows = visibility.inspect_responses(ORIGIN)
+                self.assertEqual([row['status'] for row in rows], expected)
+                self.assertIsInstance(visibility.build_opener.call_args.args[0], visibility.NoRedirect)
+                urls = [call.args[0].full_url for call in self.open.call_args_list[-3:]]
+                self.assertTrue(urls[0].startswith(ORIGIN + '/'))
+                self.assertNotEqual(urls[0], ORIGIN + '/')
+                self.assertEqual(urls[1:], ['https://www.senpai-lab.com/', 'https://senpai-lab.pages.dev/'])
 
     def test_public_checks_verify_independent_requirements(self):
         good = [(f'<title>senpai-lab</title><link rel="canonical" href="{ORIGIN}/">'.encode(), 'text/html', []),
@@ -76,7 +112,46 @@ class SearchVisibilityTest(unittest.TestCase):
                 patch.object(visibility, 'read_response', side_effect=ValueError('HTTP 403')):
             checks = visibility.inspect_public(ORIGIN, ['/'])
         self.assertEqual(checks[0]['favicon']['status'], 'fail')
+        self.assertEqual([row['status'] for row in checks[0]['response_checks']], ['unknown']*3)
         self.assertEqual(visibility.confirmed_public_urls(checks, ORIGIN), {ORIGIN + '/'})
+
+    def test_same_day_response_changes_keep_registration_and_ready_date(self):
+        home = ORIGIN + '/'
+        new = ORIGIN + '/new/'
+        public = public_ok(home, new)
+        checks = [{'url': home, 'verdict': 'PASS', 'google_canonical': home},
+                  {'url': new, 'verdict': 'NEUTRAL', 'coverage': '検出 - インデックス未登録'}]
+        previous = {'origin': ORIGIN, 'date': TODAY.isoformat(), 'checked_at': NOW.isoformat(),
+                    'public_checks': public, 'checks': checks, 'total': 2, 'judged_count': 2, 'sitemap_registered': True}
+        put(self.history/'search-visibility/old.json', previous)
+        with patch.object(visibility, 'required_routes', return_value={'/', '/new/'}), \
+                patch.object(visibility, 'inspect_public', return_value=public), \
+                patch.dict('os.environ', {'ANALYTICS_ACCESS_TOKEN': 'fixture'}), \
+                patch.object(visibility, 'inspect_index', return_value=(checks, True)) as inspect:
+            for hour, state in [(11, 'fail'), (12, 'ok')]:
+                public[0]['response_checks'] = [{'key': 'www', 'status': state}]
+                visibility.capture(self.history, ORIGIN, home, NOW.replace(hour=hour))
+                index = visibility.summary(self.history, ORIGIN, TODAY)['index']
+                self.assertEqual(index['public_checks'], public)
+                self.assertTrue(index['public_ready'])
+                self.assertTrue(index['registration_waiting'])
+                self.assertEqual(index['ready_since'], {home: NOW.isoformat()})
+            visibility.capture(self.history, ORIGIN, home, NOW.replace(hour=13))
+            self.assertEqual(inspect.call_count, 2)
+
+    def test_response_warning_is_visible_even_when_all_pages_are_indexed(self):
+        home = ORIGIN + '/'
+        public = public_ok(home)
+        checks = [{'url': home, 'verdict': 'PASS', 'google_canonical': home}]
+        with patch.object(visibility, 'required_routes', return_value={'/'}), \
+                patch.object(visibility, 'inspect_public', return_value=public), \
+                patch.dict('os.environ', {'ANALYTICS_ACCESS_TOKEN': 'fixture'}), \
+                patch.object(visibility, 'inspect_index', return_value=(checks, True)):
+            for state, expected in [('fail', 'warning'), ('unknown', 'unknown'), ('ok', 'ok')]:
+                public[0]['response_checks'] = [{'key': 'missing', 'status': state}]
+                result = visibility.capture(self.history, ORIGIN, home, NOW)
+                self.assertEqual((result['status'], result['indexed_count']), (expected, 1))
+                self.assertEqual(visibility.confirmed_public_urls(result['public_checks'], ORIGIN), {home})
 
     def test_url_inspection_preserves_unknown_and_sitemap_status(self):
         def inspect(payload):
@@ -100,6 +175,7 @@ class SearchVisibilityTest(unittest.TestCase):
 
         routes = ['/', '/new-page/', '/articles/new-reading/']
         urls = [ORIGIN + route for route in routes]
+        self.enterContext(patch.object(visibility, 'inspect_responses', return_value=[{'status': 'ok'}]*3))
         with patch.object(visibility, 'fetch', side_effect=[home, robots, sitemap(*urls)]):
             public = visibility.inspect_public(ORIGIN, {'/'})
         self.assertEqual(public[-1]['status'], 'ok')

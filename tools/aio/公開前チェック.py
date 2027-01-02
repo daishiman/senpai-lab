@@ -1120,6 +1120,33 @@ def verify(dist, origin, expected_routes=("/",), *, measurement_id=None):
     return failures, len(pages)
 
 
+def not_found_issues(dist, origin):
+    """存在しないURLの案内ページと、配信元のpages.devだけを検索対象から外す設定を確かめる。"""
+    issues = []
+    try:
+        page = Page((dist / "404.html").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # 404.htmlが無いと、Cloudflare Pagesは存在しないURLにもトップページをHTTP 200で返す。
+        return ["404.htmlがありません。存在しないURLがトップページとして扱われます。"]
+    if page.robots != ["noindex"] or page.canonicals:
+        issues.append("404.htmlは検索対象から外し、正規URLを持たせないでください。")
+    if not origin:
+        return issues
+    rules, target = {}, None
+    headers = dist / "_headers"
+    for line in headers.read_text(encoding="utf-8").splitlines() if headers.is_file() else []:
+        if line.strip() and not line[0].isspace():
+            target = line.strip()
+        elif line.strip().lower().startswith("x-robots-tag:"):
+            rules[target] = line.split(":", 1)[1].strip()
+    aliases = ("https://:project.pages.dev/*", "https://:version.:project.pages.dev/*")
+    if any(rules.get(alias) != "noindex" for alias in aliases):
+        issues.append("_headersにpages.devのnoindexがありません。公開ページが別ドメインでも検索対象になります。")
+    if set(rules) - {*aliases, "/content-journey.json", "/build-info.json"}:
+        issues.append("_headersが公開ページを検索対象から外しています。")
+    return issues
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--dist", type=Path, default=Path("site/dist"))
@@ -1141,6 +1168,7 @@ def main():
         if measurement_id and not re.fullmatch(r"G-[A-Z0-9]+", measurement_id):
             cli.error("GA4測定IDはG-に続く英大文字と数字で指定してください。")
     issues, count = verify(args.dist, args.origin, expected_routes, measurement_id=measurement_id)
+    issues += not_found_issues(args.dist, args.origin)
     if issues:
         print("\n".join(issues), file=sys.stderr)
         return 1

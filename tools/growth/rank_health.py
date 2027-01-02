@@ -44,7 +44,7 @@ def compare(previous, current):
 
 def suggestion(today, held):
     if today.get('status') in ('running','paused'):
-        return '取得状況と未送信の条件を確認。予備回は未送信分だけを扱います。'
+        return '取得状況と未送信の条件を確認。予備回は未送信分の後に一時障害の再送可否を確認します。'
     if today.get('status') == 'blocked':
         return '停止箇所を確認し、接続設定と取得元の制限を点検してください。'
     if today.get('status') == 'limit':
@@ -93,12 +93,9 @@ def summary(state, daily, cities):
     output={'days': days, 'next': suggestion(today,current[2])}
     if current[2] and today.get('status') == 'partial' and today.get('order') in ('spread-2','spread-3','spread-4'):
         queue = notes.queued(today)
-        waiting = sum(notes.non_billable(item) for item in queue)
-        if waiting < len(queue):
-            output['next'] += f' 残高の反映待ち{len(queue)-waiting}件は15分以上後に消費分を照合し、減少なしと判定できれば1回だけ再送します。'
-        if waiting:
-            output['next'] += f' 一時障害{waiting}件は15分以上空けて予備回で残高を照合し、条件がそろえば各1回まで再送します。'
-        elif not queue:
+        if queue and notes.has_reserve_slot(today):
+            output['next'] += f' 一時障害{len(queue)}件は予備回で残高を照合し、条件がそろえば再送します。'
+        else:
             output['next'] += ' 保留分の追加送信なし。次回は明石・兵庫の先頭8語を確保し、残りは各枠内で未取得の語から調べます。'
     if days[0]['goal'] > days[0]['sent'] and today.get('status') not in ('running','paused','blocked','limit'):
         output['next']='未送信の条件と、実行時刻・残枠を確認してください。'

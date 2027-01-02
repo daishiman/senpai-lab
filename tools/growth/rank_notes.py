@@ -5,8 +5,12 @@ from datetime import date, timedelta
 import json
 import re
 
+from operating_schedule import RETRY_TIMES
+
 # API の本文・見出し・任意のエラー文字列を管理画面へ転送しない。
 WHY = {
+    'no_peers': '取得元の一時的な混雑',
+    'captcha': '取得元が検索エンジン側の確認画面に当たった',
     'empty': '応答本文が空',
     'non_json': '応答をJSONとして読めない',
     'upstream': '取得元のエラー通知あり',
@@ -23,7 +27,9 @@ WHY = {
     'interrupted': '送信記録の後に処理が中断',
 }
 ACTIONS = {
-    'empty': '次回の定期観測で確認',
+    'no_peers': '時間を空けて残高を照合',
+    'captcha': '時間を空けて残高を照合',
+    'empty': '時間を空けて残高を照合',
     'non_json': '応答形式を再確認',
     'upstream': '取得元の通知と契約設定を確認',
     'timeout': '時間を置いて再確認',
@@ -50,12 +56,13 @@ RATE_CODES = {'client_10110', 'policy_20220', 'policy_20221', 'policy_20222', 'p
 # SERP API の公開識別子のみ。応答本文や通知の説明文は保存しない。
 # https://docs.brightdata.com/products/serp-api/debugging
 SERP_CODES = {
+    'no_peers': 'no_peers', 'captcha': 'captcha',
     'sr_rate_limit': 'throttle', 'bucket_rate_limit': 'throttle',
     'failed_query_rejected': 'upstream', 'repeat_query_rejected': 'upstream',
     'unexpected_q': 'changed', 'verifying': 'upstream', 'invalid_x_resolve_links': 'upstream',
 }
 # 個別の拒否は、取得元が非課金と確定できる場合だけ後で別枠で確認する。
-QUERY_CODES = {'failed_query_rejected','repeat_query_rejected','unexpected_q','verifying'}
+QUERY_CODES = {'no_peers','captcha','failed_query_rejected','repeat_query_rejected','unexpected_q','verifying'}
 RATE_CODES.update(code for code, cause in SERP_CODES.items() if cause == 'throttle')
 
 
@@ -130,7 +137,7 @@ def describe(exc):
         info = notification(exc.headers)
         code = info.get('provider_code')
         if ((exc.code == 429 and code in ('failed_query_rejected','repeat_query_rejected'))
-                or (exc.code == 502 and code in ('unexpected_q','verifying'))):
+                or (exc.code == 502 and code in ('unexpected_q','verifying','no_peers','captcha'))):
             return Issue(SERP_CODES[code], retryable=True, http=exc.code, **info)
         limited = exc.code == 429 or code in RATE_CODES
         return Issue('throttle' if limited else 'http', http=exc.code, **info)
@@ -186,29 +193,57 @@ def unchanged(record):
 
 
 def eligible(item):
-    if item.get('recheck') or item.get('balance_hold') or not temporary(item):
-        return False
-    return unchanged(item) and (non_billable(item) or item.get('billing_signal') is None)
+    # 残高の反映は送信ごとにそろわない。減少幅は当日の合計で照合する。
+    before, after, cap = (item.get(k) for k in ('credits_before','credits_after','credit_cap'))
+    return (temporary(item)
+            and all(type(n) is int for n in (before,after,cap))
+            and 0 < before <= cap <= 5000 and 0 <= after <= cap
+            and (non_billable(item) or item.get('billing_signal') is None))
 
 
-def queued(current):
-    # 初回の予約番号・語・地点が一致するものだけ。旧形式の予約が残っていても重複させない。
+def latest(item):
+    if not item.get('recheck'):
+        return item
+    return dict(item.get('evidence',{}), cause=item['recheck'])
+
+
+def resumable(current):
+    # 旧版では残高の増加でも上限変更と同じ箇所で停止していた。
+    return (current.get('can_resume', True) is True and
+            (current.get('status') in ('partial','paused') or
+             (current.get('status') == 'blocked' and current.get('step') == 'account'
+              and type(current.get('cap')) is int and not current.get('cap_changed'))))
+
+
+def has_reserve_slot(current):
+    return current.get('retry_slot',0) < max(RETRY_TIMES)[0]
+
+
+def queued(current, *, include_held=False):
+    # 再送の予約だけが残った場合は送らない。結果が残る場合も直近の失敗を照合する。
     if current.get('daily_max') is not None and current['used'] >= current['daily_max']:
         return []
-    done = {item.get('original') for item in current.get('repairs', [])}
-    pairs = {(item.get('term'),item.get('city')) for item in current.get('repairs', [])}
+    repairs = {r['original']:r for r in current.get('repairs', [])}
+    pairs = {(r.get('term'),r.get('city')):r['original'] for r in current.get('repairs', [])}
     sent = current.get('sent', [])
     result = []
     for item in distinct_issues(current):
         index = item['seq']
         pair = item['term'], item['city']
-        if (type(index) is int and pair not in pairs and index not in done and 0 < index <= len(sent)
-                and tuple(sent[index-1]) == pair
-                and eligible(item) and isinstance(item.get('retry_after'),str)
+        if item.get('balance_hold') and not include_held:
+            continue
+        if (type(index) is not int or not 0 < index <= len(sent) or tuple(sent[index-1]) != pair
+                or pairs.get(pair,index) != index or not eligible(item)):
+            continue
+        repair = repairs.get(index)
+        if repair or item.get('recheck'):
+            if (not repair or repair.get('seq') != item.get('retry_seq')
+                    or (repair.get('term'),repair.get('city')) != pair
+                    or not item.get('recheck') or not eligible(latest(item))):
+                continue
+        if (isinstance(item.get('retry_after'),str)
                 and item['retry_after'].startswith(current.get('day','')+'T')):
             result.append(item)
-            pairs.add(pair)
-            done.add(index)
     return result
 
 
@@ -300,7 +335,7 @@ def report(state):
         restore(today,state.get('locations',{}))
     if 'day' in today:
         events[today['day']] = today
-    pending = {x['seq'] for x in queued(today)} if today.get('status') == 'partial' else set()
+    pending = {x['seq'] for x in queued(today)} if resumable(today) and has_reserve_slot(today) else set()
     for day,item in sorted(events.items(),reverse=True):
         for x in item.get('issues',[]):
             code=x['cause']
@@ -327,7 +362,7 @@ def report(state):
             issue={'day':day,'seq':x['seq'],'term':x['term'],'city':x['city'],'reason':WHY[code],
                    'detail':'・'.join(info),'action':ACTIONS.get(code,'応答形式や接続設定を確認')}
             if x.get('provider_code') in QUERY_CODES:
-                issue['action'] = '同じ条件の再送を避け、次回の定期観測で確認'
+                issue['action'] = '時間を空けて再送の可否を確認'
             elif x.get('provider_flag') and code in ('empty', 'non_json'):
                 issue['reason'] = WHY['upstream'] + '（' + WHY[code] + '）'
                 issue['action'] = '取得元の障害番号と発生状況を確認'
@@ -340,20 +375,20 @@ def report(state):
             elif x.get('billing_signal') == 'billed_true':
                 issue['detail'] += '・課金対象'
             if day == today.get('day') and not x.get('recheck'):
-                if x['seq'] in pending:
-                    issue['action'] = '予備回で残枠と課金設定を再確認し、一度だけ再送'
-                    if not non_billable(x):
-                        issue['action'] = '非課金を確認できないため、時間を空けて残高を再照合'
-                elif type(trace.get('credits_before')) is int and type(trace.get('credits_after')) is int and trace['credits_after'] < trace['credits_before']:
-                    issue['action'] = '残高が減ったため再送を見送り。次回の定期観測で確認'
-                elif x.get('billing_signal') == 'billed_true':
+                if x.get('billing_signal') == 'billed_true':
                     issue['action'] = '課金対象のため、次回の定期観測で確認'
-                elif x.get('retry_after') and eligible(x):
-                    issue['action'] = '本日の再送枠を終了。次回の定期観測で確認'
                 elif x.get('billing_signal') == 'conflict':
                     issue['action'] = '課金記録の不一致により再送を停止'
                 elif x.get('balance_hold'):
-                    issue['action'] = '残高の変化を個別に確定できず再送を見送り'
+                    issue['action'] = '消費なしと判定できず再送を見送り'
+                elif today.get('credit_moved') and not today.get('credit_gap') and eligible(x):
+                    issue['action'] = '予定を超えて残高が減ったため再送を見送り'
+                elif x['seq'] in pending:
+                    issue['action'] = '予備回で無料枠と自動入金を確認後に再送'
+                    if not non_billable(x):
+                        issue['action'] = '非課金を確認できないため、予備回で残高を再照合'
+                elif x.get('retry_after') and eligible(x):
+                    issue['action'] = '再送を見送り。次回の定期観測で確認'
                 elif code in ('empty', 'non_json', 'network', 'timeout') and not non_billable(x):
                     issue['action'] = '非課金を確認できないため、次回の定期観測で確認'
                     if 'credits_before' not in trace:
@@ -376,6 +411,8 @@ def report(state):
                     issue['action'] += '・' + facts['provider_code']
                 elif facts.get('provider_flag'):
                     issue['action'] += '・エラー通知あり'
+                if day == today.get('day') and x['seq'] in pending:
+                    issue['action'] += '・予備回で残高を再照合'
             if type(x.get('retry_seq')) is int:
                 again = item.get('timings',{}).get(str(x['retry_seq']),{})
                 if re.fullmatch(r'\d\d:\d\d:\d\d', str(again.get('at',''))):

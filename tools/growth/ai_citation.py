@@ -1,0 +1,237 @@
+"""公式CLIのウェブ検索で地域の質問を確認する。画面の回答とは別の参考値。"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+import fcntl
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Lock
+from time import monotonic
+from urllib.parse import urlsplit
+
+if __name__ == '__main__':
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from knowledge import HISTORY
+import free_rank
+import regional_discovery
+from ai_review import launcher as ai_launch
+from aio_quality import BRAND
+from monitor_common import JST, atomic_write, read_json, write_json
+
+PROVIDERS = {'codex-cli': 'Codex（ウェブ検索）', 'claude-cli': 'Claude Code（ウェブ検索）'}
+SUFFIX = '最新の情報をウェブで調べ、根拠にしたページのURLを本文に付けてください。'
+HOSTS = ('senpai-lab.com', 'www.senpai-lab.com')
+URL = re.compile(r"""(?<![a-z0-9+.-])https?://[^\s<>"'\x60\[\]()「」、。（）】』]+""", re.I)
+PAGE = re.compile(r'/(?:[a-z0-9-]+/)*[a-z0-9-]*')
+REASONS = {
+    'pending': '次の実行で確認予定',
+    'interrupted': '回答の取得が終わっていない',
+    'blocked': '利用枠の確認で停止した',
+    'timeout': '時間内に回答が届かなかった',
+    'error': 'CLIの実行に失敗した',
+    'empty': '回答が空だった',
+    'no_search': 'ウェブ検索を行わなかった',
+}
+MAX_ATTEMPTS = 3
+RUN_SECONDS = 15 * 60
+QUESTION_SECONDS = 180
+
+
+def questions(day):
+    others = [place for place in regional_discovery.REGIONS if place != free_rank.FIRST]
+    _, prompts = regional_discovery.comparison_catalog()
+    return {row['id']: row['question'] + SUFFIX
+            for area in (free_rank.FIRST, others[day.weekday()])
+            for row in prompts if row['region'] == area and row['topic'] in free_rank.TOPICS}
+
+
+def classify(answer, found):
+    for link in URL.findall(answer):
+        try:
+            parts = urlsplit(link.rstrip('.,;：*'))
+            if parts.hostname not in HOSTS or parts.username is not None or (':' in parts.netloc and not parts.port):
+                continue
+        except ValueError:
+            continue
+        path = parts.path or '/'
+        result = {'outcome': 'cited', 'found': found}
+        if PAGE.fullmatch(path):
+            result['cited_path'] = path
+        return result
+    return {'outcome': 'named' if BRAND.search(URL.sub('', answer)) else 'absent', 'found': found}
+
+
+def codex_search(log):
+    """質問文や検索語の中のドメインは数えない。結果が見えないときは不明。"""
+    searched = completed = False
+    found = None
+    for line in log.splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        if event.get('type') == 'turn.failed':
+            raise ValueError('回答の取得に失敗')
+        if event.get('type') == 'turn.completed':
+            completed = True
+        item = event.get('item') or {}
+        if item.get('type') == 'web_search':
+            searched = True
+            for source in (item, item.get('action') or {}):
+                if not isinstance(source, dict):
+                    continue
+                for row in source.get('results') or []:
+                    if isinstance(row, dict) and isinstance(row.get('domain'), str) and row['domain']:
+                        found = found or row['domain'].lower() in HOSTS
+    return completed and not searched, found
+
+
+def ask(agent, question, timeout, execute):
+    with TemporaryDirectory() as folder:
+        work = Path(folder).resolve()
+        output = work / 'answer.txt'
+        if agent == 'codex':
+            command = ['codex', 'exec', '--ignore-user-config', '--sandbox', 'read-only', '--ephemeral',
+                       '--skip-git-repo-check', '--json', '-c', 'model_provider="openai"', '-c', 'approval_policy="never"',
+                       '-c', 'model_reasoning_effort="low"', '-c', 'web_search="live"', '--disable', 'shell_tool',
+                       '-o', str(output), '-']
+        else:
+            command = ['claude', '-p', '--output-format', 'json', '--no-session-persistence', '--setting-sources',
+                       'project', '--strict-mcp-config', '--disable-slash-commands', '--tools', 'WebSearch',
+                       '--allowedTools', 'WebSearch']
+        proc = execute(command, cwd=work, env=ai_launch.subscription_env(tmpdir=work), input=question,
+                       text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
+        if proc.returncode:
+            return {'reason': 'error'}
+        if agent == 'codex':
+            answer = output.read_text(encoding='utf-8') if output.is_file() else ''
+            no_search, found = codex_search(proc.stdout)
+        else:
+            data = json.loads(proc.stdout)
+            if data.get('is_error'):
+                return {'reason': 'error'}
+            answer = data.get('result')
+            usage = (data.get('usage') or {}).get('server_tool_use') or {}
+            requests = usage.get('web_search_requests')
+            no_search, found = type(requests) is int and requests == 0, None
+        if not isinstance(answer, str) or not answer.strip():
+            return {'reason': 'empty'}
+        if no_search:
+            return {'reason': 'no_search'}
+        return classify(answer, found)
+
+
+def collect(history, *, execute=None):
+    folder = Path(history) / 'ai-citation'
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    folder.chmod(0o700)
+    with (folder / 'run.lock').open('a') as lock:
+        (folder / 'run.lock').chmod(0o600)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return collect_locked(folder, execute or subprocess.run)
+
+
+def collect_locked(folder, execute):
+    deadline = monotonic() + RUN_SECONDS
+    today = datetime.now(JST).date()
+    day = today.isoformat()
+    path = folder / 'latest.json'
+    monthly = folder / f'{day[:7]}.jsonl'
+    # 壊れた記録を空とみなして、同じ質問を送り直さない。
+    state = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {'results': {}}
+    if state.get('day') != day:
+        state.update(day=day, attempts={})
+    attempts, results = state['attempts'], state['results']
+    jobs = []
+    for identifier, question in questions(today).items():
+        for provider in PROVIDERS:
+            key = f'{identifier}:{provider}'
+            trial = attempts.setdefault(key, {'count': 0, 'reason': 'pending'})
+            if trial['count'] < MAX_ATTEMPTS and results.get(key, {}).get('checked_on') != day:
+                jobs.append((key, question))
+
+    writing = Lock()
+    gates = {provider: Lock() for provider in PROVIDERS}
+    stopped = set()
+
+    def save():
+        state['updated_at'] = datetime.now(JST).isoformat(timespec='seconds')
+        write_json(path, state)
+
+    def check(job):
+        key, question = job
+        identifier, provider = key.split(':')
+        agent = provider.removesuffix('-cli')
+        # 同じAIの利用枠確認を重ねない。停止後はこの回の残りも保留する。
+        with gates[provider]:
+            start = monotonic()
+            # 利用枠の確認時間を残す。日付が変わったら翌日の質問は次回に回す。
+            if provider not in stopped:
+                if start >= deadline - 60 or datetime.now(JST).date() != today:
+                    return False
+                if ai_launch.gate(agent).get('ok') is not True:
+                    stopped.add(provider)
+            blocked = provider in stopped
+            with writing:
+                trial = attempts[key]
+                previous_reason = trial.get('reason')
+                # 利用枠で止めた分は送っていないため、上限に数えず次の予備回で確かめる。
+                # 起動後に中断しても、送った分は上限に含める。
+                trial['count'] += not blocked
+                trial['reason'] = 'blocked' if blocked else 'interrupted'
+                save()
+
+        if blocked:
+            result = {'reason': 'blocked'}
+        else:
+            try:
+                timeout = min(start + QUESTION_SECONDS, deadline) - monotonic()
+                result = ask(agent, question, timeout, execute) if timeout > 0 else {'reason': 'timeout'}
+            except subprocess.TimeoutExpired:
+                result = {'reason': 'timeout'}
+            except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError, RecursionError):
+                result = {'reason': 'error'}
+        with writing:
+            record = {'prompt_id': identifier, 'provider': provider, 'checked_on': day, **result}
+            if 'reason' in result:
+                trial['reason'] = result['reason']
+            else:
+                trial.pop('reason')
+                results[key] = record
+            save()
+            previous = monthly.read_text(encoding='utf-8') if monthly.exists() else ''
+            event = {**record, 'attempt': trial['count'], 'at': state['updated_at']}
+            atomic_write(monthly, previous + json.dumps(event, ensure_ascii=False) + '\n')
+        # 同じ未取得理由で回数だけ増えたときは、管理画面に送り直さない。
+        return 'reason' not in result or result['reason'] != previous_reason
+
+    # 予備回でも、まだ一度も送っていない質問を先に進める。
+    jobs.sort(key=lambda job: attempts[job[0]]['count'])
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        changes = list(pool.map(check, jobs))
+    remaining = sum('reason' in trial for trial in attempts.values())
+    if remaining:
+        print(f'AI引用（CLI参考値）は{remaining}件が未取得です。', flush=True)
+    return any(changes)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--run', action='store_true')
+    mode.add_argument('--status', action='store_true')
+    args = parser.parse_args()
+    if args.run:
+        collect(HISTORY)
+    state = read_json(HISTORY / 'ai-citation/latest.json', {})
+    trials = state.get('attempts', {})
+    remaining = sum('reason' in trial for trial in trials.values())
+    print(f'予定{len(trials)}件、取得{len(trials) - remaining}件、未取得{remaining}件。')
+
+
+if __name__ == '__main__':
+    main()

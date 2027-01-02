@@ -1,0 +1,228 @@
+"""公式CLIの代わりに、空の作業場所に回答と検索の記録を返す。"""
+from collections import Counter
+from datetime import datetime, timedelta
+import fcntl
+import io
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Barrier
+import unittest
+from unittest.mock import patch
+
+import ai_citation as ai
+from admin_analytics import citation_summary
+
+NOW = datetime(2027, 1, 2, 7, 30, tzinfo=ai.JST)
+
+
+class CitationTest(unittest.TestCase):
+    def setUp(self):
+        scratch = TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.history = Path(scratch.name)
+        self.folder = self.history / 'ai-citation'
+        self.latest = self.folder / 'latest.json'
+        self.gate = self.enterContext(patch.object(ai.ai_launch, 'gate', return_value={'ok': True}))
+        self.clock = self.enterContext(patch.object(ai, 'datetime', wraps=datetime))
+        self.clock.now.return_value = NOW
+        self.enterContext(patch.object(ai.subprocess, 'run', side_effect=AssertionError('実際のCLIは呼ばない')))
+        self.calls = []
+        self.prompts = ai.regional_discovery.comparison_catalog()[1]
+
+    def summary(self):
+        return citation_summary(self.history, self.prompts)
+
+    def reply(self, command, **options):
+        agent, work = command[0], options['cwd']
+        self.assertEqual(list(work.iterdir()), [])
+        self.assertEqual(options['env'], ai.ai_launch.subscription_env(tmpdir=work))
+        self.assertTrue(0 < options['timeout'] <= 180)
+        self.calls.append((agent, options['input'], work))
+        if agent == 'codex':
+            self.assertEqual(command[1:6], ['exec', '--ignore-user-config', '--sandbox', 'read-only', '--ephemeral'])
+            self.assertIn('web_search="live"', command)
+            self.assertEqual(command[-5:-2], ['--disable', 'shell_tool', '-o'])
+            self.assertEqual(command[-1], '-')
+            self.assertEqual(Path(command[-2]).parent, work)
+            Path(command[-2]).write_text('回答原文 https://other.invalid/ [根拠](https://senpai-lab.com/services/?secret#部分)')
+            item = {'type': 'web_search', 'query': '検索語の原文', 'results': [{'domain': 'other.invalid'}]}
+            log = json.dumps({'type': 'item.completed', 'item': item}, ensure_ascii=False) + '\n{"type":"turn.completed"}'
+        else:
+            self.assertEqual(command[0], 'claude')
+            self.assertIn('--no-session-persistence', command)
+            self.assertEqual(command[-4:], ['--tools', 'WebSearch', '--allowedTools', 'WebSearch'])
+            log = json.dumps({'result': '回答原文 SenpAI Lab', 'is_error': False})
+        return subprocess.CompletedProcess(command, 0, log)
+
+    def test_answers_use_exact_hosts_and_the_existing_brand(self):
+        self.assertEqual(ai.classify('（HTTPS://WWW.SENPAI-LAB.COM/services/workflows/?a#b）', True),
+                         {'outcome': 'cited', 'cited_path': '/services/workflows/', 'found': True})
+        self.assertEqual(ai.classify('https://senpai-lab.com。', None)['cited_path'], '/')
+        for value in ('https://senpai-lab.com.example/', 'https://example.org/?url=https://senpai-lab.com/',
+                      'https://not-senpai-lab.com/', 'https://senpai-lab.com@other.invalid/',
+                      'https://senpai-lab.com:fake.invalid/', 'https://blog.senpai-lab.com/',
+                      'https://example.org/senpai-lab/', 'https://[壊れたURL'):
+            self.assertEqual(ai.classify(value, True), {'outcome': 'absent', 'found': True}, value)
+        self.assertEqual(ai.classify('SenpAI – Lab https://other.invalid/', False), {'outcome': 'named', 'found': False})
+
+    def test_week_uses_each_region_and_the_same_registered_questions(self):
+        by_id = {row['id']: row for row in self.prompts}
+        areas = []
+        for offset in range(7):
+            questions = ai.questions(NOW.date() + timedelta(days=offset))
+            self.assertEqual(len(questions), 20)
+            regions = {by_id[key]['region'] for key in questions}
+            self.assertIn('明石', regions)
+            self.assertEqual(len(regions), 2)
+            areas.extend(regions - {'明石'})
+            for region in regions:
+                self.assertEqual([by_id[key]['topic'] for key in questions if by_id[key]['region'] == region],
+                                 list(ai.free_rank.TOPICS))
+            for identifier, question in questions.items():
+                self.assertEqual(question, by_id[identifier]['question'] + ai.SUFFIX)
+                self.assertNotRegex(question, ai.BRAND)
+                self.assertNotIn('senpai-lab.com', question)
+        self.assertCountEqual(areas, ai.regional_discovery.REGIONS[1:])
+
+    def test_fresh_sessions_private_summary_and_no_repeat(self):
+        self.assertTrue(ai.collect(self.history, execute=self.reply))
+        self.assertFalse(ai.collect(self.history, execute=self.reply))
+        self.assertEqual(self.gate.call_count, 40)
+        self.assertCountEqual([(agent, text) for agent, text, _ in self.calls],
+                              [(agent, text) for agent in ('claude', 'codex') for text in ai.questions(NOW.date()).values()])
+        self.assertEqual(len({work for _, _, work in self.calls}), 40)
+        self.assertFalse(any(work.exists() for _, _, work in self.calls))
+        auto = self.summary()
+        self.assertEqual((auto['target'], auto['done'], auto['issues']), (40, 40, []))
+        for row in auto['results']:
+            if row['provider'] == 'codex-cli':
+                self.assertEqual((row['outcome'], row['found'], row['cited_path']), ('cited', False, '/services/'))
+            else:
+                self.assertEqual((row['outcome'], row['found']), ('named', None))
+                self.assertNotIn('cited_path', row)
+        monthly = self.folder / '2027-01.jsonl'
+        self.assertEqual(len([json.loads(line) for line in monthly.read_text().splitlines()]), 40)
+        self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
+        for path in (self.latest, monthly):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertNotRegex(path.read_text(), '回答原文|検索語の原文|other.invalid|secret|部分|SenpAI|ウェブで調べ')
+        self.clock.now.return_value += timedelta(days=1)
+        self.assertTrue(ai.collect(self.history, execute=self.reply))
+        auto = self.summary()
+        self.assertEqual((auto['target'], auto['done']), (40, 40))
+        self.assertEqual(Counter(row['checked_on'] for row in auto['results']), {'2027-01-02': 20, '2027-01-03': 40})
+
+    def test_gate_stops_once_and_retry_only_asks_that_provider(self):
+        self.gate.side_effect = lambda agent: {'ok': agent == 'claude', 'reason': '内部情報'}
+        ai.collect(self.history, execute=self.reply)
+        self.assertEqual(sum(call.args == ('codex',) for call in self.gate.call_args_list), 1)
+        self.assertEqual([agent for agent, _, _ in self.calls], ['claude'] * 20)
+        self.assertEqual(self.summary()['issues'], [{'provider': 'codex-cli', 'reason': ai.REASONS['blocked'], 'count': 20}])
+        self.assertNotIn('内部情報', self.latest.read_text())
+        # 送っていない分は上限に数えず、何度止まっても枠が戻れば確認できる。
+        for _ in range(3):
+            self.assertFalse(ai.collect(self.history, execute=self.reply))
+        self.gate.side_effect = None
+        ai.collect(self.history, execute=self.reply)
+        self.assertEqual([agent for agent, _, _ in self.calls[20:]], ['codex'] * 20)
+        self.assertEqual(self.summary()['done'], 40)
+
+    def test_failures_do_not_become_absent_and_stop_at_three(self):
+        identifier, question = next(iter(ai.questions(NOW.date()).items()))
+        calls = Counter()
+
+        def fail(command, **options):
+            agent = command[0]
+            calls[agent] += 1
+            if agent == 'codex':
+                raise subprocess.TimeoutExpired(command, 180)
+            if calls[agent] == 1:
+                return subprocess.CompletedProcess(command, 1, '非公開')
+            return self.reply(command, **options)
+
+        with patch.object(ai, 'questions', return_value={identifier: question}):
+            for run in range(1, 5):
+                # 3回目は前回と同じ未取得理由だけ。試行は記録し、再同期はしない。
+                self.assertEqual(ai.collect(self.history, execute=fail), run <= 2)
+                self.assertEqual(calls['codex'], min(run, 3))
+                auto = self.summary()
+                self.assertEqual(len(auto['results']), int(run > 1))
+                self.assertEqual(auto['done'], int(run > 1))
+            self.assertEqual(calls, {'claude': 2, 'codex': 3})
+            self.assertEqual(auto['issues'], [{'provider': 'codex-cli', 'reason': ai.REASONS['timeout'], 'count': 1}])
+            self.clock.now.return_value += timedelta(days=1)
+            ai.collect(self.history, execute=self.reply)
+            self.assertEqual(self.summary()['done'], 2)
+
+    def test_empty_error_and_unused_search_are_not_observations(self):
+        for agent, log, reason in (
+            ('claude', '{"result":"   "}', 'empty'),
+            ('claude', '{"result":"回答","is_error":true}', 'error'),
+            ('claude', '{"result":"回答","usage":{"server_tool_use":{"web_search_requests":0}}}', 'no_search'),
+            ('codex', '{"type":"turn.completed"}', 'no_search'),
+        ):
+            def execute(command, **options):
+                if agent == 'codex':
+                    Path(command[-2]).write_text('回答')
+                return subprocess.CompletedProcess(command, 0, log)
+            with self.subTest(agent=agent, reason=reason):
+                self.assertEqual(ai.ask(agent, '質問', 180, execute), {'reason': reason})
+        self.assertEqual(ai.codex_search('{"item":{"type":"web_search","query":"senpai-lab.com"}}'), (False, None))
+        self.assertEqual(ai.codex_search('{"item":{"type":"web_search","action":{"results":[{"domain":"www.senpai-lab.com"}]}}}'),
+                         (False, True))
+
+    def test_deadline_leaves_unsent_questions_for_resume(self):
+        first = Barrier(3, timeout=5)
+        with patch.object(ai, 'monotonic', return_value=0) as clock:
+            def wait_for_three(command, **options):
+                first.wait()
+                clock.return_value = ai.RUN_SECONDS
+                return self.reply(command, **options)
+
+            ai.collect(self.history, execute=wait_for_three)
+        self.assertEqual(self.summary()['done'], 3)
+        self.assertEqual(sum(row['count'] for row in self.summary()['issues']), 37)
+        ai.collect(self.history, execute=self.reply)
+        self.assertEqual(self.summary()['done'], 40)
+        self.assertEqual(len(self.calls), 40)
+
+    def test_lock_and_status_never_start_an_agent(self):
+        self.folder.mkdir()
+        with (self.folder / 'run.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                ai.collect(self.history, execute=self.reply)
+        with patch.object(ai, 'HISTORY', self.history), patch('sys.argv', ['ai_citation', '--status']), \
+                patch('sys.stdout', new_callable=io.StringIO) as output:
+            ai.main()
+            self.assertEqual(output.getvalue(), '予定0件、取得0件、未取得0件。\n')
+        self.gate.assert_not_called()
+        self.assertFalse(self.latest.exists())
+
+    def test_manual_run_keeps_search_hits_separate_from_citations(self):
+        identifier, question = next(iter(ai.questions(NOW.date()).items()))
+
+        def reply(command, **options):
+            if command[0] == 'codex':
+                Path(command[-2]).write_text('別の候補 https://example.org/')
+                log = '{"item":{"type":"web_search","results":[{"domain":"senpai-lab.com"}]}}'
+            else:
+                log = '{"result":"別の候補","usage":{"server_tool_use":{"web_search_requests":1}}}'
+            return subprocess.CompletedProcess(command, 0, log)
+
+        with patch.object(ai, 'HISTORY', self.history), patch('sys.argv', ['ai_citation', '--run']), \
+                patch.object(ai, 'questions', return_value={identifier: question}), \
+                patch.object(ai.subprocess, 'run', side_effect=reply) as execute, \
+                patch('sys.stdout', new_callable=io.StringIO) as output:
+            ai.main()
+            ai.main()
+            self.assertEqual(output.getvalue(), '予定2件、取得2件、未取得0件。\n' * 2)
+            self.assertEqual(execute.call_count, 2)
+        self.assertEqual({row['provider']: (row['outcome'], row['found']) for row in self.summary()['results']},
+                         {'codex-cli': ('absent', True), 'claude-cli': ('absent', None)})
+
+
+if __name__ == '__main__':
+    unittest.main()

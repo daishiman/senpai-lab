@@ -49,7 +49,7 @@ test('Bright Dataの未接続・接続後の表示で重点語と追加枠を分
     rows:[], used:16,checked:16,quota:164,cap:5000,left:4984,message:'Bright Data'};
   const body = rankProgress({organic_check:report}).body;
   assert.match(body,/Bright Data[^]*本日の送信予定 164回[^]*4,984 \/ 5,000回[^]*毎朝優先[^]*追加枠/);
-  assert.match(body,/未送信分を先に[^]*15分以上[^]*非課金[^]*送信前後と予備回の残高[^]*当日1回[^]*判定がつかない場合は見送り[^]*再確認を含めて1日最大200回/);
+  assert.match(body,/未送信分を先に[^]*15秒以上[^]*最大2巡[^]*非課金[^]*開始時からの残高[^]*課金対象[^]*再送を見送り[^]*次の予備回[^]*自動入金[^]*再確認を含めて1日最大200回/);
   assert.doesNotMatch(body, /次回更新日|undefined|原則隔日/);
 });
 
