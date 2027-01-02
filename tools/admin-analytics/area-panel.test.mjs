@@ -201,6 +201,24 @@ test('優先語が重複していても要約・地域内訳と順位表の件�
   assert.equal(html.split(daily[0]).length - 1, 1);
 });
 
+test('Googleの概要は明石のAI引用だけに出し、手動記録や自動確認と分ける',()=>{
+  const input=new URLSearchParams({area:'明石'});
+  const manual={...check(0,'cited'),prompt_id:'明石-0'};
+  const auto={day,results:[{...manual,provider:'codex-cli'}]};
+  const review=regionalReview({prompts,auto},[manual]);
+  const data={...report,ai_overview:{[daily[0]]:'cited',[daily[1]]:'shown',[daily[2]]:'absent','明石 <例>':'unknown'}};
+  const html=areaPanel(data,input,review);
+  assert.match(html,/<details class="area-topics"><summary>GoogleのAIによる概要: 確認 3語・表示 2・自社の引用 1（2026-12-31）<\/summary>/);
+  assert.match(html,/概要に自社のリンクあり[^]*概要に自社のリンクなし[^]*概要の表示なし[^]*明石 &lt;例&gt;　判定できず/);
+  assert.match(words(html),/明石市 引用 1問 一部未判定 自動確認は1問中1問で引用/);
+  assert.doesNotMatch(areaPanel(data,params,review),/GoogleのAIによる概要/);
+  assert.doesNotMatch(areaPanel(data,input),/GoogleのAIによる概要/);
+  assert.match(areaPanel(report,input,review),/GoogleのAIによる概要: 次の取得で確認します/);
+  const held=areaPanel({...report,ai_overview:{[daily[0]]:'unknown',[daily[1]]:'不明な値'}},input,ai([]));
+  assert.match(held,/GoogleのAIによる概要: 判定できず/);
+  assert.doesNotMatch(held,/確認 0語|表示 0|自社の引用 0|不明な値/);
+});
+
 test('自動確認は参考値と分かる言葉で出し、手動の引用数には足さない',()=>{
   const auto=rows=>({day,results:rows.map(row=>({prompt_id:'兵庫-0',provider:'codex-cli',checked_on:day,found:null,...row}))});
   const view=(rows,checks)=>words(areaPanel(report,params,regionalReview({prompts,focus_topics:themes,auto:auto(rows)},checks)));

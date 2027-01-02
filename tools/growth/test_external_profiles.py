@@ -28,6 +28,7 @@ class ExternalProfilesTest(unittest.TestCase):
                  (LISTING, reply('講師：見本 太郎'), 'matched'),
                  (LISTING, reply('AIコンサルの見本氏を招いて'), 'matched'),
                  (LISTING, reply('別の人'), 'missing'),
+                 (LISTING, reply('  '), 'unconfirmed'),
                  (LISTING, reply('', 404), 'gone'),
                  (LISTING, reply('', 403), 'unconfirmed')]
         for row, get, status in cases:
@@ -43,6 +44,28 @@ class ExternalProfilesTest(unittest.TestCase):
         def forbidden(url, permitted):
             raise AssertionError('取得してはいけない')
         self.assertEqual(self.inspect(PROFILE, forbidden, lambda url: False)['status'], 'not_permitted')
+
+    def test_presence_is_separate_from_required_mentions(self):
+        item = self.inspect(PROFILE, reply('見本　太郎 https://senpai-lab.com/'))
+        self.assertEqual(item['status'], 'matched')
+        self.assertEqual(item['presence'], {'name': True, 'brand': False, 'link': False})
+        item = self.inspect(LISTING, reply('見本氏 ＳｅｎｐＡＩ Lab <A HREF="//SENPAI-LAB.COM/about/">紹介</A>'))
+        self.assertEqual(item['status'], 'matched')
+        self.assertEqual(item['presence'], {'name': False, 'brand': True, 'link': True})
+        self.assertEqual(e.problems({'items': [item]}), [])
+        for status in (403, 404, 503):
+            self.assertNotIn('presence', self.inspect(LISTING, reply('', status)))
+
+    def test_only_anchor_to_official_host_counts_as_link(self):
+        html = ('<link href="https://senpai-lab.com/"><a data-href="https://senpai-lab.com/">文字</a>'
+                '<a href="https://senpai-lab.com.example/">別サイト</a>'
+                '<a href="https://senpai-lab.com:invalid/">ポート不正</a>'
+                '<a href="https://example.org/?url=https://senpai-lab.com/">転送</a>'
+                '<script>const link = \'<a href="https://senpai-lab.com/">\'</script>'
+                '<a href="https://[">不正</a><a href="ftp://senpai-lab.com/">別の形式</a>')
+        self.assertFalse(self.inspect(LISTING, reply(html))['presence']['link'])
+        linked = html + '<a href="https://senpai-lab.com/?a=1&amp;b=2">公式</a>'
+        self.assertTrue(self.inspect(LISTING, reply(linked))['presence']['link'])
 
     def test_targets_are_the_links_published_on_the_official_site(self):
         name, rows = e.targets(ROOT)
@@ -64,7 +87,10 @@ class ExternalProfilesTest(unittest.TestCase):
             self.assertEqual(e.attention(history, ORIGIN, NOW.date()), [])
 
             name = e.targets(ROOT)[0]
-            run(lambda url, permitted: (url, 404 if 'harimap' in url else 200, {}, f'{name} senpai-lab.com'.encode()))
+            checked = run(lambda url, permitted: (url, 404 if 'harimap' in url else 200, {}, f'{name} senpai-lab.com'.encode()))
+            for item in checked['items']:
+                if item['status'] == 'matched':
+                    self.assertEqual(item['presence'], {'name': True, 'brand': False, 'link': False})
             found = e.attention(history, ORIGIN, NOW.date())
             self.assertEqual(len(found), 1)
             self.assertIn('はりまっぷ', found[0]['title'])

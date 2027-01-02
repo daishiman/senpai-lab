@@ -20,6 +20,7 @@ if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 
+import ai_overview
 import rank_health
 from operating_schedule import RETRY_TIMES
 import rank_notes as notes
@@ -159,8 +160,10 @@ def stagger_locations(requests):
     return order
 
 
-def payload(term, city, zone):
+def payload(term, city, zone, *, overview=False):
     query = urlencode({'q': term, 'hl': 'ja', 'gl': 'jp', 'uule': LOCATIONS[city], 'brd_mobile': 1})
+    if overview:
+        query += '&brd_ai_overview=2'
     return {'zone': zone, 'url': 'https://www.google.com/search?' + query,
             # 解決件数は広告等も含む全体枠の番号。自然検索の10件目は全体の10枠を超える場合がある。
             'format': 'raw', 'data_format': 'parsed_light', 'headers': {'x-unblock-resolve-links': 'all'}}
@@ -392,6 +395,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
         notices = 0
         previous_cluster = False
         originals = {(item['term'],item['city']):item for item in rechecks}
+        overview = ai_overview.Observation(state, day, TOPICS, available)
         for offset, (term, city) in enumerate(requests):
             original = originals.get((term, city))
             delay = minimum_wait
@@ -483,8 +487,9 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
                 return
             start = monotonic()
             note = problem = None
+            selected = not original and overview.includes(term, city)
             try:
-                result = fetch(SEARCH, key, payload(term, city, zone))
+                result = fetch(SEARCH, key, payload(term, city, zone, overview=selected))
                 links = extract(result, term)
             except (ValueError, KeyError, TypeError, AttributeError, OSError, HTTPException, URLError) as error:
                 problem = notes.describe(error)
@@ -513,6 +518,8 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
                 samples.append({'day': current['day'], 'position': position(links), 'depth': len(links)})
                 records[term] = {'day': current['day'], 'links': links, 'samples': samples[-30:]}
                 current['checked'] += 1
+            if selected:
+                overview.record(term, None if problem else result, ORIGIN, available)
 
             # 毎回の送信後に取得。待機がなければ次の送信前と共用する。
             current['status'] = 'blocked'
@@ -539,6 +546,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
             capture_credits(current, trace, total, available)
             if current.get('cap_changed'):
                 return
+            overview.check_balance(available)
             if problem and not problem.retryable:
                 current['step'] = 'query'
                 return
@@ -709,10 +717,12 @@ def summary(history):
                 pos = position(hits)
                 samples = record.get('samples', [{'day': record['day'], 'position': pos, 'depth': len(hits)}])
                 rows.append({'term': term, 'city': city, 'day': record['day'], 'position': pos, 'depth': len(hits),
+                             **({'device': record['device']} if 'device' in record else {}),
                              'page': hits[pos-1]['page'] if pos else '', 'results': hits, 'samples': samples})
         if today['status'] == 'paused' and not today.get('can_resume') and in_progress(path):
             today['status'] = 'running'
         plan['daily'] = focus_terms(today)
+        plan['ai_overview'] = ai_overview.summary(state, TOPICS)
         plan['related'] = [q for q in plan['related'] if q not in plan['daily']]
         message = MESSAGES[today['status']]
         if today.get('waits') and today.get('wait_seconds'):

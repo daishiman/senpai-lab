@@ -93,6 +93,18 @@ class MeasurementsTest(unittest.TestCase):
             refresh.side_effect = OSError('test failure')
             self.assertEqual(m.refresh_bing(self.history, self.private, ORIGIN, NOW, force=True), result)
 
+    def test_bing_resumes_interrupted_pages_but_respects_the_daily_limit(self):
+        pages = {'day': NOW.date().isoformat(), 'resume': '/a/', 'attempts': 2}
+        prior = {'api_connection': {'status': 'observed', 'checked_at': NOW.isoformat()}, 'url_info': pages}
+        with patch.object(m, 'load_bing_summary', return_value=prior), patch.object(m, 'refresh_bing_summary') as refresh:
+            m.refresh_bing(self.history, self.private, ORIGIN, NOW)
+            refresh.assert_called_once_with(self.history, self.private, ORIGIN, NOW)
+            pages['attempts'] = 60
+            self.assertEqual(m.refresh_bing(self.history, self.private, ORIGIN, NOW), prior)
+            self.assertEqual(refresh.call_count, 1)
+            m.refresh_bing(self.history, self.private, ORIGIN, NOW + timedelta(days=1))
+            self.assertEqual(refresh.call_count, 2)
+
     def test_search_refresh_only_when_configured_and_new_day_missing(self):
         config = self.private / 'analytics.json'
         self.assertEqual(m.refresh_search(ROOT, self.history, self.private, ORIGIN, NOW), 0)

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 import fcntl
 import hashlib
+from http.client import HTTPException
 import io
 import json
 import os
@@ -20,6 +21,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 from monitor_common import PRIVATE, write_json, atomic_write
+from bing_pages import refresh_pages
 
 ORIGIN = 'https://senpai-lab.com'
 API = 'https://ssl.bing.com/webmaster/api.svc/json/'
@@ -51,7 +53,7 @@ def locked(history):
 
 
 def empty_summary(origin):
-    return {'version': 1, 'origin': origin, 'collected_at': None,
+    return {'version': 1, 'origin': origin, 'collected_at': None, 'url_info': {},
             'api_connection': {'status': 'not_connected', 'detail': 'Bing公式APIの接続未確認'},
             'registration': {'status': 'not_connected', 'site_url': None, 'detail': '登録状態未確認', 'checked_at': None},
             'sitemap': {'status': 'not_connected', 'url': None, 'detail': 'Bingでの登録状態未確認', 'checked_at': None},
@@ -77,6 +79,8 @@ def load_summary(history, origin):
                 raise ValueError('集計形式不正')
             result[section].update(row[section])
         result['collected_at'] = row.get('collected_at')
+        if isinstance(row.get('url_info'), dict):
+            result['url_info'] = row['url_info']
         # 旧版は検索統計の失敗も接続失敗として保存していた。
         # 同一試行でサイト所有権とサイトマップ取得まで成立した記録だけを表示時に補正する。
         connection, registration, sitemap, search = (result[key] for key in ('api_connection', 'registration', 'sitemap', 'search'))
@@ -122,21 +126,34 @@ def credential(private):
     return ('key', key) if key else (None, None)
 
 
-def api_get(method, authorization, site_url=None, opener=official_open):
-    if method not in {'GetUserSites', 'GetFeeds', 'GetRankAndTrafficStats'}:
+def api_get(method, authorization, site_url=None, opener=official_open, *, url=None):
+    if method not in {'GetUserSites', 'GetFeeds', 'GetRankAndTrafficStats', 'GetUrlInfo'}:
         raise ValueError('読み取り専用APIだけを使用')
     kind, secret = authorization
     params = {'siteUrl': site_url} if site_url else {}
+    if method == 'GetUrlInfo':
+        if site_url not in (ORIGIN, ORIGIN + '/') or not isinstance(url, str) or not url.startswith(ORIGIN + '/'):
+            raise ValueError('自社のページを指定してください')
+        params['url'] = url
     headers = {'Accept': 'application/json'}
     if kind == 'bearer':
         headers['Authorization'] = 'Bearer ' + secret
     else:
         params['apikey'] = secret
-    request = Request(API + method + ('?' + urlencode(params) if params else ''), headers=headers)
     # 公式APIのGETのみ。資格情報を含む例外文・リクエストURLは呼出先へ返さない。
-    with opener(request, timeout=20) as response:
-        result = json.load(response)
+    try:
+        request = Request(API + method + ('?' + urlencode(params) if params else ''), headers=headers)
+        with opener(request, timeout=20) as response:
+            result = json.load(response)
+    except HTTPError as error:
+        raise HTTPError('', error.code, '公式APIの取得に失敗', {}, None) from None
+    except (HTTPException, OSError, ValueError):
+        raise ValueError('公式APIの取得に失敗') from None
     rows = result.get('d') if isinstance(result, dict) else None
+    if method == 'GetUrlInfo':
+        if not isinstance(rows, dict):
+            raise ValueError('ページの応答形式を確認できません')
+        return rows
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError('公式APIの応答形式を確認できません')
     return rows
@@ -174,7 +191,7 @@ def traffic_summary(rows, checked_at):
 
 
 def refresh(history, private, origin, now=None, opener=official_open):
-    """公式APIに接続していればサイト・サイトマップ・合算検索統計を読み取る。"""
+    """公式APIに接続していればサイト・サイトマップ・合算検索統計・ページの発見状況を読み取る。"""
     if origin != ORIGIN:
         raise ValueError('自社サイトのオリジンだけを取得できます')
     with locked(history):
@@ -185,29 +202,34 @@ def refresh_locked(history, private, origin, now, opener):
     now = now or datetime.now(timezone.utc)
     at = now.isoformat()
     record = load_summary(history, origin)
+
+    def finish(get_info=None):
+        record['url_info'] = refresh_pages(record['url_info'], origin, now, api_day, get_info)
+        return save_result(history, record, now)
+
     try:
         credentials = credential(private)
         if not credentials[0]:
             record['api_connection'] = {'status': 'not_connected', 'detail': 'Bing公式APIの認証が未設定', 'checked_at': at}
-            return save_result(history, record, now)
+            return finish()
         sites = api_get('GetUserSites', credentials, opener=opener)
         own = [row for row in sites if row.get('Url') in (origin, origin + '/')]
         record['api_connection'] = {'status': 'observed', 'detail': 'Bing公式APIに接続', 'checked_at': at}
         if len(own) > 1:
             record['registration'] = {'status': 'error', 'site_url': None,
                                       'detail': '同じサイトの登録が複数あります', 'checked_at': at}
-            return save_result(history, record, now)
+            return finish()
         if not own or own[0].get('IsVerified') is not True:
             state = 'unverified' if own else 'not_registered'
             record['registration'] = {'status': state, 'site_url': own[0]['Url'] if own else None,
                                       'detail': '対象サイトの認証を確認できない', 'checked_at': at}
-            return save_result(history, record, now)
+            return finish()
         site_url = own[0]['Url']
         record['registration'] = {'status': 'verified', 'site_url': site_url, 'detail': '自社サイトの所有権確認済み', 'checked_at': at}
     except (HTTPError, URLError, OSError, TypeError, ValueError, OverflowError, KeyError) as error:
         detail = f'HTTP {error.code}' if isinstance(error, HTTPError) else '公式取得または応答確認に失敗'
         record['api_connection'] = {'status': 'error', 'detail': detail, 'checked_at': at}
-        return save_result(history, record, now)
+        return finish()
     try:
         feeds = api_get('GetFeeds', credentials, site_url, opener)
         sitemap = next((row for row in feeds if row.get('Url') == origin + '/sitemap.xml'), None)
@@ -221,7 +243,7 @@ def refresh_locked(history, private, origin, now, opener):
     except (HTTPError, URLError, OSError, TypeError, ValueError, OverflowError, KeyError):
         record['search'] = {**empty_summary(origin)['search'], 'status': 'error', 'checked_at': at,
                             'detail': '検索統計の公式取得または応答確認に失敗'}
-    return save_result(history, record, now)
+    return finish(lambda url: api_get('GetUrlInfo', credentials, site_url, opener, url=url))
 
 
 def import_ai_csv(history, origin, kind, source, start, end, label_column, citation_column, now=None):

@@ -3,9 +3,9 @@ import PhraseText from './PhraseText.astro'
 import { onlineConsultation, otherVisitAreas, workplaceVisit } from '../lib/site-data'
 
 // 対面で相談できる地域とオンライン相談。地名は site.json の serviceAreas だけで管理する。
-const areas = [
-  { ...workplaceVisit, notes: [workplaceVisit.description, otherVisitAreas] },
-  { ...onlineConsultation, notes: [onlineConsultation.description] },
+const areas: (typeof onlineConsultation & { note?: string })[] = [
+  { ...workplaceVisit, note: otherVisitAreas },
+  onlineConsultation,
 ]
 ---
 
@@ -15,7 +15,7 @@ const areas = [
       <section aria-label={area.title}>
         <h3>{area.title}</h3>
         <ul class="area-places" role="list" aria-label={`${area.title}の対象地域`}>{area.places.map(place => <li>{place.name}</li>)}</ul>
-        {area.notes.map(text => <p><PhraseText {text} /></p>)}
+        {area.note && <p><PhraseText text={area.note} /></p>}
       </section>
     ))}
   </div>

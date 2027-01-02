@@ -1,4 +1,5 @@
 ---
+import CaseBrief from '../../components/CaseBrief.astro'
 import SiteLink from '../../components/SiteLink.astro'
 import ServiceConsultation from '../../components/ServiceConsultation.astro'
 import Base from '../../layouts/Base.astro'
@@ -26,7 +27,7 @@ const casesFor = (slug: string) => works.flatMap(work => {
   if (work.group !== 'practice' || !work.featuredCase || !work.services.includes(slug)) return []
   return [{
     href: workPath(work), title: work.title, label: caseLabels[work.practiceKind],
-    summary: sentenceSegments(work.description ?? work.details?.context ?? '')[0],
+    brief: work.brief, summary: sentenceSegments(work.description ?? work.details?.context ?? '')[0],
   }]
 })
 const outline = [
@@ -78,7 +79,7 @@ const entity = {
         <h2 id="service-difference">AI業務自動化支援とAI導入・業務改善支援の違い</h2>
         <ServiceComparison compact />
         <SiteLink class="text-link" href="/ai-cost/">AIで短縮できる時間と費用を試算する <span aria-hidden="true">→</span></SiteLink>
-        <p class="service-reading"><PhraseText text="今ある機能で自動化できる場合は、AI導入・業務改善支援の範囲です。開発が必要か分からないときは、初回無料相談で「日報を出したら上司に知らせたい」など、やりたいことを一つお聞かせください。" /></p>
+        <p class="service-reading"><PhraseText text="今ある機能で自動化できる場合は、AI導入・業務改善支援の範囲です。迷うときは、初回無料相談で、やりたいことを一つお聞かせください。" /></p>
         <div class="link-row comparison-links">
           <SiteLink class="text-link" href={articlePath('ai-business-efficiency-examples')}>AI業務効率化・自動化の具体例 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           <SiteLink class="text-link" href={articlePath('find-the-first-task')}>AI導入をどの仕事から依頼するか <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
@@ -110,7 +111,7 @@ const entity = {
               {casesFor(service.slug).map(item => <li>
                 <span class="case-label">{item.label}</span>
                 <SiteLink class="text-link" href={item.href}><PhraseText text={item.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-                <p><PhraseText text={item.summary} /></p>
+                {item.brief ? <CaseBrief rows={item.brief} /> : <p><PhraseText text={item.summary} /></p>}
               </li>)}
             </ul>
           </div>
@@ -120,14 +121,14 @@ const entity = {
         <h2 id="hyogo">仕事別の相談例</h2>
         <p><PhraseText text="何度も確認や書き直しが発生する仕事を一つ教えてください。初回は、普段の手順を口頭で説明いただけます。" /></p>
         <ul class="task-examples">
-          {[
-            ['議事録を早く作りたい', '今お使いのAIに、会議メモから決定事項・担当者・期限を抜き出すよう指示します。担当者が元のメモと照らし合わせて共有します。', 'ai-adoption'],
-            ['注文の転記を減らしたい', '注文メールから品名と数量を読み取り、担当者の確認後に自社の台帳へ登録する機能を開発します。', 'workflows'],
-            ['返信の基準をそろえたい', '研修で、同じ問い合わせへの返信を社員がそれぞれAIで下書きします。文面を見比べ、送信前に何を確認するかを決めます。', 'training'],
-            ['見積もりを早く出したい', '新旧の依頼文をAIで比較し、変更点を探す時間を減らします。担当者が図面と照らして材質や数量を確かめてから、金額を決めます。', 'ai-adoption'],
-          ].map(([label, example, slug]) => <li>
+          {([
+            ['議事録を早く作りたい', [['AI', '会議メモから決定事項・担当者・期限を抜き出す'], ['担当者', '元のメモと照らし合わせて共有する']], 'ai-adoption'],
+            ['注文の転記を減らしたい', [['AI', '注文メールから品名と数量を読み取る'], ['担当者', '読み取った内容を確認する'], ['自動', '自社の台帳へ登録する']], 'workflows'],
+            ['返信の基準をそろえたい', [['研修', '同じ問い合わせへの返信を、それぞれAIで下書き'], ['見直し', '文面を見比べ、送信前に確認することを決める']], 'training'],
+            ['見積もりを早く出したい', [['AI', '新旧の依頼文を比べ、変更点を探す'], ['担当者', '図面と照らして材質・数量を確かめ、金額を決める']], 'ai-adoption'],
+          ] as [string, [string, string][], string][]).map(([label, steps, slug]) => <li>
             <h3><PhraseText text={label} /></h3>
-            <p><PhraseText text={example} /></p>
+            <CaseBrief rows={steps} />
             <SiteLink class="text-link" href={servicePath(slug)}>{servicesInDisplayOrder.find(item => item.slug === slug)?.title}を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           </li>)}
         </ul>

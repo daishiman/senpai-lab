@@ -1615,6 +1615,9 @@ class ImprovementFlowTest(unittest.TestCase):
 
     def test_effect_measurement_keeps_the_same_recommendation_id(self):
         """T15: 提案・判断・変更・効果測定を同じ施策IDで追える。"""
+        # 自社の検索停止と手動変更が前後28日に入らない時期に、低下時の見直しを確かめる。
+        self.end = date(2027, 2, 10)
+        self.status_file = self.history / 'improvements' / self.end.isoformat() / 'status.json'
         self.enabled()
         self.shared_fixture()
         self.analysis['opportunities'] = [self.candidate]
@@ -1639,6 +1642,34 @@ class ImprovementFlowTest(unittest.TestCase):
         tracked = next(item for item in saved['improvements'] if item['period_end'] == self.end.isoformat())
         self.assertEqual((tracked['recommendation_id'], tracked['effect']['recommendation_id']),
                          (record['recommendation_id'], record['recommendation_id']))
+
+    def test_reference_only_effect_does_not_recommend_reverting(self):
+        self.enabled()
+        self.shared_fixture()
+        self.improve_round()
+        self.published()
+        later = self.end + timedelta(days=31)
+        self.compared(later, baseline_rate=0.06, observed_rate=0.005, difference=-0.055)
+        self.analysis['opportunities'] = []
+        self.signals = []
+        self.improve(later)
+        effect = json.loads((self.history / 'effects' / self.end.isoformat() / f'{later}.json').read_text())
+        self.assertIn('自社の検索を止める前を含むため参考', effect['reference'])
+        self.assertFalse(any(row['id'] == f'revisit-{self.end}' for row in self.dashboard(later)))
+
+    def test_manual_edit_after_publication_keeps_the_comparison_as_reference(self):
+        self.enabled()
+        self.improve_round()
+        self.published()
+        later = self.end + timedelta(days=31)
+        self.compared(later, baseline_rate=.06, observed_rate=.01, difference=-.05)
+        self.analysis['opportunities'] = []
+        (self.root / 'site/src/data/search-intents.json').write_text(json.dumps({
+            'manualPageUpdates': [{'path': self.path, 'date': '2026-12-17', 'fields': ['body']}]}))
+        with patch('improve.published_change', return_value=False):
+            self.improve(later, prepare_only=True)
+        effect = json.loads((self.history / 'effects' / self.end.isoformat() / f'{later}.json').read_text())
+        self.assertIn('ほかの変更と重なるため参考', effect['reference'])
 
     def test_recorded_change_fields_reach_the_dashboard_records(self):
         """T15: improve.run が保存した変更前・記録日時・基準・変更日・前後の比較を、管理画面の改善記録へ渡す。"""

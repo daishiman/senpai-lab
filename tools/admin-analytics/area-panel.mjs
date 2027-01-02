@@ -1,7 +1,8 @@
 import { escape } from './charts.mjs';
 import { searchObservations, searchThemes, rank } from './rank-observations.mjs';
 import { autoChecks, autoProviders, citationCounts, providers, outcomes } from './regional-checks.mjs';
-import { places, regions } from './hyogo-areas.mjs';
+import { focus, places, regions } from './hyogo-areas.mjs';
+import { aiOverview } from './ai-overview.mjs';
 
 function verdict(entries, names) {
   const { known, cited } = citationCounts(entries);
@@ -103,6 +104,7 @@ export function areaPanel(report, params, ai=null, searchGroups) {
     <h3>${title}</h3><p class="muted">${note}</p>
     <nav aria-label="重点地域を選択">${labels.join('')}</nav>
     <div class="area-spot"><strong>${name}</strong>${otherLink}</div>
+    ${ai && name === focus ? aiOverview(report) : ''}
     ${summary ? `<p>${ai ? '' : '検索地点別　'}${summary}</p>` : ''}
     <details class="area-topics"${!ai || params.has('area')?' open':''}><summary>${name}の${selection}${topics.length}テーマを確認</summary>
       <table aria-label="${name}の${ai ? title : '自社サイトのGoogle検索順位'}"><thead><tr><th scope="col">テーマ</th>${headings.map(t=>'<th scope="col">'+escape(t)+'</th>').join('')}</tr></thead>

@@ -140,7 +140,7 @@ def review_external_sources(root, history, origin, now, slot, config):
     except PUBLICATION_ERRORS as error:
         print(f'本人のプロフィールと第三者の掲載: 照合できず、次の回に続けます（{type(error).__name__}）', file=sys.stderr, flush=True)
     # 同じ公開ページを、下の照合で使い回す。
-    pages = cache(lambda: publication_pages(origin))
+    pages = cache(lambda: publication_pages(origin, history, now))
     try:
         # タグ・見出し・構造化データの比較はAIを使わないため、利用枠がない回でも続ける。
         found = ranking_pages.review(history, origin, now, pages())
@@ -233,9 +233,10 @@ def collect_publications(history, private, now):
     return snapshot
 
 
-def publication_pages(origin):
+def publication_pages(origin, history=None, now=None):
+    import page_changes
     import site_consistency
-    pages = site_consistency.capture(origin)
+    pages = page_changes.capture(history, origin, now) if history is not None else site_consistency.capture(origin)
     result = {}
     for path, page in pages.items():
         faq = []

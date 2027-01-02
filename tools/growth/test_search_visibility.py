@@ -33,6 +33,17 @@ class SearchVisibilityTest(unittest.TestCase):
         self.open = opener.return_value.open
         self.open.side_effect = OSError('offline')
 
+    def test_profile_checks_include_old_records_without_adding_problems(self):
+        presence = {'name': True, 'brand': False, 'link': False}
+        row = {'label': '掲載先', 'url': 'https://media.example/', 'status': 'matched'}
+        old = {**row, 'url': 'https://other.example/', 'detail': '以前の結果'}
+        put(self.history / 'external-profiles' / f'{TODAY}.json', {
+            'origin': ORIGIN, 'date': TODAY.isoformat(), 'items': [{**row, 'presence': presence}, old]})
+        result = visibility.summary(self.history, ORIGIN, TODAY)
+        self.assertEqual(result['external_profiles'], [])
+        self.assertEqual(result['profile_checks']['items'], [
+            {**row, 'presence': presence}, {**row, 'url': old['url'], 'presence': None}])
+
     def test_direct_responses_check_missing_path_and_aliases_without_following(self):
         def redirect(code, location):
             return HTTPError(ORIGIN, code, '', {'Location': location}, None)

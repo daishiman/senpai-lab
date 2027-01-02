@@ -1,4 +1,5 @@
 import { rank, searchObservations } from './rank-observations.mjs';
+import { rankDropSummary } from './rank-drops.mjs';
 import { cities, focus, county } from './hyogo-areas.mjs';
 import { dataTable, escape, number } from './charts.mjs';
 import { block, fold } from './discovery-summary.mjs';
@@ -118,6 +119,6 @@ export function rankProgress(scope, observations = searchObservations(scope?.org
   const usage = Number.isInteger(report.used)
     ? `<p>送信済み ${number(report.used)}回${report.rechecks ? '（うち再確認 ' + number(report.rechecks) + '回、解消 ' + number(report.recovered?.length ?? 0) + '件）' : ''}　判定できた条件 ${number(report.checked)}件　順位の判定保留 ${number(report.unconfirmed ?? (report.used - report.checked))}件　未送信 ${number(Math.max(0, report.quota - report.used))}回</p>` : '';
   const details = report.rows.map(detail).join('');
-  return block('organic-check', '他社と自社の自然検索の順位', notice + quote + usage + diagnosis(report.health) + coverage(observations.groups) + issueList(report) + plan + reviewList(report) + comparison(report, observations) +
+  return block('organic-check', '他社と自社の自然検索の順位', rankDropSummary(report.drops) + notice + quote + usage + diagnosis(report.health) + coverage(observations.groups) + issueList(report) + plan + reviewList(report) + comparison(report, observations) +
     (details ? '<h4>自社の順位の推移と上位サイト</h4><p class="muted">Googleの自然検索を上位10件まで記録します。</p>' + `<details class="more"><summary>地点別の履歴と掲載順を開く</summary>${details}</details>` : ''));
 }

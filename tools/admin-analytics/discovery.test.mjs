@@ -185,6 +185,69 @@ test('C3: Bingは検索実績だけの失敗と接続失敗を別の状態とし
   assert.doesNotMatch(body, /接続は確認済みです/);
 });
 
+test('Bingの4つの件数を先に示し、今回と前回の結果は閉じた一覧で分ける', () => {
+  const input = full();
+  const section = () => part(main(page(input, 'search')), 'bing-webmaster');
+  assert.match(section(), /公開ページの発見状況は未取得/);
+  const report = input.insights.aio.bing_webmaster.url_info = {
+    day: '2027-01-02', checked_on: '2027-01-02', sitemap_current: true,
+    counts: { crawled: 1, discovered: 1, unseen: 1, unavailable: 1 },
+    pages: {
+      '/': { status: 'crawled', last: { day: '2027-01-02', discovered: '2026-04-03', crawled: '2026-11-17' } },
+      '/a/': { status: 'discovered', last: { day: '2027-01-02', discovered: '2027-01-01' } },
+      '/b/': { status: 'unseen', last: { day: '2027-01-02' } },
+      '/<img>/': { status: 'unavailable', last: { day: '2026-12-31', status: 'unseen' } },
+    },
+  };
+  const body = section(), first = closedRemoved(body);
+  assert.match(first, /公開ページ 4件・最終確認日 2027-01-02/);
+  for (const label of ['見つけて読みに来た', '見つけたが、まだ読みに来ていない', 'まだ見つかっていない', '取得できず']) {
+    assert.ok(first.includes(label + '</th><td class="num">1</td>'));
+  }
+  assert.doesNotMatch(first, /2026-11-17|2026-12-31|\/b\//);
+  assert.match(body, /<details class="more"><summary>ページごとの確認結果を見る[^]*2026-04-03[^]*2026-11-17/);
+  assert.match(body, /&lt;img&gt;[^]*取得できず[^]*2026-12-31[^]*まだ見つかっていない/);
+  assert.doesNotMatch(body, /<img>|登録済み/);
+  report.sitemap_current = false;
+  report.checked_on = null;
+  report.pages['/<img>/'].last = null;
+  assert.match(section(), /前回のサイトマップ 4件・最終確認日 未確認/);
+});
+
+test('AI Performanceの次回は日本の日付で7日後。集計がなくても確認日を示し、期限から本人の操作に出す', t => {
+  const input = full();
+  const report = input.insights.aio.bing_webmaster.ai_performance = { status: 'unavailable', citations: null };
+  const section = () => part(main(page(input, 'aio')), 'bing-ai');
+  assert.match(section(), /最終確認日 未確認・次回 未定/);
+  report.checked_at = '2026-12-25T16:00:00Z';
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-01T14:59:59Z') });
+  assert.match(section(), /最終確認日 2026-12-26・次回 2027-01-02/);
+  assert.match(section(), /AI引用数<\/th><td class="num">—/);
+  assert.doesNotMatch(main(page(input, 'overview')) + section(), /公式画面での確認が必要/);
+  t.mock.timers.tick(1000);
+  assert.match(main(page(input, 'overview')), /本人の操作[^]*view=aio#bing-ai[^]*公式画面での確認が必要/);
+  t.mock.timers.tick(86400000);
+  assert.match(section(), /本人の作業[^]*公式画面での確認が必要/);
+  assert.match(part(main(page(input, 'aio')), 'aio-summary'), /公式画面での確認が必要/);
+  report.status = 'observed';
+  report.citations = 0;
+  report.checked_at = '2027-01-03T10:00:00+09:00';
+  assert.match(section(), /AI引用数 0/);
+  assert.doesNotMatch(section(), /公式画面での確認が必要/);
+});
+
+test('掲載先ごとに氏名・屋号・リンクを分け、以前の記録と未取得は未確認にする', () => {
+  const input = full();
+  const row = { label: '掲載例', status: 'matched', url: 'https://media.example/' };
+  input.insights.aio.visibility.profile_checks = {date:'2026-12-23', items:[
+    {...row, presence:{name:true, brand:false, link:false}}, row, {...row, status:'unconfirmed'},
+  ]};
+  const body = part(main(page(input, 'search')), 'external-profiles');
+  assert.match(body, /確認済み[\s\S]*氏名">あり[\s\S]*屋号">なし[\s\S]*公式サイトへのリンク">なし/);
+  assert.equal(body.match(/>未確認</g).length, 7);
+  assert.match(body, /href="https:\/\/media\.example\/"/);
+});
+
 test('C5: 統合改善の取得日ゼロの指標は「—」で示し、実測の0は0のまま残す', () => {
   const input = full();
   const ga4 = input.insights.aio.cycle.improvement.metrics.ga4;

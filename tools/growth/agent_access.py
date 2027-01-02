@@ -51,19 +51,25 @@ def inspect(origin, day, fetcher=fetch, *, retry_articles=()):
     # robots_issues は全UA共通の規則1組・公開許可・管理とAPIの除外を要求する。
     # ここでは配信後のHTMLの検索制限も検査する。実在のエージェントのUAは名乗らない。
     selected = articles[day.toordinal() % len(articles)]
-    # 毎日の標本は継続し、直前の異常記事だけを復旧まで追加でたどる。
-    sample = ['/', '/services/workflows/', selected]
-    outstanding = {path for path in retry_articles if isinstance(path, str)}
-    sample.extend(sorted(outstanding.intersection(articles) - set(sample)))
+    # 以前の記録と同じキーで、記事以外の異常も復旧まで追う。
+    outstanding = {path for path in retry_articles if isinstance(path, str) and path.startswith('/')
+                   and '?' not in path and '#' not in path}
+    services = sorted((path for path in routes if path.startswith('/services/')),
+                      key=lambda path: (path not in outstanding, path))
+    sample = ['/', *services[:10], selected]
+    sample.extend(sorted(outstanding.intersection(routes).difference(sample, services)))
     # 消えたURLは再取得せず、復旧か廃止を確認するまで記録を残す。
-    retry = sorted(path for path in outstanding.difference(articles)
-                   if path.startswith('/articles/') and '?' not in path and '#' not in path)
+    retry = sorted(outstanding.difference(sample))
     for path in retry:
-        issues.append(f'{path} 前回の異常記事がサイトマップにありません。復旧か廃止を確認してください')
+        if path in routes:
+            issues.append(f'{path} サービスの確認が上限に達したため、次回に再確認します')
+        else:
+            issues.append(f'{path} 前回異常があったページがサイトマップにありません。復旧か廃止を確認してください')
     for path in sample:
         count = len(issues) + len(unavailable)
         if path not in routes:
             issues.append(f'{path} サイトマップ未掲載')
+            retry.append(path)
             continue
         content = get(path, 'text/html')
         page = None
@@ -82,7 +88,7 @@ def inspect(origin, day, fetcher=fetch, *, retry_articles=()):
             for name, value in page.crawler_robots:
                 if BLOCKED_ROBOTS.search(value):
                     issues.append(f'{path} {name}の掲載・抜粋の制限あり')
-        if len(issues) + len(unavailable) > count and path in articles:
+        if len(issues) + len(unavailable) > count:
             retry.append(path)
     return {'unavailable': bool(unavailable), 'retry_articles': retry, 'routes': len(routes),
             'samples': sample, 'issues': issues + unavailable, 'agents': ['Googlebot', *SEARCH_CRAWLERS.values()]}

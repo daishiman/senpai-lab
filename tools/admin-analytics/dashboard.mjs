@@ -1,6 +1,9 @@
 import { renderEstimates, estimateStyles } from '../../site/scripts/estimate-history.mjs';
 import { actionEvidence } from './action-evidence.mjs';
+import { aiCheck, bingPages } from './bing-status.mjs';
+import { externalProfiles } from './external-profiles.mjs';
 import { renderHourlyTraffic } from './hourly-traffic.mjs';
+import { queryImpressions, renderPageChanges } from './page-changes.mjs';
 import { renderImprovementRecords } from './improvement-records.mjs';
 import { findReview, renderReviewControl, renderReviews, reviewBadge, reviewKey, reviewStyles } from './review-panel.mjs';
 import { renderContentJourney } from './content-journey.mjs';
@@ -22,6 +25,7 @@ import { visitorSummary, visitorDetails, snsReaction, visitorStyles } from './vi
 import { groundingAreas, regionComparison, regionalAnswers, regionalStyles, regionalReview } from './regional-discovery.mjs';
 import { areaPanel, areaStyles } from './area-panel.mjs';
 import { rankProgress } from './rank-progress.mjs';
+import { rankDropAction } from './rank-drops.mjs';
 import { searchObservations } from './rank-observations.mjs';
 import { hyogoMarket } from './hyogo-market.mjs';
 import { tableSortHash, tableSortScript, tableSortStyles } from './table-sort.mjs';
@@ -215,7 +219,7 @@ function keywordReport(scope, catalog, routes) {
   return section;
 }
 
-function querySearch(scope, catalog, insights) {
+function querySearch(scope, catalog, insights, overall) {
   checkScope(scope);
   const compare = complete(scope);
   const actions = new Map(list(insights?.recommendations).map(row => [row.id, row]));
@@ -257,7 +261,7 @@ function querySearch(scope, catalog, insights) {
   } else if (ideas.length) {
     next = `<h4>回答を見直す候補</h4><ul class="fact-points">${ideas.join('')}</ul><p class="muted">表示回数が多く、クリック率が低い語句を抽出しています。検索意図と公開済みの根拠を確かめ、変更後に同じ語句とページを比較します。</p>`;
   }
-  const section = block('search-queries', '検索語と訪問先', `${period(scope)}${next}<h4>Google検索で使われた語句</h4>
+  const section = block('search-queries', '検索語と訪問先', `${period(scope)}${queryImpressions(overall, scope)}${next}<h4>Google検索で使われた語句</h4>
     ${table(rows.slice(0, 50))}${rows.length > 50 ? fold(`ほかの検索語と訪問先 ${number(rows.length - 50)}件`, table(rows.slice(50))) : ''}
     <p class="muted">Search Consoleで取得した検索語とページの組み合わせ ${number(rows.length)}件。匿名化された語句と取得上限外の行を含みません。前期比は両期間に共通する語句のみ。相談語と完全に一致した検索語で、想定と実際の訪問先を比べます。サイト内の質問検索の入力内容は収集しません。</p>`);
   section.guide = scope.missing.length >= 7 ? 'Search Consoleの検索語は取得待ちです'
@@ -426,6 +430,7 @@ function publicationDate(row) {
 
 function effectSummary(row) {
   const effect = object(row.effect) ? row.effect : null;
+  if (effect?.reference) return effect.reference;
   if (effect && finite(effect.difference)) return `${publicationDate(row) ? '' : '参考（公開確認待ち）・'}クリック率 ${rate(effect.baseline_rate)} → ${rate(effect.observed_rate)}（${points(effect.difference)}）・${effect.observation_end ?? '—'}まで`;
   if (effect?.status === 'unmeasurable') return `測定不能：${effect.reason ?? '比べられる記録が足りません'}`;
   if (effect) return `${effect.scope === 'aio' ? `${reobserved(effect)}（${effect.observation_end ?? '日付不明'}）・${citation(effect.observation)}` : '測定値は記録なし'}`;
@@ -517,14 +522,17 @@ function weeklySummary(ai) {
     : `<p class="ai-pending">${badge('neutral', '週次の補足分析')}${escape(ai.detail || '週次のAI分析待ち')}</p>`;
 }
 
-function actions(recs, ai, notes, records = new Map(), review = () => '', operatorRecords = new Map()) {
+function actions(recs, ai, notes, records = new Map(), review = () => '', operatorRecords = new Map(), drops) {
+  const drop = rankDropAction(drops, recs);
   let active = 0;
   const cards = recs.map((rec, index) => {
-    const control = review(rec);
-    const waiting = object(rec.waiting);
+    const followup = drop?.match === rec ? drop.html : '';
+    const control = review(rec) + followup;
+    const waiting = object(rec.waiting) && !followup;
     return { waiting, control: Boolean(control), visible: !waiting && (active++ < 3 || Boolean(control)), html: actionCard(rec, notes[rec.id], index + 1, records.get(rec.id) ?? [], control,
       operatorRecords.get(rec.id) ?? []) };
   });
+  if (drop && !drop.match) cards.unshift({visible:true, html:`<article class="action">${drop.html}</article>`});
   const visible = cards.filter(card => card.visible), waiting = cards.filter(card => card.waiting);
   const waitingReviews = waiting.filter(card => card.control).length;
   const rest = cards.filter(card => !card.visible && !card.waiting);
@@ -637,24 +645,25 @@ const bingLink = '<p><a href="https://www.bing.com/webmasters/">Bing Webmaster T
 function bingSearchSection(bing) {
   const data = bing ?? {};
   const registration = data.registration ?? {}, connection = data.api_connection ?? {}, sitemap = data.sitemap ?? {}, report = data.search ?? {};
-  const failed = [sitemap.status === 'error' && 'サイトマップ', report.status === 'error' && '検索実績'].filter(Boolean);
+  const failed = [sitemap.status === 'error' && 'サイトマップ', report.status === 'error' && '検索実績', data.url_info?.counts?.unavailable && 'ページの発見状況'].filter(Boolean);
   const status = connection.status === 'error' ? '公式データへの接続に失敗しています。'
     : connection.status !== 'observed' ? `公式データへの接続は「${bingState(connection.status)}」です。`
       : failed.length === 1 ? `接続は確認済みです。${failed[0]}の取得だけが失敗しています。`
         : failed.length ? `接続は確認済みです。${failed.join('と')}の取得に失敗しています。`
           : report.status === 'observed' ? '接続と検索実績の取得を確認済みです。' : '接続は確認済みです。検索実績は未取得です。';
-  return block('bing-webmaster', 'Bing検索（Bing Webmaster Toolsの公式集計）', `<p class="muted">Bing検索での掲載と訪問を、検索事業者の公式集計で確認します。未取得の項目は「—」で示します。</p>${conclusion(status)}
+  return block('bing-webmaster', 'Bing検索（Bing Webmaster Toolsの公式集計）', `${bingPages(data.url_info)}${conclusion(status)}
     ${dataTable(['公式報告','数値','期間'],[['検索表示回数',bingValue(report,'impressions'),bingPeriod(report)],['検索クリック数',bingValue(report,'clicks'),bingPeriod(report)]],{caption:'Bing検索の公式実測',text:[2]})}
     ${dataTable(['確認項目','状態','確認内容'],[['サイト所有登録',bingState(registration.status),registration.detail ?? '登録確認待ち'],['公式API接続',bingState(connection.status),connection.detail ?? '未接続'],['サイトマップ',bingState(sitemap.status),sitemap.detail ?? '登録確認待ち'],['Search Performance',bingState(report.status),`${bingPeriod(report)}・${report.scope==='all_verticals'?'検索面合算':report.scope ?? '対象面未確認'}・${report.detail ?? ''}`]],{caption:'Bingの認証・検索計測',text:[1,2]})}${bingLink}`);
 }
 
 function bingAiSection(bing) {
   const report = bing?.ai_performance ?? {};
+  const check = aiCheck(report);
   const details = [['grounding_queries','AI回答の根拠となる検索語'],['topics','検索テーマ'],['pages','AI回答で引用されたページ'],['time_series','日別引用実績']].filter(([key])=>list(report[key]).length).map(([key,label])=>fold(`${label} ${number(report[`${key}_total`] ?? report[key].length)}件`, `<p class="muted">${escape(bingPeriod(report))}・公式レポートの取得行</p>${dataTable([label,'引用数'],list(report[key]).map(row=>[row.label,number(row.citations)]),{caption:label})}`)).join('');
-  return block('bing-ai', 'BingなどのAI回答での引用（公式集計）', `<p class="muted">Microsoft Copilot等のAI回答への掲載を、Bing Webmaster ToolsのAI Performanceで確認します。引用数は検索回答での推薦やサイト訪問数とは別の値です。相談フォームの自己申告とは集計元が異なります。</p>
+  return block('bing-ai', 'BingなどのAI回答での引用（公式集計）', `<p>AI Performance・${check.dates}</p>${check.task ? conclusion('本人の作業　' + check.task) : ''}
     ${conclusion(report.status === 'observed' ? `AI引用数 ${bingValue(report,'citations')}・1日あたり引用ページ平均 ${bingValue(report,'average_cited_pages')}` : `AI Performanceは「${bingState(report.status)}」です。`)}
     ${dataTable(['公式報告','数値','期間'],[['AI引用数',bingValue(report,'citations'),bingPeriod(report)],['1日あたり引用ページ平均',bingValue(report,'average_cited_pages'),bingPeriod(report)]],{caption:'BingのAI回答の公式実測',text:[2]})}
-    <p class="muted">AI Performance ${escape(bingState(report.status))}${report.detail ? `・${escape(report.detail.replace(/。$/, ''))}` : ''}。データが取得された場合は引用ページ、根拠検索語・テーマも確認できます。</p>${groundingAreas(report)}${details}${bingLink}`);
+    ${fold('引用数の見方', `<p class="muted">Microsoft Copilot等のAI回答での引用を示します。引用数は検索回答での推薦やサイト訪問数とは別の値です。相談フォームの自己申告とは集計元が異なります。未取得は「—」です。</p><p>AI Performance ${escape(bingState(report.status))}${report.detail ? `・${escape(report.detail.replace(/。$/, ''))}` : ''}。</p>`)}${groundingAreas(report)}${details}${bingLink}`);
 }
 
 function searchVisibilitySection(visibility) {
@@ -851,8 +860,8 @@ function searchPage(snapshot, aio, recs, cases, catalog, params) {
           hyogoMarket(scopes.queries?.hyogo), rankProgress(scopes.queries, observations)] },
       { id: 'search-improvement', title: '評価結果と今後の方針', lead: '毎日の確認で何を選び、どう判断したかの記録です。', blocks: [verificationBlock(snapshot, true, catalog), improvementCycleSection(cycle)] },
       { id: 'search-visits', title: '検索からの訪問', lead: '検索結果に表示された回数と、そこからサイトへ来た回数です。', blocks: [
-        block('search-traffic', '検索結果からどれだけ訪問されたか', searchOverview(scopes.overall, { showTotals: false, catalog })), scopes.queries ? querySearch(scopes.queries, catalog, snapshot.insights) : null, regionalSection(cycle), bingSearchSection(aio.bing_webmaster)] },
-      { id: 'search-status', title: '登録・公開状態', lead: '各ページが公開され、Googleに登録されているかを確かめます。', blocks: [searchVisibilitySection(visibility)] },
+        block('search-traffic', '検索結果からどれだけ訪問されたか', searchOverview(scopes.overall, { showTotals: false, catalog })), scopes.queries ? querySearch(scopes.queries, catalog, snapshot.insights, scopes.overall) : null, regionalSection(cycle), bingSearchSection(aio.bing_webmaster)] },
+      { id: 'search-status', title: '登録・公開状態', lead: '各ページが公開され、Googleに登録されているかを確かめます。', blocks: [searchVisibilitySection(visibility), externalProfiles(visibility.profile_checks)] },
       { id: 'search-competitors', title: '他社情報と自社の不足点', lead: '参考にしたページと自社のページを比べ、足りない情報を見つけます。', blocks: [topPagesSection(cycle.top_pages), rankingPagesSection(cycle.ranking_pages)] },
       { id: 'search-conditions', title: '終わっていない作業', lead: '次の確認へ引き継ぐ作業と、本人の操作が必要な作業です。', blocks: [openItemsSection(cycle)] },
     ],
@@ -906,6 +915,7 @@ function essenceSection(essence, readings) {
 
 function effectParagraph(effect, publicDate) {
   if (!effect) return '';
+  if (effect.reference) return `<p class="effect">${escape(effect.reference)}<small>${effect.status === 'unmeasurable' ? '測定不能' : `クリック率 ${rate(effect.baseline_rate)} → ${rate(effect.observed_rate)}`}</small></p>`;
   const overlap = list(effect.overlapping_updates).length;
   if (finite(effect.difference)) return `<p class="effect">${publicDate ? '' : '参考（公開確認待ち）・'}クリック率 ${rate(effect.baseline_rate)} → ${rate(effect.observed_rate)} ${publicDate ? `<strong>${points(effect.difference)}</strong>` : points(effect.difference)}<small>表示 ${number(effect.views)}回・${escape(effect.observation_end ?? '—')}まで。${overlap ? `期間中に後続の更新が${number(overlap)}件重なっているため、この変更だけの効果とは分けられません。` : ''}因果関係は追加検証が必要です。</small></p>`;
   if (effect.status === 'unmeasurable') return `<p class="effect">効果測定 <strong>測定不能</strong><small>${escape(effect.reason ?? '比べられる記録が足りません')}。成功にも、変化なしにも数えません。</small></p>`;
@@ -967,7 +977,7 @@ function improvementSection(items, recommendations = [], reviewControl = () => '
     const review = ai.review_passed === true ? 'good' : ai.review_passed === false ? 'critical' : 'neutral';
     const hit = effect?.observation?.official_hit ?? effect?.observation?.target_cited;
     const cited = typeof hit === 'boolean' ? (hit ? 'good' : 'critical') : 'neutral';
-    const measured = effect && finite(effect.difference) ? (effect.difference > 0 ? 'good' : effect.difference < 0 ? 'critical' : 'neutral') : cited;
+    const measured = effect && !effect.reference && finite(effect.difference) ? (effect.difference > 0 ? 'good' : effect.difference < 0 ? 'critical' : 'neutral') : cited;
     const after = object(row.after) ? Object.entries(row.after) : [];
     // 変えた項目の前の文を示す。題名・説明文は、変えていなくても画面に出ていた文を添える。本文だけを変えたときは、その文だけを示す。
     const beforeText = { ...(object(row.before) ? Object.fromEntries(Object.entries(row.before).filter(([key]) => after.some(([name]) => name === key))) : {}), ...(!row.after?.body && object(row.before_display) ? row.before_display : {}) };
@@ -1063,7 +1073,9 @@ function summaryPage(snapshot, trend, recs, notes, contacts, cases, publicRows, 
   // 本人ヒアリングは台帳にも載るため、検索・AIの操作だけを別に数える。
   const operations = list(cycle.open_items?.open).filter(row => row.owner === 'owner' && !String(row.key).startsWith('interview:')).length;
   const manual = list(cycle.open_items?.open).filter(row => row.owner === 'manual').length;
+  const { task } = aiCheck(snapshot.insights?.aio?.bing_webmaster?.ai_performance);
   const owner = [waiting ? `<a href="/admin/analytics/?view=actions#owner-interviews">本人ヒアリング ${number(waiting)}件が確認待ちです →</a>` : '',
+    task ? `<a href="/admin/analytics/?view=aio#bing-ai">${escape(task)} →</a>` : '',
     operations ? `<a href="/admin/analytics/?view=search#open-items">検索・改善を進めるための操作 ${number(operations)}件 →</a>` : '',
     manual ? `<a href="/admin/analytics/?view=search#open-items">手動で確認できる改善候補 ${number(manual)}件 →</a>` : ''].filter(Boolean).join('<br>') || (cycle.open_items ? '必要な操作はありません' : '');
   const results = `<section id="latest-results" class="page-summary"><div class="panel-top"><h2>改善の候補と、次にすること</h2><a href="/admin/analytics/?view=search#search-improvement">判断の記録を見る →</a></div>${officialBoard(cycle)}${resultFacts(cycle, owner)}</section>`;
@@ -1177,7 +1189,7 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
     case 'actions': {
       const interviews = interviewSection(insights.owner_interviews, review);
       const waitingForOwner = list(insights.owner_interviews).some(row => row.status === 'pending');
-      body = contactAction(contacts, cases) + actionEvidence(snapshot, contacts, cases) + actions(recs, ai, notes, records, actionReview, operatorRecords);
+      body = contactAction(contacts, cases) + actionEvidence(snapshot, contacts, cases) + actions(recs, ai, notes, records, actionReview, operatorRecords, scopes.queries?.organic_check?.drops);
       body = waitingForOwner ? interviews + body : body + interviews;
       break;
     }
@@ -1187,7 +1199,7 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
       const history = additional.improvementRecords
         ? renderImprovementRecords(additional.improvementRecords, params.get('page'), params.get('head'))
         : '';
-      body = operatorActionSection(insights.operator_actions) + history
+      body = renderPageChanges(insights.page_changes) + operatorActionSection(insights.operator_actions) + history
         + improvementSection(list(insights.improvements).filter(object), recs, review)
         + practiceUpdatesSection(insights.aio?.cycle?.search_practices)
         + searchTechnologySection();

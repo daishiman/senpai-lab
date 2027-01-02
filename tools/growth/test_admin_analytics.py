@@ -57,6 +57,17 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.recorded(), '成功')
 
     @patch('admin_analytics.urlopen')
+    def test_page_changes_keep_recent_comparisons_in_the_snapshot(self, opened):
+        self.save_config()
+        opened.return_value.__enter__.return_value = io.StringIO('{"success":true}')
+        rows = [{'date': f'2027-01-{day:02}', 'path': '/', 'fields': ['body'], 'status': 'waiting'} for day in range(12, 1, -1)]
+        rows.append({'date': '2026-12-01', 'path': '/', 'fields': ['title'], 'status': 'unmeasurable'})
+        report = {'rows': rows, 'next': '2027-02-03', 'unconfirmed': ['/faq/']}
+        self.assertTrue(self.run_sync(insights={'origin': self.settings['origin'], 'trend': {}, 'page_changes': report}))
+        saved = json.loads(opened.call_args.args[0].data)['insights']['page_changes']
+        self.assertEqual(saved, {**report, 'count': 12, 'rows': rows[:10] + rows[-1:]})
+
+    @patch('admin_analytics.urlopen')
     def test_ga4_comparison_exclusions_are_synced(self, opened):
         self.save_config()
         self.analysis['scopes']['ga4'].update(comparison_start='2026-12-23', collection={'empty_days': [], 'destination_api_days': 0, 'excluded_days': ['2026-12-22']})

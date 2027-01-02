@@ -1,5 +1,6 @@
 // 「検索」「AI引用」画面の骨組みと要点。結論を先頭に置き、根拠は目次から区画ごとに確かめる。
 import { providers } from './regional-checks.mjs';
+import { aiCheck } from './bing-status.mjs';
 import site from '../../site/src/data/site.json' with { type: 'json' };
 import { dataTable, escape, finite, number, rate, signal, SignalCell, statTile } from './charts.mjs';
 import { judge } from './signals.mjs';
@@ -209,8 +210,10 @@ export function aioSummary({ scope, connected, aio, recs }) {
   ];
   const checks = review.rows.flatMap(row => list(row.checks)).filter(check => ['incorrect', 'missing'].includes(check.status));
   const fix = checks.filter(check => check.action === 'information').length;
+  const { task } = aiCheck(bing);
   const todo = [
     ...ownerTasks(cycle),
+    ...(task ? [[`本人の作業　${task}`, '#bing-ai', '確認日を見る']] : []),
     ...(fix ? [[`AIによる自社の説明の誤り・不足 ${fix}件に対し、確認先ページの説明を見直す`, '#brand-service', '判定を見る']] : []),
     ...list(visibility.findings?.items).filter(row => row.status === '対応必要').map(row => [`対応が必要な要因「${row.title}」の不足と取り組みを確かめる`, '#search-findings', '内容を見る']),
     ...firstAction(recs, 'aio'),

@@ -128,7 +128,7 @@ class SearchMemoryTest(unittest.TestCase):
         self.assertEqual(label(difference=0), '同率')
         self.assertEqual(label(difference=.02), '上昇')
         for fields in ({'path': '/other/'}, {'difference': None}, {'difference': True}, {'difference': float('nan')},
-                       {'overlapping_updates': ['other']}, {'scope': 'ga4'}):
+                       {'overlapping_updates': ['other']}, {'reference': '自社の検索を止める前を含むため参考'}, {'scope': 'ga4'}):
             self.assertIsNone(label(**fields))
         item = {'status': 'rejected', 'path': '/', 'checks': {'任意の文字列': False}, 'feedback_checks': {}}
         self.assertNotIn('failed_checks', memory.previous_changes([item] * 15, '/', checks=['readability'])[0])

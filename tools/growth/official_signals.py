@@ -400,23 +400,37 @@ def focus(source):
     return {'aim': aim, 'intents': source.get('intents', [])}
 
 
-def totals(history, origin, path, days):
+def totals(history, origin, path, days, read=reports):
     """(表示, クリック, 取得できた日数)。集計にそのページの行がない日は0回、集計自体がない日は数えない。"""
-    found = [report['rows'].get(path, (0, 0)) for report in reports(history, origin, days, 'overall').values()]
+    found = [report['rows'].get(path, (0, 0)) for report in read(history, origin, days, 'overall').values()]
     return sum(row[0] for row in found), sum(row[1] for row in found), len(found)
 
 
-def compare(history, origin, path, verified_at, end):
+def comparison_days(history, origin, changed):
+    return (usable_days(history, origin, changed - timedelta(days=WINDOW), changed - timedelta(days=1)),
+            usable_days(history, origin, changed + timedelta(days=1), changed + timedelta(days=WINDOW)))
+
+
+def change_day(verified_at, zone=PACIFIC):
+    # 時刻のない手動変更は、記載日をそのまま使う。
+    if len(verified_at) == 10:
+        return date.fromisoformat(verified_at)
+    return datetime.fromisoformat(verified_at).astimezone(zone).date()
+
+
+def compare(history, origin, path, verified_at, end, *, read=reports):
     """公開を確かめた日の前後28日を、同じページの検索の表示とクリックで比べる。28日後までの集計が確定する前は None。"""
-    changed = datetime.fromisoformat(verified_at).astimezone(PACIFIC).date()
+    changed = change_day(verified_at)
     last = changed + timedelta(days=WINDOW)
     if end < last:
         return None
-    before = totals(history, origin, path, usable_days(history, origin, changed - timedelta(days=WINDOW), changed - timedelta(days=1)))
-    after = totals(history, origin, path, usable_days(history, origin, changed + timedelta(days=1), last))
-    result = {'observation_end': last.isoformat(), 'views': after[0], 'baseline_views': before[0], 'baseline_days': before[2], 'observed_days': after[2]}
+    before, after = (totals(history, origin, path, days, read) for days in comparison_days(history, origin, changed))
+    result = {'observation_end': last.isoformat(), 'views': after[0] if after[2] else None, 'baseline_views': before[0] if before[2] else None,
+              'baseline_days': before[2], 'observed_days': after[2]}
     if min(before[2], after[2]) < EFFECT_DAYS or min(before[0], after[0]) < EFFECT_VIEWS:
-        return {**result, 'status': UNMEASURABLE, 'reason': f'比べられる記録が足りません（変更前 {before[2]}日・{before[0]:g}表示、変更後 {after[2]}日・{after[0]:g}表示。'
+        def sample(values):
+            return f'{values[2]}日・{values[0]:g}表示' if values[2] else '未確認'
+        return {**result, 'status': UNMEASURABLE, 'reason': f'比べられる記録が足りません（変更前 {sample(before)}、変更後 {sample(after)}。'
                                                             f'どちらも{EFFECT_DAYS}日以上・{EFFECT_VIEWS}表示以上が必要）。'}
     rates = before[1] / before[0], after[1] / after[0]
     return {**result, 'baseline_rate': rates[0], 'observed_rate': rates[1], 'difference': rates[1] - rates[0]}

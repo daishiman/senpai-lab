@@ -23,6 +23,7 @@ import daily_top_pages
 from daily_top_pages import EDITORIAL, REREVIEW
 import search_memory
 import official_signals
+import page_comparisons
 import open_items
 import owner_interview
 from release import publication, reading_publication, unpublished_paths
@@ -38,6 +39,7 @@ from measurement_policy import ga4_comparison_start
 
 sys.path.insert(0, str(ROOT / 'tools/analytics'))
 from bing_webmaster import load_summary as bing_webmaster_summary
+from bing_pages import discovery_candidate
 from hourly_measurements import read_summary as hourly_summary
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
@@ -360,7 +362,7 @@ def improvement_history(history, limit=None):
 RECORDED_CHANGE_KEYS = ('before', 'before_display', 'place', 'recorded_at', 'baseline')
 EFFECT_KEYS = ('scope', 'baseline_rate', 'observed_rate', 'difference', 'views', 'observation_end', 'recommendation_id', 'overlapping_updates')
 # 公開前後28日を直接比べた記録だけが持つ項目。
-OPTIONAL_EFFECT_KEYS = ('change_date', 'status', 'reason', 'baseline_views', 'baseline_days', 'observed_days')
+OPTIONAL_EFFECT_KEYS = ('change_date', 'status', 'reason', 'reference', 'baseline_views', 'baseline_days', 'observed_days')
 OBSERVED_KEYS = ('target_cited', 'provider', 'official_hit')
 
 
@@ -665,6 +667,8 @@ def improvement_targets(opportunities, signals, records, end, *, unpublished=(),
         target = {'id': recommendation['id'], 'scope': scope, 'path': path,
                   'change': change, 'executable': blocked is None, 'blocked': blocked, 'waiting_fields': sorted(waiting)}
         recommendation.update({key: target[key] for key in ('scope', 'path', 'change', 'executable', 'blocked')})
+        if source.get('rank_review'):
+            recommendation['rank_review'] = True
         if blocked == 'recent':
             until = date.fromisoformat(min(waiting[field] for field in fields)) + timedelta(days=RECENT_UPDATE_DAYS + 1)
             recommendation['waiting'] = {'until': until.isoformat(), 'reason': recommendation['how']}
@@ -859,7 +863,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
             row = item(f'evaluate-{record.get("cycle_id", record["period_end"])}', 'evaluation', f'{record["path"]} の改善効果を確かめる',
                        f'{record["period_end"]}の改善が効果の確認日を過ぎましたが、{why}', how, metric,
                        [f'評価予定 {record["next_evaluation"]}'], impact=0.5, confidence=0.8, urgency=0.9, effort='small', automation='auto')
-        elif state == 'verified' and effect and isinstance(effect.get('difference'), (int, float)) and effect['difference'] < 0:
+        elif state == 'verified' and effect and not effect.get('reference') and isinstance(effect.get('difference'), (int, float)) and effect['difference'] < 0:
             row = item(f'revisit-{record.get("cycle_id", record["period_end"])}', 'evaluation', f'{record["path"]} の改善を見直す',
                        f'改善後のクリック率が{effect["baseline_rate"]:.1%}から{effect["observed_rate"]:.1%}に下がりました。',
                        '変更前の表示に戻すか、別の仮説で1件だけ再提案します。', '改善前後のクリック率',
@@ -1232,6 +1236,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                   for row in list_requests(history) if row.get('status') == 'pending']
     readings = reading_history(history, root)
     improvements = improvement_history(history)
+    changes = page_comparisons.build(history, origin, root, improvements, end, day)
     status = system_status(history, private, configured, analysis, today=day)
     monitoring = monitor_timeline(history)
     cloudflare = cloudflare_observation(history)
@@ -1243,6 +1248,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end,
                                 collection_due(datetime.now(JST)), owner_weeks=owner_weeks)
     candidate_rows.extend(visitor_candidates(profile, configured))
+    if discovery := discovery_candidate(bing.get('url_info', {}), item):
+        candidate_rows.append(discovery)
     operator_actions = operator_action_history(history, limit=None)
     wait_for_engagement_data(candidate_rows, operator_actions, analysis.get('scopes', {}).get('ga4', {}), day)
     if regional_reach := regional_reach_candidate(operator_actions):
@@ -1342,6 +1349,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     memory = search_memory.collect(history, origin, day, end, root, improvements)
     memory['pages'] = search_memory.coverage(history, origin, day, index)
     result['search_memory'] = memory
+    result['page_changes'] = changes
     # 記録の対象は地域の登録語のみ。AIの原稿作成用データとは分ける。
     result['regional_routes'] = official_signals.latest(history, day).get('regional_routes', [])
     return persist(history, end, origin, result)

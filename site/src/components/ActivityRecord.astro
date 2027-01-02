@@ -1,6 +1,7 @@
 ---
 import SiteLink from './SiteLink.astro'
 import ActivityPhoto from './ActivityPhoto.astro'
+import CaseBrief from './CaseBrief.astro'
 import EvidenceDisclosure from './EvidenceDisclosure.astro'
 import EvidenceLinks from './EvidenceLinks.astro'
 import PhraseText from './PhraseText.astro'
@@ -19,6 +20,8 @@ const { work, heading: Heading = 'h2', highlight = false } = Astro.props
 const hasPhotos = Boolean(work.photos?.length)
 const services = site.services.filter(service => work.services.includes(service.slug))
 const summary = work.description ?? work.details?.context
+// 事例が並ぶ一覧（h3）では要点の表だけを先に見せ、全文は「取り組みの詳細を見る」に入れる。
+const brief = Heading === 'h3' ? work.brief : undefined
 const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
 ---
 
@@ -33,15 +36,18 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
   </div>
   <div class:list={['record-grid', { 'content-split': hasPhotos }]}>
     <div class="record-copy">
-      {summary && <p><PhraseText text={summary} /></p>}
-      {work.details?.outcome && <div class="record-outcome"><strong>確認した変化</strong><p><PhraseText text={work.details.outcome} emphasis={highlight ? 'change' : undefined} /></p>{work.details.outcomeNote && <p class="record-note"><PhraseText text={work.details.outcomeNote} /></p>}</div>}
+      {brief && <CaseBrief rows={brief} {highlight} />}
+      {!brief && summary && <p><PhraseText text={summary} /></p>}
+      {!brief && work.details?.outcome && <div class="record-outcome"><strong>確認した変化</strong><p><PhraseText text={work.details.outcome} emphasis={highlight ? 'change' : undefined} /></p>{work.details.outcomeNote && <p class="record-note"><PhraseText text={work.details.outcomeNote} /></p>}</div>}
       {reading && <p><SiteLink class="text-link" href={reading.href}><PhraseText text={reading.label} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>}
-      {work.details && (
+      {(work.details || brief) && (
         <details class="related-sources" data-motion-disclosure>
           <summary>取り組みの詳細を見る</summary>
           <dl class="case-details">
-            {work.description && <><dt>紹介した背景</dt><dd><PhraseText text={work.details.context} /></dd></>}
-            <dt>紹介した進め方</dt><dd><PhraseText text={work.details.approach} /></dd>
+            {brief && work.description && <><dt>取り組みの内容</dt><dd><PhraseText text={work.description} /></dd></>}
+            {work.details && (brief || work.description) && <><dt>紹介した背景</dt><dd><PhraseText text={work.details.context} /></dd></>}
+            {work.details && <><dt>紹介した進め方</dt><dd><PhraseText text={work.details.approach} /></dd></>}
+            {brief && work.details?.outcome && <><dt>確認した変化</dt><dd><PhraseText text={work.details.outcome} />{work.details.outcomeNote && <PhraseText text={work.details.outcomeNote} />}</dd></>}
           </dl>
         </details>
       )}

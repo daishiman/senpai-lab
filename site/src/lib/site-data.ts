@@ -271,7 +271,7 @@ export const visitRegion = '明石・神戸など兵庫県'
 // 対面は選べる方法として案内し、「伺います」と約束する書き方はしない。
 export const [workplaceVisit, onlineConsultation] = site.profile.serviceAreas
 const visitRequest = 'ご希望の場所と日時をもとに、移動時間を確認して日程を調整します。'
-export const otherVisitAreas = `ほかの地域で対面をご希望の場合もご相談ください。${visitRequest}`
+export const otherVisitAreas = 'ほかの地域で対面をご希望の場合もご相談ください。'
 // 移動に時間がかかる市は主な地域に並べず、日程を調整する地域として名前を残す。
 export const arrangedVisitAreas = `伊丹市など、ここにない地域で対面をご希望の場合もご相談ください。${visitRequest}`
 

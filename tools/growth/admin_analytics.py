@@ -145,9 +145,10 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
                 watch, answers = regional_report(history or root / 'knowledge/local', origin, scope)
                 snapshot['scopes'][source]['watch'] = watch
                 from free_rank import summary as rank_summary
+                from rank_drops import summary as rank_drops
                 from rank_review import findings
                 report = rank_summary(history or root / 'knowledge/local')
-                snapshot['scopes'][source]['organic_check'] = {**report, 'reviews': findings(report)}
+                snapshot['scopes'][source]['organic_check'] = {**report, 'reviews': findings(report), 'drops': rank_drops(report)}
                 # 非公開画面で比較する統計の確定版。集計時の外部アクセスを増やさない。
                 area = json.loads(Path(__file__).with_name('hyogo-market-2024.json').read_text(encoding='utf-8'))
                 examples = (history or root / 'knowledge/local') / 'regional-sales/hyogo-samples.json'
@@ -189,6 +190,9 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
         # 日次推移と施策・記録の要約だけを送る。第三者AIの回答本文や一次情報の本文は含めない。
         snapshot['trend'] = insights['trend']
         snapshot['insights'] = {key: insights[key] for key in INSIGHT_KEYS if key in insights}
+        if isinstance(insights.get('page_changes'), dict):
+            from page_comparisons import summary
+            snapshot['insights']['page_changes'] = summary(insights['page_changes'])
         if isinstance(insights.get('search_memory'), dict):
             snapshot['insights']['search_memory'] = search_summary(insights['search_memory'])
         # D1には非公開SQLiteの匿名集計・期間分析・監視状態を履歴として同期する。

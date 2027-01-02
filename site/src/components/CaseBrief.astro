@@ -1,0 +1,27 @@
+---
+// 一覧で見せる「項目｜要点」の短い表。全文は詳細ページか「取り組みの詳細を見る」の中に置く。
+import PhraseText from './PhraseText.astro'
+
+interface Props {
+  rows: [label: string, text: string][]
+  /** 「変化」の行に動きを付ける。事例が並ぶページでは1件目だけに使う。 */
+  highlight?: boolean
+}
+const { rows, highlight = false } = Astro.props
+// 一覧が長文に戻らないよう、2行ほどに収まる長さを超えたら公開前に止める。
+const limit = 34
+const long = rows.find(([, text]) => text.length > limit)
+if (long) throw new Error(`一覧の要点は${limit}字までにしてください（${long[1].length}字）: ${long[1]}`)
+---
+
+<dl class="case-brief">
+  {rows.map(([label, text]) => <div><dt>{label}</dt><dd><PhraseText {text} emphasis={highlight && label === '変化' ? 'change' : undefined} /></dd></div>)}
+</dl>
+
+<style>
+  /* 項目名の列は一番長い項目名に合わせ、狭いカードでも本文の幅を残す。 */
+  .case-brief { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3rem 1rem; margin: .5rem 0 0; }
+  .case-brief > div { display: contents; }
+  .case-brief dt { align-self: baseline; color: var(--accent); font-size: var(--type-small); font-weight: 700; }
+  .case-brief dd { align-self: baseline; margin: 0; line-height: 1.6; }
+</style>

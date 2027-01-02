@@ -1,10 +1,12 @@
 import { escape, number, rate } from './charts.mjs';
 import { formClickMetric } from './analytics-pages.mjs';
+import { contactPeriod } from './contact-journey.mjs';
 
 const measured = scope => Array.isArray(scope?.missing) && scope.missing.length < 7;
 const total = (rows, field) => rows.every(row => Number.isFinite(row?.[field]) && row[field] >= 0)
   ? rows.reduce((value,row) => value + row[field], 0) : null;
 const count = (value,unit) => Number.isFinite(value) && value >= 0 ? number(value) + unit : '未取得';
+const clicks = (value,days) => Number.isFinite(value) && value >= 0 ? `${number(value)}クリック（計測${count(days,'日')}）` : '未取得';
 const detail = (view,label) => `<a href="/admin/analytics/?view=${view}">${label} →</a>`;
 
 const YYYYMMDD = /^\d{4}-\d\d-\d\d$/;
@@ -80,11 +82,17 @@ export function actionEvidence(snapshot, contacts, cases) {
     const value = row ? row.sessions : record.row_count === record.rows.length ? 0 : null;
     return count(value,unit) + '（実測' + count(days,'日') + '）';
   }
+  const period = contactPeriod(scopes.ga4?.end);
   const contactLinks = current?.click_destinations;
-  const toContact = current?.click_destination_days > 0 && Array.isArray(contactLinks) && contactLinks.every(row => typeof row?.destination === 'string' && typeof row?.source === 'string')
+  // 誘導元の集計と同じイベントを使い、イベント内訳がない記録は遷移先で確認する。
+  const guides = current?.events && Object.entries(current.events).filter(([key]) => key.endsWith(' / contact_guide_click'));
+  const guideDays = guides ? 7 - ga.missing.length : current?.click_destination_days;
+  const toContact = guides ? total(guides, 1)
+    : current?.click_destination_days > 0 && Array.isArray(contactLinks) && contactLinks.every(row => typeof row?.destination === 'string' && typeof row?.source === 'string')
     ? total(contactLinks.filter(row => row.destination === '/contact/' && row.source !== '/contact/'), 'clicks') : null;
   const form = current ? formClickMetric(ga).value : null;
   const inbox = contacts?.connected && !contacts.error ? contacts : null;
+  const received = period && inbox?.receivedEnd === period.end && Number.isInteger(inbox.received) && inbox.received >= 0 ? inbox.received : null;
   const casesNow = cases?.connected && cases.ready && !cases.error && cases.windows?.current ? cases.current : null;
   const bing = insights.aio?.bing_webmaster?.ai_performance;
   const citations = bing?.status === 'observed' ? bing.citations : null;
@@ -92,15 +100,15 @@ export function actionEvidence(snapshot, contacts, cases) {
   const steps = [];
   const priority = pending ? '受信内容を確認' :
     casesNow?.valid > 0 ? '相談を生んだ経路を比較' :
-    !inbox || !casesNow ? '相談の集計を確認' :
+    received === null || !casesNow ? '相談の集計を確認' :
     !current || !Number.isFinite(form) ? '計測を確認' :
     form > 0 ? 'フォームから受付までを照合' : '相談につながる入口を確認';
-  if (!inbox || !casesNow) steps.push('未取得の受信・相談台帳の接続を確認し、受付を集計できてから成果を判断します。');
+  if (received === null || !casesNow) steps.push('受信・相談台帳の接続と集計期間を確認し、受付を集計できてから成果を判断します。');
   if (pending) {
     steps.push('新着の連絡と判定保留の相談を確認し、相談を知ったきっかけを台帳に残します。');
   } else if (!current || !Number.isFinite(form)) {
     steps.push('計測設定と取得日を確認し、フォームのクリックを計測できる状態にします。');
-  } else if (form > 0 && inbox?.received === 0) {
+  } else if (form > 0 && received === 0) {
     steps.push('フォームの回答と受信台帳を照合し、送信前に離れたのか、受付に届いていないのかを確かめます。');
   } else if (toContact > 0 && form === 0) {
     steps.push('スマホで相談の記入例と受付の流れを確かめ、ページ別のフォームクリックと実際の受信を別々に追います。');
@@ -122,12 +130,13 @@ export function actionEvidence(snapshot, contacts, cases) {
     <dl class="facts action-facts">
       <div><dt>${detail('audience','訪問の傾向')}</dt><dd>${current ? escape(ga.end)+'までの'+number(7-ga.missing.length)+'日で'+count(current.sessions,'訪問')+'。' : '訪問は未取得。'}
         ${audience?.ga_end === ga?.end && current ? '自然検索から'+audienceCount(audience?.ga?.channels,'Organic Search','訪問')+'、トップから開始した訪問は'+audienceCount(audience?.ga?.landings,'/','件')+'。' : ''}</dd></div>
-      <div><dt>${detail('destinations','リンクの反応')}</dt><dd>相談ページへ ${count(toContact,'クリック')}（計測${count(current?.click_destination_days,'日')}）、フォームへ ${count(form,'クリック')}。フォームの計測は${count(current?.form_referral_days,'日')}。</dd></div>
-      <div><dt>${detail('contacts','問い合わせ')}・${detail('people','顧客')}</dt><dd>昨日までの7日間に受信 ${count(inbox?.received,'件')}。登録者の累計 ${count(inbox?.totalPeople,'人')}。
+      <div><dt>${detail('destinations','リンクの反応')}・${detail('contacts','問い合わせ')}</dt><dd>${period ? period.start+'〜'+period.end+'（日本時間）' : '期間未確認'}<br>
+        相談ページへ ${clicks(toContact,guideDays)} → Googleフォームへ ${clicks(form,current?.form_referral_days)} → 受信 ${received === null ? '未確認' : number(received)+'件'}</dd></div>
+      <div><dt>${detail('people','顧客')}</dt><dd>登録者の累計 ${count(inbox?.totalPeople,'人')}。
         ${casesNow ? escape(cases.windows.current.start)+'〜'+escape(cases.windows.current.end)+'の' : ''}登録済み相談 ${count(casesNow?.registered,'件')}、有効相談 ${count(casesNow?.valid,'件')}。</dd></div>
       <div><dt>${detail('search','通常検索・SEO')}</dt><dd>${status}${search ? searchEvidence(seo) : 'Search Console 未接続。'}</dd></div>
       <div><dt>${detail('aio','AI検索・引用')}</dt><dd>Googleの生成AI面：${search ? searchEvidence(scopes.generativeAi,true) : '未接続。'} BingのAI回答での引用は${count(citations,'件')}。</dd></div>
     </dl>
-    <p class="muted">クリックは送信前の操作です。受信・相談・顧客は別の集計で、同じ人の行動とは限りません。検索登録、検索表示、AIの引用も別の指標です。</p>
+    <details class="more"><summary>クリックと受信の数え方</summary><p class="muted">GA4のクリックは送信前の操作です。計測できた日だけを数えます。受信はメールやSNSを含め、テスト用の案件に紐づく連絡を除きます。同じ人の行動とは限りません。</p></details>
     <h3>次に確かめること｜${priority}</h3><ol class="fact-points">${steps.map(line=>'<li>'+line+'</li>').join('')}</ol></section>${dailyProgress(snapshot)}`;
 }

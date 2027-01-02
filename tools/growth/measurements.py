@@ -15,6 +15,7 @@ from knowledge import daily_report, save
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/analytics'))
 from bing_webmaster import load_summary as load_bing_summary, refresh as refresh_bing_summary
+from bing_pages import LIMIT as BING_PAGE_LIMIT
 
 
 def started_on(settings, history=None, origin=None):
@@ -92,7 +93,11 @@ def refresh_bing(history, private, origin, now, *, force=False):
         return None
     prior = load_bing_summary(history, origin)
     collected = prior.get('api_connection', {}).get('checked_at') or ''
-    if not force and collected[:10] == now.date().isoformat() and prior['api_connection']['status'] != 'error':
+    pages = prior.get('url_info', {})
+    today = now.astimezone(ZoneInfo('Asia/Tokyo')).date().isoformat()
+    # 接続に成功していてもページの途中で止まった回は、当日の残りを確認する。
+    resume = pages.get('resume') and 0 < pages.get('attempts', 0) < BING_PAGE_LIMIT
+    if not force and not resume and pages.get('day', collected[:10]) == today and prior['api_connection']['status'] != 'error':
         return prior
     try:
         return refresh_bing_summary(history, private, origin, now)

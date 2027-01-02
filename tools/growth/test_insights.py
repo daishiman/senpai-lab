@@ -1053,6 +1053,22 @@ process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'imp
         self.assertEqual(len(actual['pages']), 50)
         self.assertNotIn('exports', actual)
 
+    def test_bing_discovery_combines_only_current_unseen_pages(self):
+        pages = {'/': {'status': 'crawled'}, '/a/': {'status': 'unseen'}, '/b/': {'status': 'unseen'},
+                 '/c/': {'status': 'unavailable', 'last': {'status': 'unseen'}}, '/d/': {'status': 'discovered'}}
+        report = {'ai_performance': {}, 'url_info': {'pages': pages, 'checked_on': '2026-12-13'}}
+        with patch.object(insights, 'bing_webmaster_summary', return_value=report):
+            result = self.build_saved(self.history)
+            self.assertEqual(result['aio']['bing_webmaster']['url_info']['pages'], pages)
+            actions = [row for row in result['recommendations'] if row['id'] == 'bing-discovery']
+            self.assertEqual(len(actions), 1)
+            self.assertEqual(actions[0]['evidence'], ['確認日 2026-12-13', '/a/', '/b/'])
+            self.assertIn('サイトマップ', actions[0]['how'])
+            self.assertIn('IndexNow', actions[0]['how'])
+            pages.pop('/a/')
+            pages.pop('/b/')
+            self.assertNotIn('bing-discovery', [row['id'] for row in self.build_saved(self.history)['recommendations']])
+
     def test_build_first_run_saves_once_with_counts_including_today(self):
         """T17: 初回登録で、当日分を含むDB件数がJSON・Markdown・DBの内容と一致する。"""
         self.settings(False)

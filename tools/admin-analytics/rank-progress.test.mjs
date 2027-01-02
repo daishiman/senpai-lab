@@ -24,10 +24,10 @@ test('自社と上位サイトをAPI条件・費用枠つきで分け、外部�
   const rows = [{...base,term:watch[0].term,depth:2,position:2,page:'/services/'},
     {...base,term:watch[1].term}, {...base,term:watch[2].term,results:[],depth:0}];
   const body = rankProgress({watch,organic_check:{rows,day:base.day,checked:3,quota:9,cap:250,left:247,renewal:'2027-02-01'}}).body;
-  for (const expected of ['共有無料枠の残り（見込み）247 / 250回','2027-02-01','2位','/services/','1件に掲載なし','自然検索の結果なし','&lt;img src=x&gt;', 'example.com/info/']) {
+  for (const expected of ['共有無料枠の残り（見込み）247 / 250回','2027-02-01','2位','/services/','取得1件のため順位は未確定','自然検索の結果なし','&lt;img src=x&gt;', 'example.com/info/']) {
     assert.ok(body.includes(expected), expected);
   }
-  assert.doesNotMatch(body, /<img src=x>/);
+  assert.doesNotMatch(body, /<img src=x>|1件に掲載なし/);
 });
 
 test('検索語と検索地点を分けて表示し、両地点の履歴が混ざらない', () => {

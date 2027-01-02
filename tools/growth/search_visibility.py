@@ -13,7 +13,7 @@ from urllib.request import Request, build_opener, urlopen
 from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree
 
-from external_profiles import attention
+import external_profiles
 from knowledge import ROOT
 from monitor_common import read_json, write_json
 from public_checks import MAX_ROUTES, fetch
@@ -323,4 +323,7 @@ def summary(history, origin, today):
         # 最新の実測で確認できたURLだけを改善判定に渡す。
         index['ready_since'] = {url: ready_since[url] for url in passed}
     findings = latest_record((history / 'search-visibility/findings').glob('*.json'), origin, today)
-    return {'index': index, 'findings': findings, 'external_profiles': attention(history, origin, today)}
+    profiles = external_profiles.latest(history, origin, today)
+    checks = [{key: item.get(key) for key in ('label', 'url', 'status', 'presence')} for item in profiles.get('items', [])]
+    return {'index': index, 'findings': findings, 'external_profiles': external_profiles.problems(profiles),
+            'profile_checks': {'date': profiles.get('date'), 'items': checks}}

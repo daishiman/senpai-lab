@@ -24,6 +24,8 @@ import editorial_feedback
 import site_consistency
 import daily_top_pages
 import official_signals
+import page_changes
+import page_comparisons
 import open_items
 import owner_interview
 import paired_review
@@ -481,14 +483,20 @@ def run(origin, end, *, prepare_only=False, daily):
                       if row.get('status') == 'updated' and row.get('path') == item.get('path')
                       and key < row.get('cycle_id', row.get('period_end', '')))
 
+    try:
+        timeline = page_changes.timeline(HISTORY, origin, ROOT, history)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        timeline = None
     for item in history:
         if item.get('status') != 'updated' or 'baseline' not in item:
             continue
         baseline = item['baseline']
         publication = HISTORY / 'search-cycle' / 'publication' / f"{item.get('cycle_id', item['period_end'])}.json"
         published_at = json.loads(publication.read_text()).get('verified_at') if publication.is_file() else None
-        # 後から同じページを変えた変更は、本番の文がもう一致しない。確かめた記録があれば「更新の重なりあり」として比べる。
-        if (not published_at or item.get('next_evaluation', '') <= end.isoformat()) and not (published_at and overlapping(item)) and not published_change(item, origin):
+        # 手動で上書きした文も、公開確認済みなら当時の記録で比べる。
+        replaced = published_at and (overlapping(item) or baseline['scope'] != 'ga4' and any(
+            row['path'] == item['path'] and row['date'] > published_at[:10] for row in timeline or []))
+        if (not published_at or item.get('next_evaluation', '') <= end.isoformat()) and not replaced and not published_change(item, origin):
             continue
         if not published_at:
             published_at = datetime.now(JST).isoformat()
@@ -502,6 +510,8 @@ def run(origin, end, *, prepare_only=False, daily):
                 file = HISTORY / 'effects' / item.get('cycle_id', item['period_end']) / f'{compared["observation_end"]}.json'
                 effect = {'path': item['path'], 'scope': baseline['scope'], 'change_date': item['period_end'], 'overlapping_updates': overlapping(item),
                           'recommendation_id': item.get('recommendation_id'), **compared}
+                if note := page_comparisons.reference(timeline, item['path'], published_at):
+                    effect['reference'] = note
                 if not file.is_file():
                     save(file, effect)
                 item['subsequent_observation'] = effect

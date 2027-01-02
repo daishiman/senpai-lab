@@ -22,14 +22,14 @@ def response(mime, text):
     return Response(200, mime, headers, text)
 
 
-def pages():
+def pages(routes=ROUTES):
     paths = {route: response('text/html',
-        f'<link rel="canonical" href="{ORIGIN}{route}"><main><h1>注文の見直し</h1><p>読み取って確認。</p></main>') for route in ROUTES}
+        f'<link rel="canonical" href="{ORIGIN}{route}"><main><h1>注文の見直し</h1><p>読み取って確認。</p></main>') for route in routes}
     paths['/robots.txt'] = response('text/plain',
         f'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nContent-Signal: search=yes, ai-input=yes\nSitemap: {ORIGIN}/sitemap.xml')
     paths['/sitemap.xml'] = response('application/xml',
-        '<urlset>' + ''.join(f'<url><loc>{ORIGIN}{route}</loc></url>' for route in ROUTES) + '</urlset>')
-    paths['/llms.txt'] = response('text/plain', '\n'.join(f'- [案内]({ORIGIN}{route})' for route in ROUTES))
+        '<urlset>' + ''.join(f'<url><loc>{ORIGIN}{route}</loc></url>' for route in routes) + '</urlset>')
+    paths['/llms.txt'] = response('text/plain', '\n'.join(f'- [案内]({ORIGIN}{route})' for route in routes))
     return paths
 
 
@@ -74,6 +74,46 @@ class AccessTest(unittest.TestCase):
         self.get.reset_mock()
         self.paths = pages()
         self.get.side_effect = lambda origin, route, accept: self.paths[route]
+
+    def test_all_services_and_one_daily_article(self):
+        services = ('/services/', '/services/training/', '/services/ai-adoption/')
+        other = '/articles/another/'
+        self.paths = pages((*ROUTES, *services, other, '/contact/'))
+        articles = []
+        for offset in range(2):
+            result = self.check(NOW + timedelta(days=offset))
+            self.assertEqual(result['status'], 'ok')
+            sample = result['samples']
+            self.assertEqual(sample[:-1], ['/', *sorted((*services, '/services/workflows/'))])
+            articles.append(sample[-1])
+        self.assertCountEqual(articles, [SAMPLE, other])
+
+    def test_service_recovery_takes_priority_within_limit(self):
+        route = '/services/workflows/'
+        self.paths['/'].status = 403
+        self.paths[route].status = 503
+        self.assertEqual(self.check()['retry_articles'], ['/', route])
+        extra = [f'/services/a{i}/' for i in range(12)]
+        self.paths = pages(('/', SAMPLE, *extra))
+        self.get.reset_mock()
+        missing = self.check(NOW + timedelta(days=1))
+        self.assertEqual((missing['status'], missing['retry_articles']), ('fail', [route]))
+        self.assertNotIn(route, [call.args[1] for call in self.get.call_args_list])
+        self.paths = pages((*ROUTES, *extra))
+        restored = self.check(NOW + timedelta(days=2))
+        self.assertEqual((restored['status'], restored['retry_articles']), ('ok', []))
+        self.assertIn(route, restored['samples'])
+        self.assertEqual(len(restored['samples']), 12)
+        self.assertNotIn(route, self.check(NOW + timedelta(days=3))['samples'])
+
+    def test_retries_outside_the_daily_sample_and_missing_home(self):
+        services = [f'/services/a{i:02}/' for i in range(11)]
+        self.paths = pages((SAMPLE, '/contact/', *services))
+        result = access.inspect(ORIGIN, NOW.date(), self.get, retry_articles=[*services, '/contact/'])
+        self.assertEqual(result['retry_articles'], [services[-1], '/'])
+        self.assertIn('/contact/', result['samples'])
+        self.assertNotIn(services[-1], result['samples'])
+        self.assertIn('サイトマップ未掲載', str(result['issues']))
 
     def test_robots_forbidden_keeps_http_status_and_location(self):
         self.paths['/robots.txt'].status = 403

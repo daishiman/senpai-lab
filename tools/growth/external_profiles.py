@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
+from html.parser import HTMLParser
 import json
 import re
 import unicodedata
@@ -22,9 +23,13 @@ LISTING = re.compile(r"\burl:\s*'(https://[^']+)'")
 MEANINGS = {'name': '代表者名', 'family': '代表者の名字', 'official': '公式サイトのURL'}
 
 
-def targets(root=ROOT):
+def site_data(root):
+    return json.loads((root / 'site/src/data/site.json').read_text(encoding='utf-8'))
+
+
+def targets(root=ROOT, *, site=None):
     """公式サイトが実際に案内しているURLだけを照合する。"""
-    profile = json.loads((root / 'site/src/data/site.json').read_text(encoding='utf-8'))['profile']
+    profile = (site or site_data(root))['profile']
     rows = [{'kind': 'profile', 'label': row['label'], 'url': row['url'], 'needs': ['name', 'official']} for row in profile['profiles']]
     listed = dict.fromkeys(LISTING.findall((root / 'site/src/data/evidence.ts').read_text(encoding='utf-8')))
     # 第三者の記事は「○○氏」と名字だけで紹介することがある。
@@ -37,7 +42,25 @@ def squeeze(text):
     return re.sub(r'\s+', '', unicodedata.normalize('NFKC', unescape(text))).casefold()
 
 
-def inspect(row, name, host, permitted, get=follow):
+class OfficialLink(HTMLParser):
+    def __init__(self, host):
+        super().__init__()
+        self.host = host
+        self.found = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag != 'a' or self.found:
+            return
+        try:
+            url = urlsplit((dict(attrs).get('href') or '').strip())
+            self.found = (url.scheme in ('', 'http', 'https') and url.hostname == self.host
+                          and url.username is None and url.port in (None, 80, 443))
+        except ValueError:
+            # 壊れたリンクがあっても、次のリンクを調べる。
+            pass
+
+
+def inspect(row, name, host, permitted, get=follow, *, brand=None):
     """確認できた・記載がない・確認できないを分ける。確認できないことを、記載がないとは扱わない。"""
     try:
         if not permitted(row['url']):
@@ -49,10 +72,22 @@ def inspect(row, name, host, permitted, get=follow):
         return {**row, 'status': 'gone', 'detail': f'HTTP {status}。公式サイトから案内しているページが見つからない'}
     if status != 200:
         return {**row, 'status': 'unconfirmed', 'detail': f'HTTP {status}'}
-    text = squeeze(body.decode('utf-8', 'replace'))
+    if not body.strip():
+        return {**row, 'status': 'unconfirmed', 'detail': 'ページの内容を取得できない'}
+    html = body.decode('utf-8', 'replace')
+    text = squeeze(html)
     found = {'name': squeeze(name) in text, 'family': squeeze(name.split()[0]) in text, 'official': host in text}
     missing = [key for key in row['needs'] if not found[key]]
+    # URLの文字だけでも従来の照合は通す。実際のリンクと屋号は参考にする。
+    link = OfficialLink(host)
+    try:
+        link.feed(html)
+        link.close()
+    except AssertionError:
+        link.found = None
+    presence = {'name': found['name'], 'brand': squeeze(brand or site_data(ROOT)['brand']) in text, 'link': link.found}
     return {**row, 'status': 'missing' if missing else 'matched', 'missing': missing,
+            'presence': presence,
             'detail': '、'.join(MEANINGS[key] for key in missing or row['needs']) + ('の記載を確認できない' if missing else 'の記載を確認')}
 
 
@@ -81,10 +116,11 @@ def check(root, history, origin, now, *, permitted=None, get=follow):
     path = history / FOLDER / f'{now.date().isoformat()}.json'
     if path.is_file():
         return json.loads(path.read_text(encoding='utf-8'))
-    name, rows = targets(root)
+    site = site_data(root)
+    name, rows = targets(root, site=site)
     permitted = permitted or robots_checker()
     with ThreadPoolExecutor(max_workers=4) as pool:
-        items = list(pool.map(lambda row: inspect(row, name, urlsplit(origin).hostname, permitted, get), rows))
+        items = list(pool.map(lambda row: inspect(row, name, urlsplit(origin).hostname, permitted, get, brand=site['brand']), rows))
     before = previous(history, origin, now.date())
     items = [carried(item, before) for item in items]
     result = {'date': now.date().isoformat(), 'checked_at': now.isoformat(), 'origin': origin, 'items': items}

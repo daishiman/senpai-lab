@@ -141,7 +141,7 @@ export async function onRequest(context) {
     }
   }
   try {
-    const contacts = ['overview', 'contacts', 'people', 'actions'].includes(view) ? await getContactContext(env, url.searchParams, view === 'actions' ? 'overview' : view) : null;
+    const contacts = ['overview', 'contacts', 'people', 'actions'].includes(view) ? await getContactContext(env, url.searchParams, view, snapshot?.scopes?.ga4?.end) : null;
     const cases = ['overview','actions','contacts','reach','search','aio'].includes(view) ? await loadCaseContext(env, view === 'contacts' ? url.searchParams.get('id') : null, new Date(Date.now()-86400000)) : null;
     const operations = view === 'system' ? await loadOperationHistory(env) : null;
     let journey = null;

@@ -23,6 +23,7 @@ function rankLookup(report) {
 
 export function rank(row) {
   if (row.position) return `${number(row.position)}位`;
+  if (row.depth > 0 && row.depth < 5) return `取得${number(row.depth)}件のため順位は未確定`;
   return row.depth ? `${number(row.depth)}件に掲載なし` : '自然検索の結果なし';
 }
 

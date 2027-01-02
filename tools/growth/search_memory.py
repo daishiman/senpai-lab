@@ -314,7 +314,7 @@ def previous_changes(history, path, *, checks=(), rules=()):
         effect = item.get('subsequent_observation') or {}
         difference = effect.get('difference')
         if (state == 'updated' and effect.get('path') == path and effect.get('scope') and effect.get('scope') != 'ga4'
-                and not effect.get('overlapping_updates') and type(difference) in (int, float) and -1 <= difference <= 1):
+                and not effect.get('reference') and not effect.get('overlapping_updates') and type(difference) in (int, float) and -1 <= difference <= 1):
             row['search_ctr'] = '低下' if difference < 0 else '上昇' if difference > 0 else '同率'
         result.append(row)
         if len(result) == 12:
