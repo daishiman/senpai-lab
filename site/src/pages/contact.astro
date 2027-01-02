@@ -62,7 +62,7 @@ const outline = [
       </div>
     </PageIntro>
     <div class="content-column">
-      <section class="intake group-card-action" aria-labelledby="intake-title" data-interest-section="contact_options">
+      <section class="intake" aria-labelledby="intake-title" data-interest-section="contact_options">
         <h2 id="intake-title">お問い合わせ窓口</h2>
         <p><PhraseText text="AIが職場で定着しないなど、困っている仕事を一つお聞かせください。企業規模や役職を問わず、地域活動や協業のご連絡も歓迎します。" /></p>
         {formUrl && (
@@ -101,12 +101,12 @@ const outline = [
         <dl class="fact-list fact-list-wide consultation-details">
           <div>
             <dt>返信と日程調整</dt>
-            <dd><p><PhraseText text={site.contact.initialConsultation} /></p><p>{formUrl && '自動受付メールの後、'}受付順にメールで返信し、所要時間をお伝えします。</p></dd>
+            <dd><p><PhraseText text={site.contact.initialConsultation} /></p><p><PhraseText text={`${formUrl ? '自動受付メールの後、' : ''}受付順にメールで返信し、所要時間をお伝えします。`} /></p></dd>
           </div>
           <div id="visit-area">
             <dt>対応エリア</dt>
             <dd>
-              <p class="visit-places">{workplaceVisit.places.map(place => <span>{place.name}</span>)}</p>
+              <p class="area-places">{workplaceVisit.places.map(place => <span>{place.name}</span>)}</p>
               <ul>{visitGuide.map(text => <li><PhraseText {text} /></li>)}</ul>
             </dd>
           </div>
@@ -125,8 +125,8 @@ const outline = [
       <section aria-labelledby="support-stages">
         <h2 id="support-stages">支援の範囲と費用</h2>
         <ul class="support-choice">
-          <li>プラグインやスキルなどを自社用に開発する場合は、<SiteLink href="/services/workflows/">AI業務自動化支援</SiteLink>です。</li>
-          <li>開発せず、既存のAIや業務ツールを活用する場合は、<SiteLink href="/services/ai-adoption/">AI導入・業務改善支援</SiteLink>です。</li>
+          <li>プラグインやスキルなどを自社用に開発する場合は、<SiteLink class="text-link" href="/services/workflows/">AI業務自動化支援</SiteLink>です。</li>
+          <li>開発せず、既存のAIや業務ツールを活用する場合は、<SiteLink class="text-link" href="/services/ai-adoption/">AI導入・業務改善支援</SiteLink>です。</li>
         </ul>
         <SiteLink class="text-link" href="/services/#service-difference">日報の例で2つの支援を比べる <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <ServiceFlow steps={supportStages} label="相談から導入後までの支援の範囲" />
@@ -177,7 +177,7 @@ const outline = [
   .consultation-details dd p { margin: 0; }
   .consultation-details dd p + p { margin-top: .65rem; }
   .consultation-details ul { margin: 0; }
-  .consultation-details dd .visit-places { display: flex; flex-wrap: wrap; gap: 0 1rem; margin-bottom: .4rem; color: var(--text); font-weight: 650; }
+  .consultation-details .area-places + ul { margin-top: .4rem; }
   .support-choice { margin: 0 0 .4rem; padding-inline-start: 1.2rem; word-break: auto-phrase; }
   @media (max-width: 639px) {
     .contact-quick { display: grid; gap: .15rem; }

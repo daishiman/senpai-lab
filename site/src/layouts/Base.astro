@@ -150,7 +150,7 @@ const structuredData = canonical
           <SiteLink href="/contact/#visit-area">対応エリアと日程のご相談 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           <span>オンライン相談：全国</span>
         </p>
-        <p class="footer-social-guide">AI活用のヒントを発信中です。フォローやチャンネル登録をお願いします。</p>
+        <p class="footer-social-guide"><span><PhraseText text="AI活用のヒントを発信中です。フォローやチャンネル登録をお願いします。" /></span></p>
         <SocialLinks label="SNSの発信先" links={primarySocialLinks} variant="icons" />
       </div>
       {/* 404ページは入力されたURLをそのまま開くため、URL内の文字が計測へ流れないようにする。 */}
@@ -340,8 +340,8 @@ const structuredData = canonical
   .action-secondary:hover { background: var(--surface-alt); color: var(--accent-hover); }
   /* 文字が折り返しても、矢印は最後の文字のすぐ後ろに続ける。 */
   .text-link { display: inline-block; align-content: center; min-height: 44px; min-width: 44px; font-weight: 600; word-break: auto-phrase; text-wrap: var(--tidy-wrap); }
-  .text-link:has(> .motion-arrow) { text-decoration: none; }
-  .text-link > .motion-arrow { display: inline-block; flex-shrink: 0; }
+  .text-link:has(.motion-arrow) { text-decoration: none; }
+  .text-link > .motion-arrow { flex-shrink: 0; }
   .related-sources { max-width: calc(var(--prose-measure) + 1.5rem); margin-top: 1rem; border-top: 1px solid var(--border); }
   .related-sources:not(details) { padding-block-start: .65rem; }
   .site-footer { background: var(--surface); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); }

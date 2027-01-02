@@ -23,16 +23,12 @@ const areas: (typeof onlineConsultation & { note?: string })[] = [
 
 <style>
   .service-area { container-type: inline-size; }
-  .area-steps { display: grid; border: 1px solid var(--border); border-radius: var(--radius-group); background: var(--surface); }
-  .area-steps > section { min-width: 0; padding: var(--space-card); }
-  .area-steps > section + section { border-top: 1px solid var(--border); }
-  .area-steps h3 { margin: 0; color: var(--accent); font-size: var(--type-small); font-weight: 700; line-height: 1.5; }
-  .area-places { display: flex; flex-wrap: wrap; gap: 0 1.1rem; margin: .25rem 0 0; padding: 0; list-style: none; }
-  .area-places li { margin: 0; color: var(--text); font-size: var(--type-h4); font-weight: 650; line-height: 1.7; }
+  .area-steps { display: grid; gap: 1.25rem 2rem; }
+  .area-steps > section { min-width: 0; padding: 0; border: 0; }
+  .area-steps h3 { margin: 0 0 .25rem; color: var(--muted); font-size: var(--type-small); font-weight: 600; }
   .area-steps p { margin: .4rem 0 0; color: var(--muted); font-size: var(--type-small); line-height: 1.7; }
   /* 地域名の多い対面相談の欄を広く取る。 */
-  @container (min-width: 46rem) {
-    .area-steps { grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); }
-    .area-steps > section + section { border-top: 0; border-left: 1px solid var(--border); }
+  @container (min-width: 38rem) {
+    .area-steps { grid-template-columns: minmax(0, 1fr) max-content; }
   }
 </style>

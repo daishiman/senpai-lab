@@ -1,19 +1,30 @@
 ---
-// 一覧で見せる「項目｜要点」の短い表。全文は詳細ページか「取り組みの詳細を見る」の中に置く。
+// 全文は詳細ページか「取り組みの詳細を見る」の中に置く。
 import PhraseText from './PhraseText.astro'
 
+export type Step = string | { text: string; human: true }
+
 interface Props {
-  rows: readonly (readonly [label: string, text: string])[]
+  rows?: readonly (readonly [label: string, text: string])[]
+  /** 順番のある作業例。誰がするかを文の主語にし、項目名を付けない。 */
+  steps?: readonly Step[]
   /** 「変化」の行に動きを付ける。事例が並ぶページでは1件目だけに使う。 */
   highlight?: boolean
 }
-const { rows, highlight = false } = Astro.props
+const { rows = [], steps, highlight = false } = Astro.props
 // 一覧が長文に戻らないよう、2行ほどに収まる長さを超えたら公開前に止める。
 const limit = 34
-const long = rows.find(([, text]) => text.length > limit)
-if (long) throw new Error(`一覧の要点は${limit}字までにしてください（${long[1].length}字）: ${long[1]}`)
+const sequence = steps?.map(step => typeof step === 'string' ? { text: step, human: false } : step)
+const long = sequence?.find(step => step.text.length > limit)?.text ?? rows.find(([, text]) => text.length > limit)?.[1]
+if (long) throw new Error(`一覧の要点は${limit}字までにしてください（${long.length}字）: ${long}`)
+// 事例は続けて読む話なので、項目名を小見出しとして文の上に置く。
+const story = rows.every(([label]) => ['困りごと', '取り組み', '変化', '学び'].includes(label))
 ---
 
-<dl class="fact-list">
-  {rows.map(([label, text]) => <div><dt>{label}</dt><dd><PhraseText {text} emphasis={highlight && label === '変化' ? 'change' : undefined} /></dd></div>)}
-</dl>
+{sequence
+  ? <ol class="work-steps">
+    {sequence.map(({ text, human }) => <li class:list={{ 'human-step': human }}><p><PhraseText {text} /></p></li>)}
+  </ol>
+  : <dl class:list={['fact-list', { 'fact-story': story }]}>
+    {rows.map(([label, text]) => <div class:list={{ 'fact-change': label === '変化' }}><dt>{label}</dt><dd><PhraseText {text} emphasis={highlight && label === '変化' ? 'change' : undefined} /></dd></div>)}
+  </dl>}

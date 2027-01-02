@@ -1,4 +1,5 @@
 ---
+import PhraseText from './PhraseText.astro'
 import SiteLink from './SiteLink.astro'
 import { articlePath, articles } from '../data/articles'
 import { servicePath, servicesInDisplayOrder } from '../lib/site-data'
@@ -15,7 +16,7 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
 
 <details id="analytics-settings" class="frame analytics" data-analytics={measurementId} data-public-paths={JSON.stringify(publicPaths)} hidden>
   <summary>アクセス計測の設定<span data-analytics-status></span></summary>
-  <p id="analytics-description">参照元、閲覧ページ、滞在時間、リンクの表示・クリックをGoogle Analyticsで集計します。日本国内からの閲覧では計測が有効になります。いつでも停止できます。<br />詳しくは<SiteLink href="/privacy/">プライバシーポリシー</SiteLink>をご覧ください。</p>
+  <p id="analytics-description"><span><PhraseText text="参照元、閲覧ページ、滞在時間、リンクの表示・クリックをGoogle Analyticsで集計します。日本国内からの閲覧では計測が有効になります。いつでも停止できます。" /></span><br />詳しくは<SiteLink href="/privacy/">プライバシーポリシー</SiteLink><span>をご覧ください。</span></p>
   <div class="choices" role="group" aria-label="アクセス計測" aria-describedby="analytics-description">
     <button type="button" data-analytics-choice="allow" aria-pressed="false">計測する</button>
     <button type="button" data-analytics-choice="deny" aria-pressed="false">計測しない</button>
@@ -309,6 +310,8 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
   .analytics { margin-bottom: 1.5rem; color: var(--muted); font-size: .9rem; }
   summary { display: list-item; width: fit-content; min-height: 44px; padding-block: .6rem; cursor: pointer; text-decoration: underline; }
   p { margin: 0 0 .5rem; }
+  p a { display: inline-block; line-height: max(44px, 1.85em); }
+  p > span:last-child { white-space: nowrap; }
   .choices { display: flex; flex-wrap: wrap; gap: .5rem; }
   button { min-height: 44px; padding: .35rem .7rem; color: var(--text); background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius-control); font: inherit; }
   button[aria-pressed="true"] { font-weight: 750; text-decoration: underline; }

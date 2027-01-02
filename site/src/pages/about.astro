@@ -47,7 +47,7 @@ const entity = {
     <div class="content-column">
       <section aria-labelledby="who-we-support">
         <h2 id="who-we-support">このような仕事の課題から</h2>
-        <ul>
+        <ul class="concerns">
           <li><PhraseText text="時間や手間がかかる業務を見直したい" /></li>
           <li><PhraseText text="担当者による手順や仕上がりの違いを減らしたい" /></li>
           <li><PhraseText text="社員が自分の仕事でAIを使えるようになりたい" /></li>
@@ -74,14 +74,14 @@ const entity = {
             </li>
           ))}
         </ul>
-        <SiteLink class="text-link" href="/services/">AI導入・業務自動化・研修の支援範囲と料金を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href="/services/"><PhraseText text="AI導入・業務自動化・研修の支援範囲と料金を見る" arrow="→" /></SiteLink>
       </section>
 
       <section aria-labelledby="our-activities">
         <h2 id="our-activities">実践と地域の活動</h2>
         <ul class="activity-links">
           <li>
-            <h3><SiteLink class="text-link" href={workPath('sns-writing')}>SNS原稿を作る仕組みの見直し <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
+            <h3><SiteLink class="text-link title-link" href={workPath('sns-writing')}><PhraseText text="SNS原稿を作る仕組みの見直し" arrow="→" /></SiteLink></h3>
             <p><PhraseText text="日々のAI活用で、原稿の手直しを次の改善に生かしています。" /></p>
           </li>
           <li>
@@ -110,7 +110,7 @@ const entity = {
 
       <section aria-labelledby="business-details">
         <h2 id="business-details">基本情報</h2>
-        <dl class="fact-list fact-list-wide">
+        <dl class="fact-list fact-attributes">
           <div><dt>事業名</dt><dd>{site.brand}</dd></div>
           <div><dt>所在地</dt><dd>{locationLabel}</dd></div>
           <div><dt>加盟団体</dt><dd><ProfileAffiliations /></dd></div>
@@ -118,7 +118,7 @@ const entity = {
             <dt>対面相談</dt>
             <dd>
               <p><PhraseText text="兵庫県内と大阪市周辺の方は、対面でもご相談いただけます。" /></p>
-              <SiteLink class="text-link" href="/contact/#visit-area">対応エリアと申し込み方法を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+              <SiteLink class="text-link" href="/contact/#visit-area"><PhraseText text="対応エリアと申し込み方法を見る" arrow="→" /></SiteLink>
             </dd>
           </div>
           <div><dt>オンライン相談</dt><dd>全国からご相談いただけます。</dd></div>
@@ -126,7 +126,7 @@ const entity = {
       </section>
 
       <PageFaq />
-      <section class="group-card-action" aria-labelledby="consultation">
+      <section class="contact-panel" aria-labelledby="consultation">
         <h2 id="consultation">ご相談</h2>
         <p><PhraseText text="兵庫県内でAI導入や業務改善を検討している方は、普段の仕事で何に時間がかかるかをお聞かせください。どの支援を依頼するかは、相談の中で一緒に考えます。" /></p>
         <ConsultationActions />
@@ -137,12 +137,13 @@ const entity = {
 
 <style>
   .intro-services { margin: .8rem 0 0; padding-inline-start: 1.2em; color: var(--muted); }
+  .concerns { margin: 0; padding-inline-start: 1.2em; }
   .support-steps { padding-inline-start: 1.5em; margin: 0; }
   .support-steps li { padding-inline-start: .25em; margin-bottom: 1rem; }
-  .support-steps li::marker { font-weight: 650; color: var(--accent); }
+  .support-steps li::marker { font-weight: 650; color: var(--muted); }
   .support-steps h3 { font-size: var(--type-h4); margin-bottom: .3rem; }
   .support-steps p { margin: 0 0 .4rem; }
-  dd a { display: inline-flex; align-items: center; min-height: 44px; }
+  dd a { display: inline-block; align-content: center; min-height: 44px; }
   .service-links, .activity-links { margin: 0; padding: 0; list-style: none; }
   .service-links li, .activity-links li { padding-block: .4rem .7rem; margin: 0; }
   .service-links li + li, .activity-links li + li { border-top: 1px solid var(--border); }

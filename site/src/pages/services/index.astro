@@ -1,5 +1,6 @@
 ---
-import CaseBrief from '../../components/CaseBrief.astro'
+import CasePreview from '../../components/CasePreview.astro'
+import CaseBrief, { type Step } from '../../components/CaseBrief.astro'
 import SiteLink from '../../components/SiteLink.astro'
 import ServiceConsultation from '../../components/ServiceConsultation.astro'
 import Base from '../../layouts/Base.astro'
@@ -14,8 +15,7 @@ import ServiceComparison from '../../components/ServiceComparison.astro'
 import ToolPolicy from '../../components/ToolPolicy.astro'
 import { faqGroups } from '../../data/faq'
 import { articlePath } from '../../data/articles'
-import { workPath, works } from '../../data/works'
-import { sentenceSegments } from '../../lib/phrase-text'
+import { works } from '../../data/works'
 import { areasServed, canonicalUrl, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
 
 // 先頭の段落だけを見せ、2つ目以降はPageIntroの開閉に入る。どれを選ぶかの基準は先頭に置く。
@@ -23,13 +23,8 @@ const introParagraphs = ['仕事の困りごとに合わせて、3つの支援�
 const description = 'AI導入・業務改善、自動化の仕組みの開発、法人向けAI研修の支援範囲と料金を比べられます。日報を例に、開発が必要な作業と今のツールでできる作業の違いを説明します。兵庫県内と大阪市周辺は対面、全国はオンラインで相談できます。初回相談は無料です。'
 // サービスごとに見せる代表例。企業への支援と自社の実践は、記録の種別からラベルを分ける。
 const caseLabels = { company: '企業への支援・研修', community: '地域での活動', own: '自社の実践' }
-const casesFor = (slug: string) => works.flatMap(work => {
-  if (work.group !== 'practice' || !work.featuredCase || !work.services.includes(slug)) return []
-  return [{
-    href: workPath(work), title: work.title, label: caseLabels[work.practiceKind],
-    brief: work.brief, summary: sentenceSegments(work.description ?? work.details?.context ?? '')[0],
-  }]
-})
+const casesFor = (slug: string) => works.filter(work =>
+  work.group === 'practice' && work.featuredCase && work.services.includes(slug))
 const outline = [
   { href: '#service-difference', label: '2つの支援の違い' },
   ...servicesInDisplayOrder.map(service => ({ href: `#service-${service.slug}`, label: service.title })),
@@ -68,15 +63,14 @@ const entity = {
     <PageIntro slot="intro" title="AI活用支援のサービス一覧" description={introParagraphs.join('\n')} detailLabel="支援の考え方・対応エリア" textMotion="arrive">
       <ul class="service-index" aria-label="3つの支援の対象と料金の目安">
         {servicesInDisplayOrder.map(service => <li><SiteLink href={`#service-${service.slug}`}>
-          <span><strong>{service.title}</strong><small><PhraseText text={service.concern} /></small></span>
+          <span><strong class="title-link"><PhraseText text={service.title} arrow="↓" /></strong><small><PhraseText text={service.concern} /></small></span>
           <ServicePriceBrief {service} showLabel={false} />
-          <span aria-hidden="true">↓</span>
         </SiteLink></li>)}
       </ul>
     </PageIntro>
     <div class="content-column">
       <section class="service-entry" aria-labelledby="service-difference">
-        <h2 id="service-difference">AI業務自動化支援とAI導入・業務改善支援の違い</h2>
+        <h2 id="service-difference"><span class="title-part">AI業務自動化支援と</span><span class="title-part">AI導入・業務改善支援の違い</span></h2>
         <ServiceComparison compact />
         <SiteLink class="text-link" href="/ai-cost/">AIで短縮できる時間と費用を試算する <span aria-hidden="true">→</span></SiteLink>
         <p class="service-reading"><PhraseText text="今ある機能で自動化できる場合は、AI導入・業務改善支援の範囲です。迷うときは、初回無料相談で、やりたいことを一つお聞かせください。" /></p>
@@ -88,33 +82,34 @@ const entity = {
         <ExtraCosts />
       </section>
       {servicesInDisplayOrder.map(service => (
-        <section class="service-entry content-split" aria-labelledby={`service-${service.slug}`}>
+        <section class="service-entry" aria-labelledby={`service-${service.slug}`}>
           <div class="group-head">
             <p class="service-concern"><PhraseText text={service.concern} /></p>
             <h2 id={`service-${service.slug}`}>
               <SiteLink href={servicePath(service.slug)}>{service.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
             </h2>
           </div>
-          <div class="service-description">
-            <p><PhraseText text={service.guideDescription} /></p>
-          </div>
-          <div class="service-aside">
-            {service.prices ? <>
-              <ServicePricing {service} compact highlight={service.slug === 'workflows'} />
-              <SiteLink class="text-link" href={`${servicePath(service.slug)}#agreement`}>料金・依頼条件の詳細 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-            </> : <div class="estimate-note">
-              <h3>料金の考え方</h3>
-              <p><PhraseText text={service.agreement.estimate} /></p>
-              <SiteLink class="text-link" href={`${servicePath(service.slug)}#agreement`}>見積もりについて <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-            </div>}
-            <ul class="fact-cards service-cases" aria-label={`${service.title}の実績・実践例`}>
-              {casesFor(service.slug).map(item => <li class="fact-card">
-                <span class="case-label">{item.label}</span>
-                <SiteLink class="text-link" href={item.href}><PhraseText text={item.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-                {item.brief ? <CaseBrief rows={item.brief} /> : <p><PhraseText text={item.summary} /></p>}
-              </li>)}
-            </ul>
-          </div>
+          {/* 説明が追従するのは料金の横だけにし、下の事例は全幅で読む。 */}
+          <section class="service-terms" aria-label={`${service.title}の内容と料金`}>
+            <div class="service-description">
+              <p><PhraseText text={service.guideDescription} /></p>
+            </div>
+            <div class="service-aside">
+              {service.prices ? <>
+                <ServicePricing {service} compact highlight={service.slug === 'workflows'} />
+                <SiteLink class="text-link" href={`${servicePath(service.slug)}#agreement`}><PhraseText text={`${service.title}の料金・依頼条件`} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+              </> : <div class="estimate-note">
+                <h3>料金の考え方</h3>
+                <p><PhraseText text={service.agreement.estimate} /></p>
+                <SiteLink class="text-link" href={`${servicePath(service.slug)}#agreement`}>見積もりについて <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+              </div>}
+            </div>
+          </section>
+          <ul class="fact-cards service-cases" aria-label={`${service.title}の実績・実践例`}>
+            {casesFor(service.slug).map(item => <li class="fact-card">
+              <CasePreview work={item} label={item.practiceKind && caseLabels[item.practiceKind]} />
+            </li>)}
+          </ul>
         </section>
       ))}
       <section class="service-entry" aria-labelledby="hyogo">
@@ -122,14 +117,14 @@ const entity = {
         <p><PhraseText text="何度も確認や書き直しが発生する仕事を一つ教えてください。初回は、普段の手順を口頭で説明いただけます。" /></p>
         <ul class="fact-cards task-examples">
           {([
-            ['議事録を早く作りたい', [['AI', '会議メモから決定事項・担当者・期限を抜き出す'], ['担当者', '元のメモと照らし合わせて共有する']], 'ai-adoption'],
-            ['注文の転記を減らしたい', [['AI', '注文メールから品名と数量を読み取る'], ['担当者', '読み取った内容を確認する'], ['自動', '自社の台帳へ登録する']], 'workflows'],
-            ['返信の基準をそろえたい', [['研修', '同じ問い合わせへの返信を、それぞれAIで下書き'], ['見直し', '文面を見比べ、送信前に確認することを決める']], 'training'],
-            ['見積もりを早く出したい', [['AI', '新旧の依頼文を比べ、変更点を探す'], ['担当者', '図面と照らして材質・数量を確かめ、金額を決める']], 'ai-adoption'],
-          ] as [string, [string, string][], string][]).map(([label, steps, slug]) => <li class="fact-card">
+            ['議事録を早く作りたい', ['AIが会議メモから決定事項・担当者・期限を抜き出します。', { text: '担当者が議事録を元のメモと照らし合わせて共有します。', human: true }], 'ai-adoption'],
+            ['注文の転記を減らしたい', ['AIが注文メールから品名と数量を読み取ります。', { text: '担当者が、AIの読み取った品名と数量を確認します。', human: true }, '確認した注文内容を、自動で自社の台帳へ登録します。'], 'workflows'],
+            ['返信の基準をそろえたい', ['研修で、同じ問い合わせへの返信をそれぞれAIで下書きします。', '見直しでは文面を見比べ、送信前に確認することを決めます。'], 'training'],
+            ['見積もりを早く出したい', ['AIが新旧の依頼文を比べ、変更点を探します。', { text: '担当者が図面と照らして材質・数量を確かめ、金額を決めます。', human: true }], 'ai-adoption'],
+          ] satisfies [string, Step[], string][]).map(([label, steps, slug]) => <li class="fact-card">
             <h3><PhraseText text={label} /></h3>
-            <CaseBrief rows={steps} />
-            <SiteLink class="text-link" href={servicePath(slug)}>{servicesInDisplayOrder.find(item => item.slug === slug)?.title}を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+            <CaseBrief {steps} />
+            <SiteLink class="text-link" href={servicePath(slug)}><PhraseText text={`${servicesInDisplayOrder.find(item => item.slug === slug)?.title}を見る`} arrow="→" /></SiteLink>
           </li>)}
         </ul>
         <SiteLink class="text-link" href="/ai-cost/">見積もりなどの作業時間と費用を試算する <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
@@ -153,25 +148,18 @@ const entity = {
 
 <style>
   .task-examples { margin-bottom: 1.25rem; }
-  .task-examples h3 { margin: 0; }
-  .task-examples .text-link { margin-top: .5rem; align-self: flex-start; }
-  .service-index { margin: .8rem 0 0; padding: .35rem var(--card-inline); list-style: none; background: var(--surface); border: var(--card-line); border-radius: var(--card-radius); box-shadow: var(--shadow-rest); }
+  .task-examples .text-link { justify-self: start; }
+  .service-index { margin: .8rem 0 0; padding: 0; list-style: none; }
   .service-index li { margin: 0; }
   .service-index li + li { border-top: var(--row-rule); }
-  @media (max-width: 719px) {
-    :global(main .intro) > .service-index { margin-inline: var(--card-bleed); }
-  }
-  .service-index li > a { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto; align-items: center; gap: .35rem 1rem; padding-block: .65rem; color: var(--text); text-decoration: none; }
-  .service-index li > a:hover strong { color: var(--accent); text-decoration: underline; }
+  .service-index li > a { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); align-items: center; gap: .35rem 1rem; padding-block: .65rem; color: var(--text); text-decoration: none; }
   .service-index li > a > span:first-child { display: grid; gap: .25rem; }
   .service-index li > a small { font-size: var(--type-small); color: var(--muted); }
-  .service-index li > a > span:last-child { color: var(--accent); }
   @media (max-width: 650px) {
-    .service-index li > a { grid-template-columns: minmax(0, 1fr) auto; }
-    .service-index :global(.price-brief) { grid-column: 1; }
-    .service-index li > a > span:last-child { grid-column: 2; grid-row: 1; }
+    .service-index li > a { grid-template-columns: minmax(0, 1fr); }
   }
-  .service-entry h2 a { display: inline-flex; gap: .65rem; align-items: center; min-height: 44px; color: inherit; text-decoration: none; }
+  .service-entry h2 a { display: inline-block; align-content: center; min-height: 44px; color: inherit; text-decoration: none; }
+  .service-entry h2 .motion-arrow { color: var(--accent); font-size: .8em; }
   .service-entry h2 a:is(:hover, :focus-visible) { text-decoration: underline; }
   .service-entry p { margin: 0; }
   .service-entry p + p { margin-top: 1rem; }
@@ -181,21 +169,19 @@ const entity = {
   @media (max-width: 480px) {
     .comparison-links { display: grid; }
   }
-  .service-concern { color: var(--accent); font-weight: 650; }
-  .service-cases .case-label { display: block; color: var(--muted); font-size: var(--type-label); font-weight: 700; }
-  .service-cases p { color: var(--muted); font-size: var(--type-small); }
+  .service-concern { color: var(--muted); font-weight: 650; }
+  .service-terms { display: grid; gap: .9rem; padding: 0; border: 0; }
+  .service-terms > * { min-width: 0; }
+  .service-description :global(.sentence:first-child) { font-size: var(--type-lead); font-weight: 600; }
   .service-aside :global(.service-pricing) { margin-top: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16.5rem), 1fr)); }
   .estimate-note { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-group); padding: .9rem 1rem; }
   .estimate-note p { margin-top: .35rem; font-size: .9rem; }
   @media (min-width: 1024px) {
-    .service-entry { grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr); }
-  }
-  @media (min-width: 1024px) and (min-height: 600px) {
-    /* 固定した題名（pinned-titles.css）の下で止める。 */
-    .service-description { position: sticky; top: calc(var(--site-header-height) + var(--pin-height) + 1rem); align-self: start; }
+    .service-terms { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); align-items: start; column-gap: clamp(1.75rem, 3.5vw, 2.75rem); }
+    /* 料金を読む間、どの支援の説明かを横に残す。上に残る題名には隠さない。 */
+    .service-description { position: sticky; top: calc(var(--site-header-height) + var(--pin-height) + 1rem); }
   }
   @media (max-width: 1023px) {
-    .service-entry { gap: .9rem; }
     .service-aside :global(.service-pricing) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
   }
 </style>

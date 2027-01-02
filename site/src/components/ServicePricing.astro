@@ -50,7 +50,7 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
 </ul>
 {commonEstimateNote && <p class="common-estimate-note"><PhraseText text={commonEstimateNote} /></p>}
 {deliveryNote && (compact ? <details class="price-conditions">
-  <summary>研修の開催方法と出張費（原則対面・出張費は別途）</summary>
+  <summary><PhraseText text="研修の開催方法と出張費（原則対面・出張費は別途）" /></summary>
   <p class="common-estimate-note"><PhraseText text={deliveryNote} /></p>
 </details> : <div class="delivery-note"><strong>研修の開催方法と出張費</strong><p><PhraseText text={deliveryNote} /></p></div>)}
 {!compact && <p class="separate-usage-fee"><PhraseText text={site.toolPolicy.usageFeeNote} /></p>}
@@ -62,7 +62,7 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
 
 <style>
   .service-pricing { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: clamp(1rem, 1.7vw, 1.5rem); max-width: 58rem; margin: var(--space-group) 0; padding: 0; list-style: none; }
-  .price-card { display: flex; flex-direction: column; gap: 1.25rem; min-width: 0; margin: 0; padding: var(--space-card); border: 1px solid var(--border); border-radius: var(--radius-group); background: var(--surface); }
+  .price-card { display: flex; flex-direction: column; gap: 1.25rem; min-width: 0; margin: 0; padding-block: .5rem; }
   @supports (grid-template-rows: subgrid) {
     .compare-plans:not(.compact) .price-card {
       display: grid;
@@ -73,7 +73,7 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
   .price-card h3 { font-size: var(--type-h3); }
   p { margin: 0; }
   .price-audience { margin-top: .35rem; color: var(--muted); font-size: var(--type-small); }
-  .standard-fee { font-weight: 600; color: var(--accent); font-size: var(--type-small); }
+  .standard-fee { font-weight: 600; font-size: var(--type-small); }
   .price-amount { container-type: inline-size; padding-top: .8rem; border-top: 1px solid var(--border); }
   .price-amount p + p { margin-top: .3rem; }
   .estimate-note { padding-top: .35rem; border-top: 1px solid var(--border); color: var(--muted); font-size: var(--type-small); }
@@ -81,23 +81,21 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
   .price-support { padding-top: .8rem; border-top: 1px solid var(--border); }
   .price-support h4 { margin: 0 0 .55rem; font-size: var(--type-h4, 1.15rem); }
   .support-examples { margin: 0; padding-inline-start: 1.15rem; list-style: disc; font-size: var(--type-body); }
-  .support-examples li::marker { color: var(--accent); }
   .support-examples li + li { margin-top: .4rem; }
   .compact { max-width: 100%; gap: .6rem; margin: .75rem 0 0; }
-  .compact .price-card { gap: .6rem; padding: .9rem 1rem; }
+  .compact .price-card { gap: .6rem; padding: 0; }
   .compact h3 { font-size: var(--type-h4); }
   .compact .price-amount { padding-top: .65rem; }
   .agreement-note { margin-top: .8rem; }
   .agreement-note h4 { font-size: var(--type-small); margin: 0; }
   .common-estimate-note { margin: .6rem 0 0; color: var(--muted); font-size: var(--type-small); }
   .delivery-note { margin-block: var(--space-group) .8rem; padding: .95rem var(--group-inset); background: var(--surface-alt); border-radius: var(--radius-control); font-size: var(--type-small); }
-  .delivery-note strong { display: block; color: var(--accent); }
+  .delivery-note strong { display: block; }
   .delivery-note p { margin: .3rem 0 0; }
   .separate-usage-fee { margin: .65rem 0 0; color: var(--muted); font-size: var(--type-small); }
-  .common-plan-term { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem; margin: .5rem 0 .65rem; padding: .7rem 1rem; border-radius: var(--radius-control); background: var(--surface-alt); font-size: var(--type-body); font-weight: 650; color: var(--accent); }
+  .common-plan-term { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem; margin: .5rem 0 .65rem; padding: .7rem 1rem; border-radius: var(--radius-control); background: var(--surface-alt); font-size: var(--type-body); font-weight: 650; }
   .common-plan-term strong { font-size: 1.35em; font-weight: 750; white-space: nowrap; }
-  .common-plan-support { display: grid; gap: .25rem; padding: 1rem; margin: .65rem 0; border-radius: var(--radius-control); background: var(--surface-alt); }
-  .common-plan-support strong { color: var(--accent); }
+  .common-plan-support { display: grid; max-inline-size: none; gap: .25rem; padding: 1rem; margin: .65rem 0; border-radius: var(--radius-control); background: var(--surface-alt); }
   .common-plan-term + .service-pricing { margin-top: 0; }
   .common-plan-support + .service-pricing { margin-top: 1rem; }
   .price-conditions { margin-top: var(--space-group); padding: .45rem 1rem; background: var(--surface-alt); border-radius: var(--radius-control); }

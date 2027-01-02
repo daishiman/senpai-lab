@@ -80,7 +80,7 @@ const entity = {
 
       <section aria-labelledby="career-title">
         <h2 id="career-title">これまでの経験</h2>
-        <dl class="fact-list fact-list-wide">
+        <dl class="fact-list fact-list-wide career">
           <div><dt>建設設備の現場管理・9年間</dt><dd><PhraseText text="兵庫県立大学の工学部から大学院へ進み、建設設備会社に就職しました。ビルやホテル、工場などの設備工事で図面作成、工程・仕様の調整、現場の管理に携わりました。" /></dd></div>
           <div><dt>2021年 ソフトウェア開発へ</dt><dd><PhraseText text="エンジニアへ転身し、システムの動作検証や開発を経験しました。AIへの指示文の設計から、業務に必要な情報を集めて処理するAIエージェントの開発まで取り組んできました。" /></dd></div>
           <div><dt>2025年10月 独立</dt><dd><PhraseText text="AIの個別相談を始めた経験をもとに独立し、明石を拠点に企業のAI導入・業務改善、独自の業務自動化の仕組みづくり、法人向け研修を行っています。" /></dd></div>
@@ -153,7 +153,7 @@ const entity = {
       </section>
 
       <PageFaq />
-      <section class="group-card-action" aria-labelledby="consultation">
+      <section class="contact-panel" aria-labelledby="consultation">
         <h2 id="consultation">ご相談</h2>
         <p><PhraseText text="見直したい業務やAIの使い方について、仕事の状況からお聞かせください。" /></p>
         <ConsultationActions>
@@ -174,7 +174,7 @@ const entity = {
   .case-links { list-style: none; margin: 0; padding: 0; }
   .case-links li { margin: 0; }
   .case-links li + li { border-top: var(--row-rule); }
-  .case-links :global(.text-link) { display: flex; justify-content: space-between; gap: .8rem; padding-block: .55rem; }
+  .case-links :global(.text-link) { padding-block: .55rem; }
   .areas p { margin: 0; }
   .areas li > p { margin-block-start: .5rem; }
 </style>

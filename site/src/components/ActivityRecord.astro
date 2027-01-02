@@ -20,7 +20,7 @@ const { work, heading: Heading = 'h2', highlight = false } = Astro.props
 const hasPhotos = Boolean(work.photos?.length)
 const services = site.services.filter(service => work.services.includes(service.slug))
 const summary = work.description ?? work.details?.context
-// 事例が並ぶ一覧（h3）では要点の表だけを先に見せ、全文は「取り組みの詳細を見る」に入れる。
+// 事例が並ぶ一覧（h3）では要点だけを先に見せ、全文は「取り組みの詳細を見る」に入れる。
 const brief = Heading === 'h3' ? work.brief : undefined
 const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
 ---
@@ -42,7 +42,7 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
       {reading && <p><SiteLink class="text-link" href={reading.href}><PhraseText text={reading.label} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>}
       {(work.details || brief) && (
         <details class="related-sources" data-motion-disclosure>
-          <summary>取り組みの詳細を見る</summary>
+          <summary aria-describedby={`${work.id}-title`}>取り組みの詳細を見る</summary>
           <dl class="fact-list fact-list-wide case-details">
             {brief && work.description && <div><dt>取り組みの内容</dt><dd><PhraseText text={work.description} /></dd></div>}
             {work.details && (brief || work.description) && <div><dt>紹介した背景</dt><dd><PhraseText text={work.details.context} /></dd></div>}
@@ -80,15 +80,17 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
   .record-title:is(h3) { max-width: var(--reading-column); margin-bottom: .9rem; }
   .activity-record time { margin-inline-start: .75rem; font-weight: 400; }
   .record-copy > p:first-child { margin-top: 0; }
-  .record-outcome { margin-block: .6rem; padding: .8rem 1rem; background: var(--surface-alt); border-radius: var(--radius-control); }
-  .record-outcome strong { font-size: var(--type-small); color: var(--accent); }
-  .record-outcome p { margin: .25rem 0 0; }
-  .record-outcome .record-note { color: var(--muted); font-size: var(--type-small); }
+  .record-outcome { margin-block: .6rem; }
+  .record-outcome strong { font-size: var(--type-label); font-weight: 600; color: var(--muted); }
+  .record-outcome p { margin: 0; font-weight: 700; }
+  .record-outcome .record-note { margin-top: .25rem; color: var(--muted); font-size: var(--type-small); font-weight: 400; }
+  /* 1件の中は線で区切らず、要点の続きとして開けるようにする。 */
+  .record-copy :global(.related-sources:not([open])) { margin-top: .35rem; border-top: 0; }
   .record-photos { display: grid; gap: 1rem; }
   .record-references h3 {margin: 0 0 .35rem; font-size: var(--type-h4); }
   .record-copy .record-references { margin-top: 1.1rem; }
   .case-details { margin-bottom: .75rem; }
-  .record-services { display: flex; flex-wrap: wrap; gap: 0 .8rem; margin-top: .8rem; }
+  .record-services { display: flex; flex-wrap: wrap; gap: 0 1.5rem; margin-top: .35rem; }
   @media (max-width: 1023px) {
     .record-grid { gap: 1rem; }
     .record-photos { max-width: 36rem; }
