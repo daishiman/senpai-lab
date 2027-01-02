@@ -1,6 +1,6 @@
 ---
-import CasePreview from '../components/CasePreview.astro'
 import CaseBrief from '../components/CaseBrief.astro'
+import CasePreview from '../components/CasePreview.astro'
 import SiteLink from '../components/SiteLink.astro'
 import FormConsultationLink from '../components/FormConsultationLink.astro'
 import ProfileName from "../components/ProfileName.astro"
@@ -31,11 +31,10 @@ const mainPriceLabel = mainPrice
   ? `業務自動化 ${priceUnitLabels[mainPrice.unit]}${formatYen(mainPrice.amount)}〜（税抜）・契約条件`
   : '業務自動化の料金'
 const homeCases = [
-  // 導入先の報告がある身近な仕事を先に、自社の実践を最後に置く。
-  'minutes-adoption',
   'dispatch-sheet-digitization',
   'ai-adoption-design-practice',
   'ai-evaluation-practice',
+  'minutes-adoption',
 ].map(workById)
 const homeSections = [
   { href: '#services', label: '支援内容', interest: 'home_outline_services' },
@@ -75,11 +74,11 @@ const entity = {
         <MotionHeading motion="stagger"><span class="motion-phrase">{visitRegion}の</span><span class="motion-phrase">AI業務効率化支援</span></MotionHeading>
         <p class="hero-offering"><PhraseText text="AIに任せる作業と、人が判断する作業を一緒に決めます。" emphasis="promise" /></p>
         <div class="hero-example">
-          <p>日程調整メールの例</p>
-          <CaseBrief steps={[
-            'AIが返信案を作ります。',
-            { text: '担当者が宛先・文面・日程を確認し、承認します。', human: true },
-            '承認後は自動で、メールの送信と予定の登録をします。',
+          <p>例：日程調整メール</p>
+          <CaseBrief rows={[
+            ['AI', '返信案を作る'],
+            ['担当者', '宛先・文面・日程を確認し、承認する'],
+            ['自動', 'メールを送信し、予定を登録する'],
           ]} />
         </div>
         <div class="hero-actions">
@@ -129,8 +128,8 @@ const entity = {
       <div class="services-heading">
         <p class="subtle">例：日報の提出</p>
         <CaseBrief rows={[
-          ['開発なし', '今のフォームの設定で、日報の提出を上司に通知します。'],
-          ['開発あり', '承認済みの日報から、自社の工事台帳へ転記する機能を作ります。'],
+          ['開発なし', '今のフォームの設定で、上司に通知する'],
+          ['開発あり', '承認後に、自社の工事台帳へ転記する機能を作る'],
         ]} />
         <ServiceGuide />
       </div>
@@ -138,9 +137,10 @@ const entity = {
         {servicesInDisplayOrder.map(item => (
           <li>
             <SiteLink class="fact-card" href={servicePath(item.slug)} data-interest-link={`service_${item.slug.replaceAll('-', '_')}`}>
-              <h3 class="title-link">{item.concern.split(/(?<=、)/u).map((part, index, parts) => <span class="title-part"><PhraseText text={part} arrow={index === parts.length - 1 ? '→' : undefined} /></span>)}</h3>
+              <h3><PhraseText text={item.concern} /></h3>
               <p class="service-title"><PhraseText text={item.title} /></p>
               {item.prices?.length && <div class="service-rate"><ServicePriceBrief service={item} highlight={item.slug === mainService.slug} /></div>}
+              <span class="motion-arrow" aria-hidden="true">→</span>
               <CaseBrief rows={serviceBriefs[item.slug]} />
             </SiteLink>
           </li>
@@ -182,10 +182,9 @@ const entity = {
       <div class="profile-story">
         <p><PhraseText text="仕事の悩みを気軽に" /><PhraseText text="話せる場を、" /><PhraseText text="地元にもつくりたい。" /></p>
         <CaseBrief rows={[
-          ['担当', '必要に応じて業務自動化の仕組みを設計・開発します。'],
-          ['原点', '一人で仕事を抱えていた私が、仲間とAIを試す楽しさを知りました。'],
-          ['活動', '明石でAIの勉強会や交流会を開いています。'],
-          ['発信', '試した過程と失敗からの学びをYouTube・noteで伝えています。'],
+          ['原点', '仕事を一人で抱え込み、仲間とAIを試す楽しさを知る'],
+          ['活動', '明石でAIの勉強会・交流会を開催'],
+          ['発信', '試した過程と失敗からの学びをYouTube・noteで公開'],
         ]} />
         <ProfileInterview compact />
       </div>
@@ -216,7 +215,7 @@ const entity = {
     </section>
   </SectionBand>
 
-  <SectionBand quiet>
+  <SectionBand>
     <div class="home-columns">
       <section aria-labelledby="reading" data-interest-section="home_reading">
         <h2 id="reading">AI業務効率化・自動化のヒント</h2>
@@ -226,13 +225,13 @@ const entity = {
     </div>
   </SectionBand>
 
-  <SectionBand quiet>
+  <SectionBand>
     <div class="home-columns">
       <PublishingFeed />
     </div>
   </SectionBand>
 
-  <SectionBand quiet>
+  <SectionBand>
     <div class="home-columns">
       <div>
         <FaqSection group={faqGroups['/']} title="よくある質問" />
@@ -241,7 +240,7 @@ const entity = {
     </div>
   </SectionBand>
 
-  <SectionBand quiet>
+  <SectionBand>
     <div class="home-columns">
       <section aria-labelledby="news-title">
         <h2 id="news-title">お知らせ</h2>
@@ -277,14 +276,11 @@ const entity = {
   .hero-copy, .hero-photo { min-width: 0; }
   .hero-photo { width: 100%; max-width: 34rem; align-self: center; }
   .hero h1 span { display: block; }
-  .hero-label { font-size: var(--type-small); margin: 0 0 .65rem; color: var(--muted); font-weight: 700; }
+  .hero-label { font-size: var(--type-small); margin: 0 0 .65rem; color: var(--accent); font-weight: 700; }
   .hero-offering { font-size: var(--type-lead); font-weight: 650; margin: 1rem 0 .5rem; }
   .hero-example { margin: 0 0 1.1rem; }
-  .hero-example > p { margin: 0; color: var(--muted); font-size: var(--type-small); font-weight: 600; }
+  .hero-example > p { margin: 0; color: var(--muted); font-size: var(--type-small); }
   .hero-summary { display: grid; justify-items: start; gap: .25rem; margin: .75rem 0 0; color: var(--muted); }
-  .hero-summary :global(.fact-list) { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; margin: 0; }
-  /* 入らないときは項目ごと次の行へ送る。1行より長いときだけ、項目の中で折り返す。 */
-  .hero-summary :global(.fact-list > div) { display: flex; gap: .75rem; }
   .hero-summary > :global(.text-link) { font-size: var(--type-small); }
   .hero-actions { display: grid; justify-items: start; gap: .35rem; }
   .hero-primary {display:flex; flex-wrap:wrap; gap:.65rem; width:100%}
@@ -312,37 +308,31 @@ const entity = {
   .section-heading-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; }
   .services-heading .subtle { margin: 0; }
   .services-heading > :global(service-guide) { margin-top: .5rem; }
-  .section-count { color: var(--muted); font-weight: 650; white-space: nowrap; }
+  .section-count { color: var(--accent); font-weight: 650; white-space: nowrap; }
   @media (min-width: 900px) {
     .section-count { margin-inline-start: auto; }
   }
-  .service-links { position: relative; margin: .5rem 0 0; padding: 0; list-style: none; }
-  .service-links::before { position: absolute; inset: 0 0 auto; border-top: var(--row-rule); content: ''; transform-origin: left center; }
-  .service-links li { margin: 0; container-type: inline-size; }
-  .service-links li + li { border-top: var(--row-rule); }
+  .service-links { position: relative; display: grid; gap: .8rem; list-style: none; padding: .65rem 0 0; margin: 0; }
+  .service-links::before { position: absolute; inset: 0 0 auto; height: 1px; background: var(--border); content: ''; transform-origin: left center; }
+  .service-links li { min-width: 0; margin: 0; }
   .service-links a {
     display: grid;
-    align-items: start;
-    gap: .35rem;
-    padding-block: 1.25rem;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto 1fr;
+    gap: .4rem .75rem;
+    align-content: start;
+    min-height: 100%;
     color: var(--text);
     text-decoration: none;
   }
-  .service-links h3 { font-weight: 700; }
-  .service-title { margin: 0; font-size: var(--type-small); font-weight: 650; color: var(--muted); }
-  .service-rate { margin-block: .4rem; }
-  .service-links :global(.fact-list) { row-gap: .25rem; }
-  /* 文字を大きくして1行が短くなったら、項目名を文の上に置く。 */
-  @container (max-width: 17rem) {
-    .service-links :global(.fact-list) { grid-template-columns: minmax(0, 1fr); row-gap: .6rem; }
-    .service-links :global(.fact-list > div) { display: block; }
-  }
-  /* 画面の幅ではなく、文字の大きさに対して余裕があるときだけ料金を右に並べる。 */
-  @container (min-width: 34rem) {
-    .service-links a { grid-template-columns: minmax(0, 1fr) 15rem; column-gap: 1rem; }
-    .service-rate { grid-area: 1 / 2 / 4 / 3; margin: 0; }
-    .service-links :global(.fact-list) { grid-column: 1; }
-  }
+  .service-links a:is(:hover, :focus-visible) { border-color: var(--accent); box-shadow: var(--shadow-lift); }
+  .service-links a:hover h3 { color: var(--accent); text-decoration: underline; }
+  .service-links h3 { grid-area: 1 / 1; font-size: var(--type-h3); }
+  .service-links p { margin: 0; }
+  .service-title { grid-area: 2 / 1; font-size: var(--type-small); font-weight: 650; color: var(--muted); }
+  .service-links :global(.fact-list) { grid-area: 4 / 1 / 5 / 3; }
+  .service-rate { grid-area: 3 / 1 / 4 / 3; padding-top: .55rem; border-top: var(--row-rule); font-variant-numeric: tabular-nums; }
+  .service-links .motion-arrow { grid-area: 1 / 2; color: var(--accent); }
   .section-actions { margin-top: .75rem; }
   .section-actions :global(.text-link) { font-size: var(--type-small); }
 
@@ -358,9 +348,10 @@ const entity = {
   }
   .profile > :global(img) { grid-area: photo; }
   .profile-identity { grid-area: identity; min-width: 0; }
-  .profile-label { font-weight: 650; color: var(--muted); }
+  .profile-label { font-weight: 650; color: var(--accent); }
   .profile-story { grid-area: story; min-width: 0; }
-  .profile-story > p { margin: 0; font-size: var(--type-lead); font-weight: 600; }
+  .profile-story p { margin: 0; }
+  .profile-story :global(.text-link) { display: inline; }
   .profile-links { grid-area: links; min-width: 0; padding-top: .5rem; border-top: var(--row-rule); }
   .profile-links :global(.text-link) { font-size: var(--type-small); }
   .profile-more { flex: 1 0 100%; min-width: 0; }
@@ -386,6 +377,15 @@ const entity = {
     .home-layout .hero, .home-content > :global(.section-band) { width: 100%; }
     .home-layout > :global(.page-outline) { grid-column: 2; grid-row: 2; margin: 0; top: calc(var(--site-header-height) + 1rem); z-index: auto; padding: .65rem; }
     .home-content { grid-column: 1; grid-row: 2; }
+  }
+  @media (min-width: 1200px) {
+    /* 文字を大きくして読む人には、列を減らして料金や題名をはみ出させない。 */
+    .service-links { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+    .service-links h3 { min-block-size: 2.9em; }
+    @supports (grid-template-rows: subgrid) {
+      .service-links li, .service-links li > a { display: grid; grid-template-rows: subgrid; grid-row: span 4; }
+      .service-links li { row-gap: 0; }
+    }
   }
   @media (max-width: 899px) {
     .hero { grid-template-columns: minmax(0, 1fr); gap: 1.2rem; }

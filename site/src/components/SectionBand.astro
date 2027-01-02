@@ -4,14 +4,12 @@ interface Props {
   tone?: 'surface' | 'accent-hover'
   /** 中の飾り線（data-motion-line）を、読める位置に来たときに一度だけ引く。 */
   motion?: boolean
-  /** 補足の章。見出しの淡い緑を外し、主な章より静かにする。 */
-  quiet?: boolean
 }
 
-const { tone = 'surface', motion = false, quiet = false } = Astro.props
+const { tone = 'surface', motion = false } = Astro.props
 ---
 
-<div class:list={['section-band', { quiet }]} data-section-band data-motion-band={motion ? '' : undefined} style={`--band-color: var(--${tone})`}>
+<div class="section-band" data-section-band data-motion-band={motion ? '' : undefined} style={`--band-color: var(--${tone})`}>
   <div class="frame band-content" data-motion-anchor={motion ? '' : undefined}><slot /></div>
 </div>
 

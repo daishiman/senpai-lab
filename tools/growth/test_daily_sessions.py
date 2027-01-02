@@ -20,6 +20,8 @@ class DailySessionTest(unittest.TestCase):
         self.root = Path(temp.name)
         self.servers = set()
         self.enterContext(patch('ai_review.subscription_env', return_value={'PATH': '/bin:/usr/bin'}))
+        # 2つの担当は並行して動く。担当ごとに環境変数を書き換えて戻すと、もう片方の確認と競合する。
+        self.enterContext(patch.dict(os.environ, TMUX='active'))
 
     def launch(self, args, **options):
         self.assertEqual(args[0:2], ['tmux','-L'])
@@ -32,11 +34,10 @@ class DailySessionTest(unittest.TestCase):
         self.assertNotIn('資料', args)
         self.assertNotIn(session, self.servers)
         self.servers.add(session)
-        with patch.dict(os.environ, TMUX='active'):
-            try:
-                jobs.worker(Path(source), session)
-            except (ValueError, RuntimeError):
-                pass
+        try:
+            jobs.worker(Path(source), session)
+        except (ValueError, RuntimeError):
+            pass
 
     def test_two_new_servers_for_each_decision_and_each_review(self):
         def generate(folder, question, schema, settings, *, provider):

@@ -19,10 +19,10 @@ const flowSteps = steps.map(step => 'kind' in step
   <ol class="flow-steps" data-workflow-example={workflow ? '' : undefined}>
     {flowSteps.map((step, index) => (
       <li data-workflow-step={step.kind} data-motion-flow-step={motion && !workflow && index < flowSteps.length - 1 ? '' : undefined}>
-        <span class="flow-order" aria-hidden="true">{index + 1}</span>
+        {!workflow &&<span class="flow-order" aria-hidden="true">{index + 1}</span>}
         <div class="flow-card">
-          <h3>{step.period && <span class="flow-period">{step.period}</span>}<PhraseText text={step.title} /></h3>
           <div class="flow-copy">
+            <h3>{step.period && <span class="flow-period">{step.period}</span>}<PhraseText text={step.title} /></h3>
             {Array.isArray(step.description)
               ? <ul class="step-tasks">{step.description.map(task => <li><PhraseText text={task} /></li>)}</ul>
               : <p data-workflow-description={workflow ? '' : undefined}><PhraseText text={step.description} /></p>}
@@ -34,21 +34,80 @@ const flowSteps = steps.map(step => 'kind' in step
 </figure>
 
 <style>
-  .service-flow { margin: 1.2rem 0 0; }
-  .flow-steps { display: grid; gap: 1.4rem; list-style: none; padding: 0; margin: 0; }
-  .flow-steps > li { position: relative; min-width: 0; margin: 0; padding-inline-start: 2.1rem; }
-  .flow-order { position: absolute; inset: 0 auto auto 0; width: 1.5rem; color: var(--muted); font-size: var(--type-small); font-variant-numeric: tabular-nums; font-weight: 700; line-height: 1.7; text-align: center; }
-  /* 番号と番号の間を細い線と矢じりでつなぎ、上から下へ進む順番を示す。 */
-  .flow-steps > li:not(:last-child)::before { content: ''; position: absolute; inset: 1.9rem auto -.9rem .75rem; margin-inline-start: -.5px; border-inline-start: 1px solid var(--border); }
-  .flow-steps > li:not(:last-child)::after { content: ''; position: absolute; bottom: -.85rem; left: .75rem; width: .4rem; height: .4rem; border: solid var(--muted); border-width: 0 1px 1px 0; transform: translateX(-50%) rotate(45deg); }
-  .flow-card h3 { margin: 0; font-size: var(--type-h4); line-height: 1.5; }
-  .flow-period { display: inline-block; color: var(--muted); font-size: var(--type-small); margin-right: .85rem; font-variant-numeric: tabular-nums; }
-  .flow-card p, .step-tasks { margin: .3rem 0 0; line-height: 1.7; }
-  .step-tasks { padding-left: 1.15em; list-style: disc; }
-  .step-tasks li::marker { color: var(--muted); }
-  /* AIに任せる例では、人が確認・承認する段だけを強め、ほかの段の名前は静かにする。 */
-  .workflow .flow-card h3 { color: var(--muted); font-size: var(--type-small); }
-  .workflow .flow-card p { margin-top: .1rem; }
-  .workflow [data-workflow-step="confirm"] .flow-card h3 { color: var(--text); font-size: var(--type-h4); font-weight: 700; }
-  .workflow [data-workflow-step="confirm"] .flow-card p { font-weight: 600; }
+  .service-flow { margin: 0; container-type: inline-size; }
+  .flow-steps { display: grid; list-style: none; padding: 0; margin: 0; gap: 0; }
+  .flow-steps > li { display: flex; flex-direction: column; min-width: 0; margin: 0; }
+  .flow-card { min-width: 0; display: flex; align-items: flex-start; gap: .75rem; padding: .3rem 0; }
+  .flow-copy { min-width: 0; flex: 1; }
+  .flow-copy h3 { color: var(--text); margin: 0; font-size: var(--type-h4); line-height: 1.5; }
+  .flow-period { display: block; color: var(--accent); font-size: var(--type-small); margin-bottom: .18rem; font-variant-numeric: tabular-nums; }
+  .flow-copy p { color: var(--muted); margin: .25rem 0 0; line-height: 1.7; overflow-wrap: anywhere; }
+  .step-tasks { margin: .35rem 0 0; padding-left: 1.15em; color: var(--muted); list-style: disc; }
+  .step-tasks li { margin: 0; line-height: 1.65; }
+  .step-tasks li::marker { color: var(--accent); }
+  .numbered { --flow-marker-size: 2rem; --flow-marker-offset: .8rem; }
+  .numbered .flow-steps > li {
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--flow-marker-size) minmax(0, 1fr);
+    align-items: start;
+    column-gap: .85rem;
+    padding-bottom: .85rem;
+  }
+  .numbered .flow-steps > li:last-child { padding-bottom: 0; }
+  .flow-order {
+    display: grid;
+    place-items: center;
+    width: var(--flow-marker-size);
+    height: var(--flow-marker-size);
+    margin-top: var(--flow-marker-offset);
+    border-radius: 50%;
+    background: var(--deep);
+    color: var(--accent-text);
+    font-weight: 700;
+    line-height: 1;
+  }
+  /* 説明の高さに合わせ、次の番号まで線と矢印を伸ばす。 */
+  .numbered .flow-steps > li:not(:last-child)::before,
+  .numbered .flow-steps > li:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    left: calc(var(--flow-marker-size) / 2);
+    bottom: calc(.5rem - var(--flow-marker-offset));
+    pointer-events: none;
+  }
+  .numbered .flow-steps > li:not(:last-child)::before {
+    top: calc(var(--flow-marker-offset) + var(--flow-marker-size) + .15rem);
+    width: 2px;
+    transform: translateX(-50%);
+    background: var(--accent);
+    opacity: .7;
+  }
+  .numbered .flow-steps > li:not(:last-child)::after {
+    width: .45rem;
+    height: .45rem;
+    border-right: 2px solid var(--accent);
+    border-bottom: 2px solid var(--accent);
+    transform: translateX(-50%) rotate(45deg);
+  }
+  .numbered .flow-card {
+    padding: .8rem .95rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-group);
+    background: var(--surface);
+  }
+  .workflow .flow-steps { margin-top: .65rem; }
+  .workflow .flow-steps > li { border-top: 1px solid var(--border); }
+  .workflow .flow-card { display: block; padding: .55rem 0; }
+  .workflow .flow-copy { display: grid; grid-template-columns: 5.6rem minmax(0, 1fr); gap: .15rem .65rem; align-items: start; }
+  .workflow .flow-copy h3 { font-size: var(--type-small); color: var(--accent); font-weight: 700; }
+  .workflow .flow-copy p { margin: 0; line-height: 1.65; color: var(--text); }
+  @container (max-width: 22rem) {
+    .workflow .flow-copy { grid-template-columns: 1fr; }
+  }
+  @container (min-width: 36rem) {
+    .numbered .flow-copy { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: baseline; gap: .6rem 1rem; }
+    .numbered .flow-copy p, .numbered .step-tasks { margin: 0; }
+    .numbered .flow-copy:has(.step-tasks) { align-items: center; }
+  }
 </style>

@@ -18,8 +18,8 @@ const words = new Intl.Segmenter('ja', { granularity: 'word' })
 export function phraseSegments(text: string): string[] {
   const wordBoundaries = new Set([...words.segment(text)].map(word => word.index))
   // 「3か月」のような期間・場所の数え方は、辞書が途中で区切っても離さない。
-  // 事例・比較・事業概要で「作る／前に」「指示の／出し方」「神戸を／はじめ」と分かれるのを防ぐ。
-  for (const { index, 0: unit } of text.matchAll(/[0-9０-９]+[かカヶヵ][月所国年]|作る前に|指示の出し方|神戸をはじめ/gu)) {
+  // 事例・比較・事業概要で「作る／前に」「指示の／出し方」「神戸を／はじめ」「その／場で」と分かれるのを防ぐ。
+  for (const { index, 0: unit } of text.matchAll(/[0-9０-９]+[かカヶヵ][月所国年]|作る前に|指示の出し方|神戸をはじめ|その場で/gu)) {
     for (let inside = index + 1; inside < index + unit.length; inside++) wordBoundaries.delete(inside)
   }
   wordBoundaries.add(text.length)

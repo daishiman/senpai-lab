@@ -40,9 +40,9 @@ const outline = [
       <section class="upcoming-workshops" aria-labelledby="next-lab-title">
         <h2 id="next-lab-title">次回のAI勉強会</h2>
         {upcomingEvents.map(event => (
-          <article class="workshop-announcement">
+          <article class="panel workshop-announcement">
             <h3><SiteLink href={event.url} data-source-id={`peatix-event-${event.id}`} data-source-title=""><PhraseText text={event.title} /></SiteLink></h3>
-            <dl class="fact-list fact-attributes">
+            <dl class="fact-list">
               <div><dt>開催日時</dt><dd><time datetime={event.startAt}>{dateFormat.format(new Date(event.startAt))} {timeFormat.format(new Date(event.startAt))}</time>〜<time datetime={event.endAt}>{dateFormat.format(new Date(event.startAt)) !== dateFormat.format(new Date(event.endAt)) && `${dateFormat.format(new Date(event.endAt))} `}{timeFormat.format(new Date(event.endAt))}</time></dd></div>
               {event.venue && <div><dt>会場</dt><dd>{event.venue}{event.address && <><br />{event.address}</>}</dd></div>}
               {event.fee && <div><dt>参加費</dt><dd>{event.fee}</dd></div>}
@@ -66,7 +66,7 @@ const outline = [
         </div>
         <div class="lab-formats">
           {akashiAiLab.formats.map(format => (
-            <div>
+            <div class="panel">
               <h3><PhraseText text={format.title} /></h3>
               <p><PhraseText text={format.description} /></p>
             </div>
@@ -103,14 +103,13 @@ const outline = [
 
 <style>
   .upcoming-workshops .workshop-announcement { margin-block: 1rem; }
-  .workshop-announcement + .workshop-announcement { border-top: var(--row-rule); padding-top: 1.25rem; }
   .workshop-announcement h3 { font-size: var(--type-h3); line-height: 1.5; }
   .workshop-announcement h3 :global(a) { display: flex; align-items: center; min-height: 44px; }
   .workshop-announcement h4 { margin-top: 1.2rem; }
   .workshop-announcement ul { padding-inline-start: 1.25rem; }
   .workshop-announcement li { margin-block: .25rem; }
   .workshop-announcement .action { margin-top: .75rem; }
-  .lab-formats { display: grid; gap: 1.5rem; }
+  .lab-formats { display: grid; gap: .8rem; }
   .lab-formats h3 { margin-bottom: .35rem; font-size: var(--type-h3); }
   .lab-formats p { margin: 0; }
   .lab-topics ul { margin: 0; padding-inline-start: 1.25rem; }

@@ -281,13 +281,16 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
   .operation-support p { margin: .1rem 0; }
   .operation-support ul { margin: .6rem 0 0; padding-left: 1.15rem; }
   .operation-support li { margin: .23rem 0; }
+  .operation-support li::marker { color: var(--accent); }
   .agreement-actions { margin-top: 1rem; }
-  .scenarios { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .65rem clamp(1.75rem, 3.5vw, 2.75rem); margin: 0; padding: 0 0 0 1.2em; }
-  .scenarios > li { margin: 0; }
-  .scenarios > li:has(.case-steps) { container-type: inline-size; }
+  .scenarios { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .65rem; margin: 0; padding: 0; list-style: none; }
+  .scenarios > li { margin: 0; padding: .8rem 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-control); font-weight: 600; }
+  .scenarios > li + li { margin: 0; }
   .case-steps {
     display: flex;
-    gap: .25em;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .5rem;
     margin: .5rem 0;
     padding: 0;
     list-style: none;
@@ -296,38 +299,32 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
     font-weight: 500;
   }
   .case-steps li { margin: 0; }
-  .case-steps li + li::before { content: '→'; margin-inline-end: .25em; }
-  @container (max-width: 19.5rem) {
-    .case-steps { flex-direction: column; }
-    .case-steps li + li::before { content: '↓'; }
-  }
-  .scenarios :global(.scenario-case) { font-size: var(--type-small); }
+  .case-steps li + li::before { content: '→'; margin-inline-end: .5rem; color: var(--accent); }
+  .scenarios :global(.scenario-case) { display: flex; width: fit-content; max-width: 100%; font-size: var(--type-small); }
   @media (min-width: 640px) {
     .scenarios:has(> li:nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .scenarios > li:nth-child(n + 5):last-child:nth-child(odd) { grid-column: 1 / -1; max-width: none; padding-inline-end: max(1rem, calc(100% - 40em - 1rem)); }
   }
   .support-principle { font-weight: 600; }
   .support-items, .related-services { list-style: none; padding: 0; margin: 0; }
-  /* 題名の下に説明を続け、本文の幅を広く使う。項目の間は線でなく余白で分ける。 */
-  .support-items { display: grid; gap: 1.5rem; margin-block: 1.35rem; }
-  :global(.more-body) > .support-items { margin-block-start: 1.5rem; }
-  .support-items li { margin: 0; }
+  .support-items li, .related-services li { margin: 0; border-top: var(--row-rule); padding-block: var(--space-group); }
+  .support-items li { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr)); align-items: baseline; gap: .3rem 1rem; }
   .support-items h3 { font-size: var(--type-h4); }
-  .support-items p { margin: .3rem 0 0; }
+  .support-items li p { margin: 0; }
   .reason-list { padding-inline-start: 1.25rem; margin-block: 0 .7rem; }
-  .related-services li { margin: 0; padding-block: .4rem .7rem; }
-  .related-services li + li { border-top: var(--row-rule); }
-  .related-services p { margin: 0; color: var(--muted); }
+  .support-items li:last-child, .related-services li:last-child { border-bottom: var(--row-rule); }
+  .support-items p, .related-services p { margin: .25rem 0 0; color: var(--muted); }
   .example-context { margin: 1.15rem 0 0; color: var(--muted); }
   .example-next { max-width: 38rem; margin: .35rem 0 1.1rem; padding-inline: 1rem; color: var(--muted); font-size: var(--type-small); }
   .example { max-width: 46rem; margin: .65rem 0 0; padding-block: .55rem; background: var(--surface-alt); }
   .example > summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: .75rem; cursor: pointer; font: 600 var(--type-h4)/1.5 var(--font-display); color: var(--text); }
-  .example-kind { display: inline-block; margin-inline-end: .65rem; font-size: var(--type-small); color: var(--muted); }
+  .example-kind { display: inline-block; margin-inline-end: .65rem; font-size: var(--type-small); color: var(--accent); }
   .example > summary::-webkit-details-marker { display: none; }
   .example > p { color: var(--muted); font-size: var(--type-small); margin: .15rem 0 .45rem; }
   .handover-items { margin: 0; padding-left: 1.2em; line-height: 1.7; }
   .handover-items li { margin: 0; }
   .handover-items li + li { margin-top: .35rem; }
+  .handover-items li::marker { color: var(--accent); }
   .case-list { padding: 0; margin: 0; list-style: none; }
   .case-list li { margin: 0; }
 </style>

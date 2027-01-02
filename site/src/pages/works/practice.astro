@@ -90,18 +90,15 @@ const outline = [
 
 <style>
   .practice-index { margin-top: .6rem; }
-  .practice-category :global(.activity-record) { padding-block: 1rem; }
-  .practice-category > :global(.activity-record:first-of-type) { padding-top: .5rem; border-top: 0; }
-  .practice-category :global(.activity-record h3.record-title) { font-size: var(--type-panel-title); font-weight: 700; }
-  .practice-capabilities { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem clamp(1.75rem, 3.5vw, 2.75rem); margin-block: 1.5rem; }
-  :global(.more-body) > .practice-capabilities { margin-block-start: 2rem; }
-  .practice-capabilities section { min-width: 0; padding: 0; border: 0; }
+  .practice-category :global(.activity-record) { padding-block: var(--space-group); }
+  .practice-category > :global(.activity-record:first-of-type) { border-top: 0; }
+  .practice-category :global(.activity-record h3.record-title) { font-size: var(--type-h3); }
+  .practice-capabilities { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem clamp(1rem, 2vw, 1.8rem); margin-block: 1rem; }
+  .practice-capabilities section { min-width: 0; border-block-start: 1px solid var(--border); padding-block-start: .8rem; }
   .practice-capabilities h3 { margin-bottom: .45rem; }
   .practice-capabilities ul { margin: 0 0 .55rem; padding-inline-start: 1.25rem; }
   .practice-capabilities li + li { margin-top: .3rem; }
   .practice-consultation { margin-block: .4rem .65rem; }
-  /* ほかの項目名と同じ静かな見た目にし、太字は結果だけに残す。 */
-  .practice-consultation strong { display: block; color: var(--muted); font-size: var(--type-label); font-weight: 600; line-height: 1.5; }
   .related-practice { margin-block: .25rem; }
   @media (max-width: 768px) { .practice-capabilities { grid-template-columns: 1fr; } }
 </style>

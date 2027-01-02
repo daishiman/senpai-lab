@@ -280,10 +280,15 @@ const entity = {
   .next-readings p { color: var(--muted); margin: 0; }
   .reading-related { list-style: none; padding: 0; margin: 1rem 0 0; }
   .reading-related li + li { margin-top: .4rem; }
-  .reading-table { margin-block: var(--space-group); }
-  .reading-table caption { text-align: start; color: var(--muted); font-size: var(--type-small); margin-bottom: .7rem; }
-  .reading-table th:first-child { width: 32%; }
-  .reading-table tbody th { padding-right: 1.25rem; }
+  /* 見出し行のある表。枠・線・項目名の色は、ほかのページの「項目と内容」の表（.fact-list）とそろえる。 */
+  .reading-table { width: 100%; table-layout: fixed; margin-block: var(--space-group); border: var(--card-line); border-radius: var(--radius-control); border-spacing: 0; border-collapse: separate; text-align: start; font-size: var(--type-body); line-height: 1.65; }
+  .reading-table caption { text-align: start; color: var(--muted); font-size: var(--type-small); margin-bottom: .65rem; }
+  .reading-table th, .reading-table td { text-align: start; padding: .8rem clamp(.7rem, 1.5vw, 1rem); vertical-align: top; overflow-wrap: anywhere; }
+  .reading-table th:first-child { width: 31%; }
+  .reading-table thead th { font-size: var(--type-small); }
+  .reading-table tbody :is(th, td) { border-top: var(--row-rule); }
+  .reading-table tbody th { background: var(--surface-alt); color: var(--accent); font-weight: 700; }
+  .reading-table tbody tr:last-child th { border-end-start-radius: calc(var(--radius-control) - 1px); }
   .reading-body h2 { font-size: clamp(1.4rem, 2.1vw, 1.85rem); margin-bottom: 1rem; line-height: 1.45; scroll-margin-top: 1.25rem; }
   @media (max-width: 600px) {
     /* 記事名はすぐ下の見出しに出るため、画面のパンくずでは上の階層だけを見せる。 */
@@ -292,12 +297,14 @@ const entity = {
     .intro { padding-bottom: 1rem; }
     .intro .reading-lede { margin-top: .75rem; font-size: var(--type-body); line-height: 1.7; }
     .reading-choices a { grid-template-columns: 1fr; gap: .1rem; }
-    .reading-table, .reading-table caption, .reading-table thead, .reading-table tbody, .reading-table tbody tr, .reading-table tbody th, .reading-table tbody td { display: block; width: 100%; }
-    /* 列の名前は上に1行でまとめ、下の太字と本文が何を表すかを示す。 */
-    .reading-table thead tr { display: block; padding-bottom: .5rem; border-bottom: var(--row-rule); }
-    .reading-table thead th, .reading-table thead th:first-child { display: inline; width: auto; border: 0; padding: 0; }
+    .reading-table, .reading-table caption, .reading-table thead, .reading-table tbody, .reading-table tbody tr, .reading-table tbody th, .reading-table tbody td { display: block; }
+    .reading-table { overflow: clip; }
+    /* 列の名前は上に1行でまとめ、下の項目名と内容が何を表すかを示す。 */
+    .reading-table thead tr { display: block; padding: .4rem .8rem; }
+    .reading-table thead th, .reading-table thead th:first-child { display: inline; width: auto; padding: 0; }
     .reading-table thead th + th::before { content: '／'; }
-    .reading-table tbody tr { margin-top: 1.1rem; }
-    .reading-table tbody th:first-child, .reading-table tbody td { width: 100%; border: 0; padding: 0; }
+    .reading-table tbody th:first-child { width: auto; padding: .3rem .8rem; }
+    .reading-table tbody tr:last-child th { border-radius: 0; }
+    .reading-table tbody td { padding: .5rem .8rem; border-top: 0; }
   }
 </style>
