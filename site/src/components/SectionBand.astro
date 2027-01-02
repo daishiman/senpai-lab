@@ -1,25 +1,29 @@
 ---
 interface Props {
-  tone: 'page' | 'surface' | 'surface-alt'
+  /** 濃い面は、最後の相談の案内だけに使う。 */
+  tone?: 'surface' | 'accent-hover'
+  /** 中の飾り線（data-motion-line）を、読める位置に来たときに一度だけ引く。 */
   motion?: boolean
 }
 
-const { tone, motion = false } = Astro.props
+const { tone = 'surface', motion = false } = Astro.props
 ---
 
-<div class="section-band" data-section-band data-motion-band={motion ? '' : undefined} style={`--band-color: var(--${tone}); --band-enter-color: var(--${tone === 'surface-alt' ? 'page' : 'surface-alt'})`}>
+<div class="section-band" data-section-band data-motion-band={motion ? '' : undefined} style={`--band-color: var(--${tone})`}>
   <div class="frame band-content" data-motion-anchor={motion ? '' : undefined}><slot /></div>
 </div>
 
 <style>
-  .section-band {
-    --band-space: var(--space-section);
-    padding-block: var(--band-space);
-    background-color: var(--band-color);
+  /* 面の形は styles/content-groups.css で全ページ共通にする。 */
+  .section-band { background-color: var(--band-color); }
+  .band-content.frame { width: 100%; }
+  /* 見出しは面の上の余白へ持ち上げて置くため、目次から移ったときはその分を空けて止める。2列に並べた欄も同じ。 */
+  .band-content > :global(section), .band-content > :global(.home-columns > section) { scroll-margin-top: calc(var(--space-section) + .75rem); }
+  .band-content :global(h2[id]) { scroll-margin-top: .75rem; }
+  @media (max-width: 719px) {
+    .section-band { margin-inline: var(--card-edge); }
   }
-  .band-content > :global(section) {
-    padding-block: 0;
-    border-top: 0;
-    scroll-margin-top: calc(var(--band-space) + .75rem);
+  @media (min-width: 720px) {
+    .section-band { width: min(calc(100% - var(--frame-gutter) * 2), var(--site-frame)); margin-inline: auto; }
   }
 </style>

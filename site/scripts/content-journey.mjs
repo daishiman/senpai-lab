@@ -47,7 +47,12 @@ export async function buildContentJourney(dir, pages, fingerprint, builtAt) {
       articlesWithCore.add(path)
     }
     nodes.push({ path, title: heading ? labelOf(heading) : path, stage: stageOf(path) })
-    const mainLinks = main ? find(main, 'a') : []
+    // 右の列の新着は全ページへ自動で出すため、本文の導線には数えず共通ナビに入れる。
+    const inSideNews = link => {
+      for (let node = link; node; node = node.parent) if (node.attribs && 'data-side-news' in node.attribs) return true
+      return false
+    }
+    const mainLinks = main ? find(main, 'a').filter(link => !inSideNews(link)) : []
     const commonLinks = find(document, 'a').filter(link => !mainLinks.includes(link))
     const outgoing = new Map()
     for (const [location, links] of [['本文', mainLinks], ['共通ナビ', commonLinks]]) {

@@ -12,6 +12,18 @@ const destination = typeof href === 'string' && href.trim() ? new URL(href, Astr
 const opensNewTab = !!destination && ['http:', 'https:'].includes(destination.protocol) && destination.origin !== Astro.url.origin && download === undefined
 const linkRel = opensNewTab ? [...new Set([...(rel ?? '').split(/\s+/).filter(Boolean), 'noopener'])].join(' ') : rel
 const description = opensNewTab ? [describedBy, 'new-tab-description'].filter(Boolean).join(' ') : describedBy
+
+// 文字と末尾の矢印の間は、必ず空白1つにする。
+// Astroの圧縮は「{値} <span>」の空白を消すため、呼び出す側の書き方によって空きが変わってしまう。
+// 進む先を示す「→」には、触れたときに少し動く印（styles/motion-primitives.css）も付ける。別タブの↗とページ内の↓は動かさない。
+const content = (await Astro.slots.render('default') ?? '')
+  .replace(/(\S)\s*<span([^>]*aria-hidden="true"[^>]*)>\s*([→↗↓])\s*<\/span>\s*$/, (_, before, attributes, mark) =>
+    `${before} <span${mark === '→' ? withArrowClass(attributes) : attributes}>${mark}</span>`)
+
+function withArrowClass(attributes: string) {
+  if (/\bmotion-arrow\b/.test(attributes)) return attributes
+  return /\bclass="/.test(attributes) ? attributes.replace(/\bclass="/, 'class="motion-arrow ') : ` class="motion-arrow"${attributes}`
+}
 ---
 
-<a {...attributes} {href} {download} target={opensNewTab ? '_blank' : undefined} rel={linkRel} aria-describedby={description}><slot /></a>
+<a {...attributes} {href} {download} target={opensNewTab ? '_blank' : undefined} rel={linkRel} aria-describedby={description}><Fragment set:html={content} /></a>

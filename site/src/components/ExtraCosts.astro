@@ -1,0 +1,21 @@
+---
+import PhraseText from './PhraseText.astro'
+import { operationSummary, site } from '../lib/site-data'
+
+// 支援料金に含まれない費用。サービス一覧と無料相談で同じ文面・見た目にする。
+// お客様のご負担になる費用は、料金と一緒に必ず読めるよう閉じた項目に入れない。閉じるのは任意の運用支援だけ。
+---
+
+<div class="extra-costs">
+  <p><PhraseText text={site.toolPolicy.usageFeeNote} /></p>
+  <details class="text-fold" data-motion-disclosure>
+    <summary>支援の終了後に追加できる運用支援の料金と条件（任意）</summary>
+    <p><PhraseText text={operationSummary + site.operationSupport.extra} /></p>
+  </details>
+</div>
+
+<style>
+  .extra-costs { margin-block: .75rem; padding: .9rem 1rem .25rem; border-radius: var(--radius-control); background: var(--surface-alt); font-size: var(--type-small); }
+  .extra-costs details[open] { padding-bottom: .65rem; }
+  .extra-costs p { margin: 0; }
+</style>

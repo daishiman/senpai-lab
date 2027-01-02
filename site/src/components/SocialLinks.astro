@@ -5,12 +5,15 @@ import { socialLinks, type SocialId, type SocialLink } from '../lib/social'
 
 interface Props {
   label: string
+  id?: string
   links?: SocialLink[]
   /** text: 名前付きリンク一覧、icons: フッター、dock: 固定SNS欄。 */
   variant?: 'text' | 'icons' | 'dock'
 }
 
-const { label, links = socialLinks, variant = 'text' } = Astro.props
+const { label, id, links = socialLinks, variant = 'text' } = Astro.props
+// 固定欄の一覧では「Peatix（グループ名）」の括弧より前だけを見せる。
+const shortName = (name: string) => name.split('（')[0]
 const destinationDescription: Record<SocialId, string> = {
   youtube: 'のチャンネルを見る',
   standfm: 'のチャンネルを聴く',
@@ -24,12 +27,14 @@ const destinationDescription: Record<SocialId, string> = {
 }
 ---
 
-<ul class:list={['social-links', variant === 'dock' ? 'dock-links' : variant]} aria-label={label}>
+<ul {id} class:list={['social-links', variant === 'dock' ? 'dock-links' : variant]} aria-label={label}>
   {links.map(link => (
     <li>
-      <SiteLink href={link.url} data-publication-channel={link.id} rel={link.personal ? 'me' : undefined}>
+      <SiteLink href={link.url} data-publication-channel={link.id} rel={link.personal ? 'me' : undefined} aria-label={variant === 'dock' ? `${link.label}${destinationDescription[link.id]}` : undefined}>
         {variant !== 'text' && <SocialIcon id={link.id} />}
-        <span class="social-name">{variant === 'text' ? link.label : `${link.label}${destinationDescription[link.id]}`}</span>
+        {variant === 'dock'
+          ? <span class="social-name">{shortName(link.label)}<span class="social-detail">{link.label.slice(shortName(link.label).length)}{destinationDescription[link.id]}</span></span>
+          : <span class:list={['social-name', { 'visually-hidden': variant === 'icons' }]}>{variant === 'text' ? link.label : `${link.label}${destinationDescription[link.id]}`}</span>}
       </SiteLink>
     </li>
   ))}
@@ -46,44 +51,53 @@ const destinationDescription: Record<SocialId, string> = {
     min-width: 44px;
     color: var(--text);
     text-decoration: none;
-    transition: background-color var(--motion-quick) ease, border-color var(--motion-quick) ease;
   }
   a :global(.social-icon) { flex-shrink: 0; width: 1.25rem; height: 1.25rem; object-fit: contain; }
   .text a { padding-inline: .5rem; color: var(--accent); text-decoration: underline; text-underline-offset: .24em; }
   .text a:hover { background: var(--surface-alt); }
   .icons { gap: .15rem; }
-  :is(.icons, .dock-links) a { border-radius: .6rem; }
+  :is(.icons, .dock-links) a { border-radius: var(--radius-control); }
   :is(.icons, .dock-links) a:hover { background: var(--surface-alt); }
   :is(.icons, .dock-links) a :global(.social-icon) { width: 1.375rem; height: 1.375rem; }
-  .icons .social-name {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .dock-links a { position: relative; width: 44px; height: 44px; }
+  /* 狭い画面の一覧では、アイコンの下に短い名前を常に見せる。 */
+  .dock-links a { flex-direction: column; gap: .2rem; width: 100%; min-height: 3.75rem; padding-block: .35rem; }
   .dock-links a:focus-visible { outline-offset: -3px; }
-  .dock-links .social-name {
-    position: absolute;
-    bottom: calc(100% + .35rem);
-    left: 50%;
-    translate: -50% 0;
-    padding: .15rem .6rem;
-    border-radius: 2rem;
-    background: var(--text);
-    color: var(--surface);
-    font-size: var(--type-label);
-    font-weight: 600;
-    line-height: 1.6;
-    white-space: nowrap;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--motion-quick) ease;
+  .dock-links .social-name { max-width: 100%; font-size: var(--type-label); font-weight: 600; line-height: 1.35; text-align: center; overflow-wrap: anywhere; }
+  .social-detail { display: none; }
+  /* 携帯の幅で「8件＋1件」のように折り返さず、5件ずつの2段にそろえる。
+     文字を拡大して5件が入らない幅では、列を減らして画面内に収める。 */
+  @media (max-width: 599.98px) {
+    .icons {
+      --icon-gap: min(.5rem, 2.5vw);
+      display: grid;
+      grid-template-columns: repeat(auto-fill, 44px);
+      column-gap: var(--icon-gap);
+      width: 100%;
+      max-width: calc(44px * 5 + var(--icon-gap) * 4);
+    }
   }
-  .dock-links a:focus-visible .social-name { opacity: 1; }
-  @media (hover: hover) {
+  @media (min-width: 600px) {
+    .dock-links a { position: relative; width: 44px; height: 44px; min-height: 44px; padding-block: 0; }
+    .dock-links .social-name {
+      position: absolute;
+      bottom: calc(100% + .35rem);
+      left: 50%;
+      translate: -50% 0;
+      max-width: none;
+      padding: .15rem .6rem;
+      border-radius: var(--radius-pill);
+      background: var(--text);
+      color: var(--surface);
+      line-height: 1.6;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity var(--motion-quick) ease;
+    }
+    .social-detail { display: inline; }
+    .dock-links a:focus-visible .social-name { opacity: 1; }
+  }
+  @media (min-width: 600px) and (hover: hover) {
     .dock-links a:hover .social-name { opacity: 1; }
   }
   a:focus-visible { outline-offset: 2px; }

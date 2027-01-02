@@ -2,6 +2,7 @@ import { collectQuestions, faqHash, questionId } from './faq-anchor'
 import { isPlainClick } from './navigation'
 import { openedQuestions, markOpened } from './faq-history'
 import { suggestFaqIds } from './faq-suggestions'
+import { openFolds } from './more-fold'
 
 type Question = HTMLDetailsElement
 type Journey = { lastMatch: number; trail: string[]; depth: number; key: number }
@@ -64,14 +65,22 @@ export function setupFaqJourney(directory?: Directory) {
   // 一つの質問には一つの回答。関連リンクも共有URLも本来の見出しを開く。
   function show(question: Question, restore = false) {
     directory?.reveal(question, restore)
+    openFolds(question)
     question.open = true
     const summary = question.querySelector('summary')!
     summary.focus({ preventScroll: true })
-    // 戻る・進むでブラウザーが以前の読書位置を復元した後にも見出しを表示する。
-    requestAnimationFrame(() => {
+    const reveal = () => {
       if (question.open && document.activeElement === summary) {
         question.scrollIntoView({ block: 'start', behavior: 'instant' })
       }
+    }
+    // 戻る・進むでブラウザーが以前の読書位置を復元した後にも見出しを表示する。
+    // 離れた質問は、面が上がりきる前の位置を目指して手前で止まるため、上がりきった次の描画でもう一度合わせる。
+    // 回答が開いて伸びた分のずれが1枚も映らないよう、描画の前にも合わせる。
+    reveal()
+    requestAnimationFrame(() => {
+      reveal()
+      requestAnimationFrame(reveal)
     })
   }
 

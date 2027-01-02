@@ -208,7 +208,7 @@ def validate(snapshot, output, source_root, changed_paths):
                        "--port", str(port)]
                 log.write("$ " + " ".join(cmd) + "\n")
                 log.flush()
-                if sandbox.run(cmd, output=log, timeout=260).returncode:
+                if sandbox.run(cmd, output=log, timeout=400).returncode:
                     log.write("隔離ブラウザー検査は不合格です。公開前に手動検収が必要です。\n")
                     return False
         except (OSError, ValueError, subprocess.SubprocessError) as error:

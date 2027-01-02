@@ -19,15 +19,13 @@ const { title, titleParts, description } = policy
   <OutlineLayout {links}>
     <PageIntro slot="intro" {title} {titleParts} {description} />
     <div class="content-column policy-content">
-      <slot />
+      <div class="group-card"><slot /></div>
       <PageFaq />
     </div>
   </OutlineLayout>
 </Base>
 
 <style>
-  .policy-content { max-width: 43rem; }
-  .policy-content :global(section) { padding-block: 1.25rem 1.65rem; }
   .policy-content :global(h2) { font-size: clamp(1.25rem, 2.6vw, 1.7rem); }
   .policy-content :global(p) { margin: .5rem 0 .9rem; }
   .policy-content :global(ul) { padding-inline-start: 1.4rem; }

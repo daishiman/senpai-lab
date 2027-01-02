@@ -1,0 +1,74 @@
+/* 読んでいるカードの題名を、ヘッダーのすぐ下に1行で残す（lib/pinned-titles.ts）。
+   カードと同じ高さの透明なレールの中で固定するので、カードが終わると次の題名に押し出されて入れ替わる。
+   元の見出しは動かさない。検索に読まれる文章・目次の移動先・読み上げの順番は、固定しないときと同じになる。 */
+/* 題名が残る高さ。残さない画面では0。ページ内リンクの着地点（Base.astroのscroll-padding）も同じ値を使う。 */
+html { --pin-height: 0rem; }
+@media screen and (min-width: 20em) and (min-height: 37.5em) {
+  html { --pin-height: 3rem; }
+}
+@media screen and (min-width: 20em) and (max-width: 719px) and (min-height: 37.5em) {
+  html { --pin-height: 2.5rem; }
+}
+[data-pin-card] { position: relative; }
+.title-text { display: block; }
+.pin-track { display: none; }
+
+/* 低い画面や文字を大きくした画面では、本文の見える高さを優先して固定しない。 */
+@media screen and (min-width: 20em) and (min-height: 37.5em) {
+  .pin-track { display: block; position: absolute; z-index: 3; inset: 0; pointer-events: none; }
+  /* 1枚の面に続く章では、面の端まで届かせる。 */
+  [data-pin-card='inner'] > .pin-track { inset-inline: calc(var(--card-inline) * -1); }
+  [data-pin-card='outer'] > .pin-track { z-index: 2; }
+  .pinned-title {
+    position: sticky;
+    top: var(--pin-top, var(--site-header-height));
+    display: flex;
+    align-items: center;
+    height: var(--pin-height);
+    padding-inline: var(--card-inline);
+    color: var(--text);
+    font-size: 1.125rem;
+    font-weight: var(--weight-title);
+    line-height: 1.4;
+    /* 色はカードの見出しの行（content-groups.css）と同じ。下の文字が透けないよう塗りつぶす。 */
+    background: var(--head-face);
+    visibility: hidden;
+    opacity: 0;
+  }
+  .pinned-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pinned-title[data-stuck] { visibility: visible; opacity: 1; pointer-events: auto; }
+  /* 読み進めた分だけ伸びる線（動きは scroll-motion.css）。スクロール連動に対応しない環境では線を出さない。 */
+  @supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+      .pinned-title::after {
+        content: '';
+        position: absolute;
+        inset: auto 0 0;
+        height: 2px;
+        background: var(--deep);
+        transform-origin: left;
+      }
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .pinned-title { transition: opacity var(--motion-quick) ease, visibility var(--motion-quick); }
+    /* 題名の文字は、行の下の端からせり上がって入れ替わる。 */
+    .pinned-title { overflow: clip; }
+    .pinned-title > span { translate: 0 1.5rem; transition: translate var(--motion-enter) var(--motion-settle); }
+    .pinned-title[data-stuck] > span { translate: none; }
+  }
+}
+@media screen and (max-width: 719px) {
+  .pinned-title { font-size: 1rem; }
+}
+/* 検索バーも残る一覧では、携帯の低い画面で本文が狭くなりすぎるため固定しない。 */
+@media (max-width: 719px) and (max-height: 43.74em) {
+  .find-bar ~ * .pin-track { display: none; }
+}
+/* 携帯で目次バーが残るページ（トップ・サービス一覧）は、そのバーが題名を示す。2本は重ねない。 */
+@media (max-width: 1023px) {
+  main:has(.page-outline[data-follow-mobile]) .pin-track { display: none; }
+}
+@media (forced-colors: active) {
+  .pinned-title { border-bottom: 1px solid CanvasText; }
+}

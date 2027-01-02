@@ -80,7 +80,8 @@ const links: NavItem[] = [
       openGroup()
     })
     group.addEventListener('focusout', event => {
-      if (group.open && !group.contains(event.relatedTarget as Node | null)) openGroup()
+      // Safari系は押したリンクへフォーカスを移さず、移動先が空になる。そこで閉じると、リンクを開く前に消えてしまう。
+      if (group.open && event.relatedTarget instanceof Node && !group.contains(event.relatedTarget)) openGroup()
     })
   }
 
@@ -110,31 +111,34 @@ const links: NavItem[] = [
   .primary-nav > a:is(:hover, [aria-current]), .nav-group > summary:is(:hover, [aria-current]), .nav-group[open] > summary {
     color: var(--accent); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .24em;
   }
-  .primary-nav .nav-contact { min-width: 5.5rem; padding-inline: .6rem; background: var(--surface-alt); border-radius: 2rem; color: var(--accent); }
+  /* ヘッダーで塗るのは無料相談だけ。濃い色の面＝押して進む所、という意味を全ページで保つ。 */
+  .primary-nav .nav-contact, .primary-nav .nav-contact:is(:hover, [aria-current]) { min-width: 5.5rem; padding-inline: 1.1rem; background: var(--deep); border-radius: var(--radius-pill); color: var(--accent-text); }
+  .primary-nav .nav-contact:hover { background: var(--deep-hover); }
   .nav-group { position: relative; }
-  .nav-group > summary { cursor: pointer; list-style: none; }
+  /* inline-flexのままだと行の高さが加わり、文字を拡大したとき隣のリンクと縦にずれる。 */
+  .nav-group > summary { display: flex; cursor: pointer; list-style: none; }
   .nav-group > summary::-webkit-details-marker { display: none; }
-  .nav-chevron { width: .42rem; height: .42rem; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform var(--motion-quick) ease; }
+  .nav-chevron { width: .42rem; height: .42rem; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform var(--motion-open) var(--motion-ease); }
   .nav-group[open] .nav-chevron { transform: translateY(1px) rotate(225deg); }
   .nav-panel {
     position: absolute; z-index: 1; inset-block-start: 100%; inset-inline-end: 0;
     width: max-content; min-width: 15rem; max-width: min(25rem, calc(100vw - 2rem));
     max-height: calc(100dvh - var(--site-header-height)); overflow-y: auto;
-    margin: 0; padding: .4rem; list-style: none; border: 1px solid var(--border); border-radius: .7rem;
-    background: var(--surface); box-shadow: 0 .75rem 2rem #17292526;
+    margin: 0; padding: .4rem; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-group);
+    background: var(--surface); box-shadow: var(--shadow-float);
   }
   .nav-group:first-child .nav-panel { inset-inline-start: 0; inset-inline-end: auto; }
   .nav-panel li { margin: 0; }
   .nav-panel li + li { border-top: 1px solid var(--border); }
-  .nav-panel a { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: 44px; padding: .45rem .7rem; border-radius: .3rem; color: var(--text); font-size: .9rem; font-weight: 600; text-decoration: none; line-height: 1.5; }
+  .nav-panel a { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: 44px; padding: .45rem .7rem; border-radius: var(--radius-control); color: var(--text); font-size: .9rem; font-weight: 600; text-decoration: none; line-height: 1.5; }
   .nav-panel a span:first-child { word-break: auto-phrase; }
-  .nav-panel a small { display: block; color: var(--muted); margin-top: .2rem; font-size: .78rem; font-weight: 400; }
+  .nav-panel a small { display: block; color: var(--muted); margin-top: .2rem; font-size: var(--type-label); font-weight: 400; }
   .nav-panel a .motion-arrow { color: var(--accent); flex-shrink: 0; }
   .nav-panel a[aria-current="page"], .nav-panel a:hover, .nav-panel a:focus-visible { color: var(--accent); background: var(--surface-alt); }
   @media (prefers-reduced-motion: no-preference) {
-    .nav-group[open] .nav-panel { animation: nav-reveal var(--motion-quick) var(--motion-ease); }
+    .nav-group[open] .nav-panel { animation: nav-reveal var(--motion-open) var(--motion-settle); }
   }
-  @keyframes nav-reveal { from { opacity: 0; transform: translateY(-.25rem); } to { opacity: 1; transform: none; } }
+  @keyframes nav-reveal { from { transform: translateY(-4px); } to { transform: none; } }
   .faq-short { display: none; }
   @media (min-width: 901px) and (max-width: 1010px) {
     .primary-nav { column-gap: .45rem; }
@@ -148,19 +152,13 @@ const links: NavItem[] = [
     .nav-panel, .nav-group:first-child .nav-panel { inset-inline: 0; width: 100%; max-width: none; min-width: 0; }
   }
   @media (max-width: 530px) {
-    .faq-title { display: none; }
+    .primary-nav { gap: 0; flex-wrap: nowrap; }
+    .primary-nav .nav-contact, .faq-title { display: none; }
     .faq-short { display: inline; }
+    .primary-nav > a, .nav-group > summary { font-size: clamp(13px, 4.375vw, .875rem); gap: .14em; padding-inline: 0; }
+    .nav-chevron { width: .4em; height: .4em; }
   }
   @media (max-width: 462px) {
     .nav-tail { display: none; }
-  }
-  @media (max-width: 400px) {
-    .primary-nav > a, .nav-group > summary { font-size: .78rem; gap: .12rem; padding-inline: .1rem; }
-    .nav-chevron { width: .35rem; height: .35rem; }
-  }
-  @media (max-width: 370px) {
-    .primary-nav { gap: 0; flex-wrap: nowrap; }
-    .primary-nav > a, .nav-group > summary { font-size: .75rem; padding-inline: .1rem; }
-    .primary-nav .nav-contact { min-width: 44px; }
   }
 </style>

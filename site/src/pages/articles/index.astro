@@ -19,18 +19,21 @@ const outline = [
 
 <Base title="AI活用の読みもの" searchTitle="AI業務効率化・自動化の具体例と導入方法｜読みもの" description={description} layout="reading">
   <OutlineLayout links={outline}>
-    <PageIntro slot="intro" title="AI活用の読みもの" description="どの仕事からAIを試すか迷ったら「AI導入・業務改善を始める」へ。見積書やメールの例を知りたい方は「業務自動化の具体例・仕組み」からお読みください。" />
+    <PageIntro slot="intro" title="AI活用の読みもの" description="知りたいことを選ぶか、言葉で探せます。" />
     <div class="content-column">
-      <div id="reading-list"><ArticleList /></div>
-      <PublishingFeed compact />
-      {xProfile && <p class="more-publishing"><SiteLink class="text-link" href={xProfile.url} data-publication-channel={xProfile.id}>Xの投稿一覧 <span aria-hidden="true">↗</span></SiteLink></p>}
-      <PageFaq />
-      <p class="bottom-link"><SiteLink href="/faq/">よくある質問を見る</SiteLink></p>
+      <ArticleList />
+      <PublishingFeed compact>
+        {xProfile && <SiteLink class="text-link" href={xProfile.url} data-publication-channel={xProfile.id}>Xの投稿一覧 <span aria-hidden="true">↗</span></SiteLink>}
+      </PublishingFeed>
+      <PageFaq>
+        <SiteLink class="text-link" href="/faq/">よくある質問を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+      </PageFaq>
     </div>
   </OutlineLayout>
 </Base>
 
-<style>
-  .more-publishing { margin: 0 0 2rem; }
-  #reading-list { scroll-margin-top: 1rem; }
-</style>
+<script>
+  import { setupArticleFilter } from '../../lib/article-filter'
+
+  setupArticleFilter()
+</script>

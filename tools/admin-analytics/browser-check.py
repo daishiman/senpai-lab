@@ -424,7 +424,7 @@ def main():
                     traffic_card = page.locator('.traffic-page').first
                     assert traffic_card.get_by_role('heading', name='サービス一覧', exact=True).is_visible()
                     assert traffic_card.locator('.traffic-path').inner_text() == '/services/'
-                    assert traffic_card.locator('.traffic-metric-value strong').all_text_contents() == ['120', '+24', '32']
+                    assert traffic_card.locator('.traffic-metric-value strong').all_text_contents() == ['120', '▲+24、増えている', '32']
                     records = traffic_card.locator('.traffic-records')
                     assert records.get_attribute('open') is None
                     assert not records.get_by_role('heading', name='流入元', exact=True).is_visible()

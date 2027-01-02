@@ -8,8 +8,9 @@ import theme from '../../site/src/data/theme.json' with { type: 'json' };
 import site from '../../site/src/data/site.json' with { type: 'json' };
 import interest from '../../site/src/data/interest.json' with { type: 'json' };
 import technologyReviews from '../../knowledge/aio/search-technology-reviews.json' with { type: 'json' };
-import { badge, change, chartStyles, dataTable, escape, externalLink, finite, lineChart, meter, number, rate, shortDate, statTile } from './charts.mjs';
-import { ADMIN_PAGES, renderAdminShell, adminLayoutStyles, adminReadingStyles } from './layout.mjs';
+import { averageRate, badge, change, changeCell, chartStyles, dataTable, escape, externalLink, finite, lineChart, meter, number, rate, rateCell, shortDate, statTile } from './charts.mjs';
+import { ADMIN_PAGES, brandLogo, brandMark, renderAdminShell, adminLayoutStyles, adminReadingStyles } from './layout.mjs';
+import { readingStyles, signedOutStyles } from './reading-style.mjs';
 import { trendPage, historyStyles } from './history-panel.mjs';
 import { complete, trafficOverview, searchOverview, destinationsPage, audienceBreakdown, analyticsPageStyles, pageName, pageKey, publishedPageCatalog, pendingViews, publishedPageRows, publishedPagesSummary, formClickMetric, pageLabel } from './analytics-pages.mjs';
 import { renderCaseSummary, renderCasePanel, caseStyles, renderReachSummary } from './case-pages.mjs';
@@ -49,6 +50,11 @@ const list = value => Array.isArray(value) ? value : [];
 const dayCount = list => 7 - list.length;
 const views = pages => Object.values(pages ?? {}).reduce((sum, page) => sum + page.views, 0);
 const total = (rows, index) => Object.values(rows ?? {}).reduce((sum, values) => sum + values[index], 0);
+// 同期の時刻は、画面の上部でも稼働状況でも同じ日本時間の書き方にする。
+const syncedAt = value => {
+  const time = value ? new Date(value) : null;
+  return time && !Number.isNaN(time.valueOf()) ? time.toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }) : null;
+};
 const points = value => finite(value) ? `${change(Math.round(value * 1000) / 10)}pt` : '—';
 
 // 状態は記録ごとに文言だけ変え、色と記号は「良い・注意・問題」の段階でそろえる。
@@ -97,7 +103,10 @@ function period(scope) {
 function metric(label, current, previous, scope) {
   const currentText = dayCount(scope.missing) ? number(current) : '—';
   const previousText = dayCount(scope.previous_missing) ? number(previous) : '—';
-  return `<div class="metric"><span>${escape(label)}</span><strong>${currentText}</strong><small>前の7日 ${previousText}</small></div>`;
+  // 取得日数がそろわない期間どうしは比べない。欠けた日の分を、減ったように見せないため。
+  const comparable = !scope.missing.length && !scope.previous_missing.length && finite(current) && finite(previous);
+  const moved = comparable ? changeCell(current, current - previous).html : '';
+  return `<div class="metric"><span>${escape(label)}</span><strong>${currentText}</strong><small>前の7日 ${previousText}${moved ? ` ${moved}` : ''}</small></div>`;
 }
 
 function interestLabel(key, prefix, labels) {
@@ -112,14 +121,16 @@ function interestLabel(key, prefix, labels) {
 function ga(scope) {
   const recent = scope.current;
   const earlier = scope.previous;
+  const usual = rows => averageRate(Object.values(rows ?? {}).map(item => [item.actions, item.views]));
+  const usualClick = usual(recent.link_rates), usualReading = usual(recent.section_rates);
   const groups = [
     ['閲覧されたページ', ['ページ', '閲覧回数', '平均アクティブ時間（秒）'], sorted(recent.pages, item => item.views).map(([path, item]) => [path, number(item.views), number(item.seconds_per_view)])],
     ['流入元', ['経路', 'セッション'], sorted(recent.sources, item => item).map(([key, count]) => [key, number(count)])],
     ['入口ページ', ['ページ', 'セッション'], sorted(recent.entries, item => item).map(([key, count]) => [key, number(count)])],
     ['入口ページ別の流入元', ['ページ・経路', 'セッション'], attributionRows(recent.landing_sources)],
     ['閲覧ページ別の流入元', ['ページ・経路', '閲覧回数'], attributionRows(recent.page_sources)],
-    ['リンクへの反応', ['リンク', '表示', 'クリック', 'クリック率'], sorted(recent.link_rates, item => item.views).map(([key, item]) => [interestLabel(key, 'interest_view_', interest.links), number(item.views), number(item.actions), rate(item.rate)])],
-    ['本文の閲覧', ['セクション', '表示', '20秒以上閲覧', '割合'], sorted(recent.section_rates, item => item.views).map(([key, item]) => [interestLabel(key, 'interest_section_view_', interest.sections), number(item.views), number(item.actions), rate(item.rate)])],
+    ['リンクへの反応', ['リンク', '表示', 'クリック', 'クリック率'], sorted(recent.link_rates, item => item.views).map(([key, item]) => [interestLabel(key, 'interest_view_', interest.links), number(item.views), number(item.actions), rateCell(item.actions, item.views, usualClick)])],
+    ['本文の閲覧', ['セクション', '表示', '20秒以上閲覧', '割合'], sorted(recent.section_rates, item => item.views).map(([key, item]) => [interestLabel(key, 'interest_section_view_', interest.sections), number(item.views), number(item.actions), rateCell(item.actions, item.views, usualReading)])],
   ];
   return `<section id="ga4" class="analytics-detail-panel"><h3>Google Analytics</h3>${period(scope)}<div class="metrics">${metric('セッション数', recent.sessions, earlier.sessions, scope)}${metric('ページ閲覧数', views(recent.pages), views(earlier.pages), scope)}</div>
     <p class="muted">ページ別流入元の取得状況 ${number(recent.attribution_days)}/7日。セッションの開始経路で集計しています。</p>
@@ -222,10 +233,11 @@ function querySearch(scope, catalog, insights) {
     if (targets.has(pageKey(path))) return '予定ページと一致';
     return `予定先を確認　${[...targets].map(target => pageLabel(target, catalog)).join('・')}`;
   };
+  const usualClick = averageRate(rows.map(({ counts }) => [counts[1], counts[0]]));
   const table = entries => dataTable(['検索語', '訪問先ページ', '表示', 'クリック', 'クリック率', '前期比クリック', '前期のクリック率', '想定したページとの照合'],
     entries.map(({ path, query, counts, prior }) => [
-      query, pageLabel(path, catalog), number(counts[0]), number(counts[1]), rate(ratio(counts[1], counts[0])),
-      change(prior ? counts[1] - prior[1] : null), rate(ratio(prior?.[1], prior?.[0])), intention(query, path),
+      query, pageLabel(path, catalog), number(counts[0]), number(counts[1]), rateCell(counts[1], counts[0], usualClick),
+      changeCell(counts[1], prior ? counts[1] - prior[1] : null), rate(ratio(prior?.[1], prior?.[0])), intention(query, path),
     ]), { caption: 'Google検索で使われた語句', text: [1, 7] });
   const ideas = terms.flatMap(term => {
     const id = term.recommendation_id;
@@ -253,18 +265,24 @@ function querySearch(scope, catalog, insights) {
   return section;
 }
 
-function trafficMetric(label, value, unit, comparison = false, empty = '未取得') {
-  const available = finite(value) && (comparison || value >= 0);
-  const text = available ? (comparison ? change(value) : number(value)) : comparison ? '比較待ち' : empty;
-  const direction = comparison && available ? value > 0 ? ' trend-up' : value < 0 ? ' trend-down' : '' : '';
-  return `<div><dt>${escape(label)}</dt><dd class="traffic-metric-value${available ? '' : ' unavailable'}${direction}"><strong>${escape(text)}</strong>${available ? `<small>${escape(unit)}</small>` : ''}</dd></div>`;
+function trafficMetric(label, value, unit, empty = '未取得') {
+  const available = finite(value) && value >= 0;
+  return `<div><dt>${escape(label)}</dt><dd class="traffic-metric-value${available ? '' : ' unavailable'}"><strong>${escape(available ? number(value) : empty)}</strong>${available ? `<small>${escape(unit)}</small>` : ''}</dd></div>`;
+}
+
+// 前期比は、差の大きさと件数から良し悪しを判定して色を付ける。符号だけでは赤や緑にしない。
+function trafficChange(views, diff) {
+  const cell = changeCell(views, diff);
+  const text = !finite(diff) ? '比較待ち' : cell.html ?? escape(cell);
+  return `<div><dt>前期比</dt><dd class="traffic-metric-value${finite(diff) ? '' : ' unavailable'}"><strong>${text}</strong>${finite(diff) ? '<small>回</small>' : ''}</dd></div>`;
 }
 
 function trafficGroups(page) {
+  const usualReading = averageRate(list(page.sections).map(item => [item.actions, item.views]));
   return [
-    ['流入元', ['経路', '閲覧', '前期比'], list(page.sources).map(item => [item.source, number(item.views), change(item.change)])],
-    ['検索語', ['検索語', '表示', 'クリック', '前期比クリック'], list(page.queries).map(item => [item.query, number(item.impressions), number(item.clicks), change(item.change)])],
-    ['注目された内容', ['本文の内容', '表示', '20秒以上', '割合', '前期比20秒以上'], list(page.sections).map(item => [item.label, number(item.views), number(item.actions), rate(item.rate), change(item.change)])],
+    ['流入元', ['経路', '閲覧', '前期比'], list(page.sources).map(item => [item.source, number(item.views), changeCell(item.views, item.change)])],
+    ['検索語', ['検索語', '表示', 'クリック', '前期比クリック'], list(page.queries).map(item => [item.query, number(item.impressions), number(item.clicks), changeCell(item.clicks, item.change)])],
+    ['注目された内容', ['本文の内容', '表示', '20秒以上', '割合', '前期比20秒以上'], list(page.sections).map(item => [item.label, number(item.views), number(item.actions), rateCell(item.actions, item.views, usualReading), changeCell(item.actions, item.change)])],
     ['期間中の編集記録（公開日は別途確認）', ['内容', '日付'], list(page.changes).map(item => [`${item.kind}・${item.label}`, item.date])],
   ];
 }
@@ -277,7 +295,7 @@ function trafficPageCard(page, groups, hasRelatedRecords, catalog, scope) {
     : hasRelatedRecords ? '<p class="traffic-records-empty">取得・記録済みの関連情報なし</p>' : '';
   return `<article class="traffic-page">
     <div class="traffic-page-row"><div class="traffic-page-label"><h4>${escape(name ?? page.path)}</h4>${name ? `<p class="traffic-path">${escape(page.path)}</p>` : ''}</div>
-    <dl class="traffic-metrics">${trafficMetric('閲覧', page.views, '回', false, catalog.has(pageKey(page.path)) ? pendingViews(scope) : '未取得')}${trafficMetric('前期比', page.change, '回', true)}${trafficMetric('平均アクティブ時間', page.seconds_per_view, '秒')}</dl></div>
+    <dl class="traffic-metrics">${trafficMetric('閲覧', page.views, '回', catalog.has(pageKey(page.path)) ? pendingViews(scope) : '未取得')}${trafficChange(page.views, page.change)}${trafficMetric('平均アクティブ時間', page.seconds_per_view, '秒')}</dl></div>
     ${details}</article>`;
 }
 
@@ -319,13 +337,14 @@ function sourceFacts(rows) {
 
 function search(scope, title, id, description) {
   const range = period(scope);
+  const usualClick = averageRate(Object.values(scope.current ?? {}).map(counts => [counts[1], counts[0]]));
   const facts = sourceFacts([
     ['出典', 'Google Search Console（検索結果のうち生成AI面の区分）'],
     ['単位', '回（表示回数・クリック数。取得したページ行の合計）'],
     ['期間', `直近7日（${scope.end}まで）と前の7日`],
   ]);
   return block(id, title, `<p class="muted">${description}</p>${facts}${range}<div class="metrics">${metric('表示回数（取得行合計）', total(scope.current, 0), total(scope.previous, 0), scope)}${metric('クリック数（取得行合計）', total(scope.current, 1), total(scope.previous, 1), scope)}</div>
-    <section class="analytics-table-group"><h4>ページ別の検索結果</h4>${dataTable(['ページ', '表示回数', 'クリック数', 'クリック率'], sorted(scope.current, item => item[0]).map(([path, counts]) => [path, number(counts[0]), number(counts[1]), rate(counts[0] ? counts[1] / counts[0] : null)]), { caption:'ページ別の検索結果', stacked:true })}</section>
+    <section class="analytics-table-group"><h4>ページ別の検索結果</h4>${dataTable(['ページ', '表示回数', 'クリック数', 'クリック率'], sorted(scope.current, item => item[0]).map(([path, counts]) => [path, number(counts[0]), number(counts[1]), rateCell(counts[1], counts[0], usualClick)]), { caption:'ページ別の検索結果', stacked:true })}</section>
     <p class="muted">検索全体と生成AI面には重複があります。取得行の合計です。</p>`);
 }
 
@@ -986,7 +1005,7 @@ function systemSection(system, snapshot) {
   const publicationDetail = latest?.checked_at ? [latest.checked_at, ...publicChecks.map(row => `${row.label} ${row.detail ?? row.status}`)].join('・') : '公開監視の記録なし';
   const rows = [
     ['日次収集', collected, collection.date ? [collection.date, collectionDetail].filter(Boolean).join('・') : ''],
-    ['管理画面への同期', badge('good', '成功'), snapshot.updated_at ?? ''],
+    ['管理画面への同期', badge('good', '成功'), syncedAt(snapshot.updated_at) ?? snapshot.updated_at ?? ''],
     ['本番サイトの公開状況', publication, publicationDetail],
     ['自動更新の公開履歴', state(release.status, RELEASE), [release.date, release.detail].filter(Boolean).join('・')],
     ['AIの自動実行', ai, '週次記事・改善提案・施策の見立てに使います'],
@@ -1013,7 +1032,7 @@ function dashboardHeader(snapshot, view, message) {
   const currentPage = ADMIN_PAGES.find(page => page.id === view) ?? ADMIN_PAGES[0];
   const update = snapshot?.updated_at ? new Date(snapshot.updated_at) : null;
   const contactView = ['contacts', 'people', 'estimates'].includes(view);
-  const updatedLabel = contactView ? '' : update && !Number.isNaN(update.valueOf()) ? update.toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '同期待ち';
+  const updatedLabel = contactView ? '' : syncedAt(snapshot?.updated_at) ?? '同期待ち';
   const stale = !update || Number.isNaN(update.valueOf()) || Date.now() - update.valueOf() > 48 * 3600 * 1000 || snapshot?.collection_failed;
   const dataMode = snapshot?.demo ? '<p class="preview-mode" role="status">表示確認用のサンプルデータ</p>' : snapshot?.local ? '<p class="local-mode" role="status">このMacに保存済みの実績と監視記録</p>' : '';
   const statusHtml = (['trend', 'traffic', 'reach', 'destinations', 'audience', 'journey', 'actions'].includes(view) ? comparisonNotice(snapshot) : '') + (!contactView && (message || stale) ? `<p role="status" class="notice">${escape(message || '最新の分析データは同期待ちです。')} <a href="/admin/analytics/?view=system">稼働状況を確認</a></p>` : '');
@@ -1082,7 +1101,7 @@ function monitorHistory(history, review = '', operations = []) {
   });
   const latest = monitoring.latest;
   const states = {ok:'正常',fail:'失敗',warning:'注意',pending:'設定・確認待ち',running:'実行中'};
-  return `<section><h2>監視の履歴</h2><p class="muted">記録された各日の点検回数と、失敗が含まれた点検回数です。</p>${lineChart({title:'1日に失敗が含まれた点検回数',days:recent.map(row=>row.date),values:recent.map(row=>finite(row.failed_runs)?row.failed_runs:null),note:'直近28日・未点検日は空欄',showReference:false})}${latest ? `<h3 id="latest-monitor">直近の点検 ${escape(latest.checked_at?.slice(0,16).replace('T',' '))}</h3>${dataTable(['点検対象','状態','結果'],list(latest.checks).map(item=>[item.label,states[item.status]??item.status,item.detail]), {text:[1,2],caption:'直近の点検の結果'})}${operatorComments(operations)}${review}` : ''}<details class="more history-records"><summary>過去の監視記録（${days.length}日）</summary>${dataTable(['日付','点検回数','失敗あり','注意あり','確認待ち'],days.slice().reverse().map(row=>[row.date,number(row.runs),number(row.failed_runs),number(row.warning_runs),number(row.pending_runs)]),{caption:'過去の監視記録（日別）'})}</details></section>`;
+  return `<section><h2>監視の履歴</h2><p class="muted">記録された各日の点検回数と、失敗が含まれた点検回数です。</p>${lineChart({title:'1日に失敗が含まれた点検回数',days:recent.map(row=>row.date),values:recent.map(row=>finite(row.failed_runs)?row.failed_runs:null),note:'直近28日・未点検日は空欄',showReference:false,better:'lower'})}${latest ? `<h3 id="latest-monitor">直近の点検 ${escape(latest.checked_at?.slice(0,16).replace('T',' '))}</h3>${dataTable(['点検対象','状態','結果'],list(latest.checks).map(item=>[item.label,states[item.status]??item.status,item.detail]), {text:[1,2],caption:'直近の点検の結果'})}${operatorComments(operations)}${review}` : ''}<details class="more history-records"><summary>過去の監視記録（${days.length}日）</summary>${dataTable(['日付','点検回数','失敗あり','注意あり','確認待ち'],days.slice().reverse().map(row=>[row.date,number(row.runs),number(row.failed_runs),number(row.warning_runs),number(row.pending_runs)]),{caption:'過去の監視記録（日別）'})}</details></section>`;
 }
 
 function historyDatabaseSection(history) {
@@ -1187,32 +1206,31 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
 }
 
 export function document(title, body, workspace = false) {
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><link rel="icon" href="/favicon.ico"><link rel="icon" type="image/svg+xml" href="/images/senpai-lab-mark.svg?v=20261220"><title>${escape(title)} | ${escape(site.brand)}</title><style>
-:root{color-scheme:light;--page:${theme.page};--surface:${theme.surface};--alt:${theme.surfaceAlt};--ink:${theme.text};--muted:${theme.muted};--accent:${theme.accent};--accent-hover:${theme.accentHover};--on-accent:${theme.accentText};--border:${theme.border};--warning:${theme.warning};--danger:${theme.danger}}*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:64px}body{margin:0;font-family:system-ui,-apple-system,"Hiragino Sans",Meiryo,sans-serif;background:var(--page);color:var(--ink);line-height:1.6}header{background:var(--surface);border-bottom:1px solid var(--border)}header nav{max-width:1120px;margin:auto;padding:14px clamp(16px,4vw,32px);display:flex;align-items:center;justify-content:space-between;gap:16px}a{color:var(--accent);text-underline-offset:.2em}a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}main{max-width:1120px;margin:auto;padding:clamp(16px,4vw,32px)}h1,h2,h3,h4{line-height:1.35;margin:0 0 12px;word-break:auto-phrase}h1{font-size:clamp(28px,5vw,38px)}h2{font-size:23px}h3{font-size:17px}h4{font-size:15px;margin-top:16px}main>section{background:var(--surface);padding:clamp(14px,3vw,28px);border:1px solid var(--border);border-radius:16px;margin:24px 0}section section{margin:24px 0}.muted,small{color:var(--muted)}.notice{background:var(--alt);border-left:4px solid var(--accent);padding:12px}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px;margin:16px 0}.metric{border:1px solid var(--border);border-radius:12px;padding:16px;display:grid;gap:3px}.metric strong{font-size:32px;line-height:1.2;font-variant-numeric:tabular-nums}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:300px}th,td{text-align:left;border-bottom:1px solid var(--border);padding:10px;overflow-wrap:anywhere}thead th{background:var(--alt)}tbody th{font-weight:normal}.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}footer{padding:12px 0;font-size:14px}
-.hero{margin-top:16px;padding:18px;border-radius:14px;border:2px solid var(--accent);background:var(--surface)}.hero-label{margin:0 0 8px;font-size:13px;font-weight:700;color:var(--accent);letter-spacing:.04em}.hero-body{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:start}.hero h3{font-size:20px}.hero p{margin:6px 0}
-.priority{display:grid;justify-items:center;min-width:64px;padding:8px;border-radius:12px;background:var(--alt)}.priority strong{font-size:30px;line-height:1;font-variant-numeric:tabular-nums}.priority small{font-size:11px}
-.next-step{display:grid;gap:2px;padding:10px 12px;border-radius:10px;background:var(--alt)}.open-actions{list-style:none;margin:0;padding:0}.open-actions li{border-top:1px solid var(--border);padding-block:14px;overflow-wrap:anywhere}.open-actions p{margin:6px 0 0}.open-actions .next-step{margin-top:10px}
-.next-step strong{font-size:13px}
-.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;padding:0;list-style:none}.chip{display:inline-block;padding:2px 10px;border:1px solid var(--border);border-radius:999px;font-size:13px;background:var(--surface)}
-.journey-pages{display:grid;gap:8px}.journey-page{border:1px solid var(--border);border-radius:8px;padding:8px 12px}.journey-page summary{cursor:pointer;line-height:1.6;padding-block:6px}.journey-edges{list-style:none;padding:0;margin:8px 0}.journey-edges li{border-top:1px solid var(--border);padding:9px 0;overflow-wrap:anywhere}.journey-edges small{display:block}.journey-edges .muted{font-size:13px}.actions{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-top:16px}.action{min-width:0;padding:clamp(14px,2vw,24px);border:1px solid var(--border);border-radius:12px;background:var(--surface);display:grid;gap:12px;align-content:start}.action-head{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:start}.action-head h3{font-size:clamp(17px,2vw,21px);margin:0 0 8px}.action-head .priority{padding:7px;min-width:46px;border-radius:8px}.action-head .priority strong{font-size:24px}.action-head .priority small{font-size:10px}.action-head .chips{margin:0}.action-facts{gap:8px}.facts.action-facts>div{display:grid;grid-template-columns:minmax(0,7em) minmax(0,1fr);gap:12px;align-items:baseline}.action-facts dt{font-size:13px}.fact-points{margin:0;padding-inline-start:1.25em}.fact-points li+li{margin-top:4px}.action-details{border-top:1px solid var(--border);padding-top:8px}.action-details>summary{cursor:pointer;color:var(--accent);font-weight:650;min-height:36px;line-height:1.6;padding-block:5px}.action-details[open]>summary{margin-bottom:8px}.action-details .action-records{margin-top:12px}@media(max-width:620px){.facts.action-facts>div{grid-template-columns:1fr;gap:2px}.action-head{gap:8px}}
-.facts{margin:0;display:grid;gap:8px}.facts div{display:grid;gap:2px}.facts dt{font-size:12px;font-weight:700;color:var(--muted)}.facts dd{margin:0;overflow-wrap:anywhere}
-.ai-note{margin-top:4px;padding:12px 14px;border:1.5px dashed var(--accent);border-radius:12px;background:color-mix(in srgb,var(--accent) 5%,var(--surface))}.ai-label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px;font-size:13px;font-weight:700}.ai-label small{font-weight:normal}.ai-mark{display:inline-grid;place-items:center;padding:0 6px;height:20px;border-radius:6px;background:var(--accent);color:var(--on-accent);font-size:11px;letter-spacing:.05em}.ai-summary{margin:12px 0}.ai-pending{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><link rel="icon" href="/favicon.ico"><link rel="icon" type="image/svg+xml" href="${brandMark}"><title>${escape(title)} | ${escape(site.brand)}</title><style>
+:root{color-scheme:light;--page:${theme.page};--surface:${theme.surface};--alt:${theme.surfaceAlt};--ink:${theme.text};--muted:${theme.muted};--accent:${theme.accent};--accent-hover:${theme.accentHover};--on-accent:${theme.accentText};--border:${theme.border};--warning:${theme.warning};--danger:${theme.danger};--block-line:color-mix(in srgb,var(--accent) 16%,var(--border));--head-face:color-mix(in srgb,${theme.wash} 44%,var(--surface));--shadow-rest:0 1px 2px #12302c1a,0 .6rem 1.6rem -.5rem #12302c33}.admin-brand{display:flex;align-items:center;gap:8px}.admin-logo-text{width:auto;height:1.25rem;translate:0 5.5%}.admin-brand span{font-size:.875rem;font-weight:500;color:var(--muted)}*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:64px}body{margin:0;font-family:system-ui,-apple-system,"Hiragino Sans",Meiryo,sans-serif;background:var(--page);color:var(--ink);line-height:1.6}header{background:var(--surface);border-bottom:1px solid var(--border)}header nav{max-width:1120px;margin:auto;padding:14px clamp(16px,4vw,32px);display:flex;align-items:center;justify-content:space-between;gap:16px}a{color:var(--accent);text-underline-offset:.2em}a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}main{max-width:1120px;margin:auto;padding:clamp(16px,4vw,32px)}h1,h2,h3,h4{line-height:1.35;margin:0 0 12px;word-break:auto-phrase}h1{font-size:clamp(28px,5vw,38px)}h2{font-size:23px}h3{font-size:17px}h4{font-size:15px;margin-top:16px}${workspace ? '' : signedOutStyles}section section{margin:24px 0}.muted,small{color:var(--muted)}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px;margin:16px 0}.metric{padding:16px;display:grid;gap:3px}.metric strong{font-size:32px;line-height:1.2;font-variant-numeric:tabular-nums}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:300px}th,td{text-align:left;border-bottom:1px solid var(--border);padding:10px;overflow-wrap:anywhere}thead th{background:var(--alt)}tbody th{font-weight:normal}.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}footer{padding:12px 0;font-size:14px}
+.hero{margin-top:16px;padding:18px;border-radius:14px;border:2px solid var(--accent);background:var(--surface)}.hero-label{margin:0 0 8px;font-size:.875rem;font-weight:700;color:var(--accent);letter-spacing:.04em}.hero-body{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:start}.hero h3{font-size:20px}.hero p{margin:6px 0}
+.priority{display:grid;justify-items:center;min-width:64px;padding:8px;border-radius:12px;background:var(--alt)}.priority strong{font-size:30px;line-height:1;font-variant-numeric:tabular-nums}
+.next-step{display:grid;gap:2px;padding:10px 12px}.open-actions{list-style:none;margin:0;padding:0}.open-actions li{border-top:1px solid var(--border);padding-block:14px;overflow-wrap:anywhere}.open-actions p{margin:6px 0 0}.open-actions .next-step{margin-top:10px}
+.next-step strong{font-size:.875rem}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;padding:0;list-style:none}.chip{display:inline-block;padding:2px 10px;border:1px solid var(--border);border-radius:999px;font-size:.875rem;background:var(--surface)}
+.journey-pages{display:grid;gap:8px}.journey-page{border:1px solid var(--border);border-radius:8px;padding:8px 12px}.journey-page summary{cursor:pointer;line-height:1.6;padding-block:6px}.journey-edges{list-style:none;padding:0;margin:8px 0}.journey-edges li{border-top:1px solid var(--border);padding:9px 0;overflow-wrap:anywhere}.journey-edges small{display:block}.journey-edges .muted{font-size:.875rem}.actions{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-top:16px}.action{min-width:0;padding:clamp(14px,2vw,24px);border:1px solid var(--border);border-radius:12px;background:var(--surface);display:grid;gap:12px;align-content:start}.action-head{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:start}.action-head h3{font-size:clamp(17px,2vw,21px);margin:0 0 8px}.action-head .priority{padding:7px;min-width:46px;border-radius:8px}.action-head .priority strong{font-size:24px}.action-head .chips{margin:0}.fact-points{margin:0;padding-inline-start:1.25em}.fact-points li+li{margin-top:4px}.action-details{border-top:1px solid var(--border);padding-top:8px}.action-details>summary{cursor:pointer;color:var(--accent);font-weight:650;min-height:36px;line-height:1.6;padding-block:5px}.action-details[open]>summary{margin-bottom:8px}.action-details .action-records{margin-top:12px}@media(max-width:620px){.action-head{gap:8px}}
+.ai-note{margin-top:4px;padding:12px 14px;border:1.5px dashed var(--accent);border-radius:12px;background:color-mix(in srgb,var(--accent) 5%,var(--surface))}.ai-label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px;font-size:.875rem;font-weight:700}.ai-label small{font-weight:normal}.ai-mark{display:inline-grid;place-items:center;padding:0 6px;height:20px;border-radius:6px;background:var(--accent);color:var(--on-accent);font-size:.875rem;letter-spacing:.05em}.ai-summary{margin:12px 0}.ai-pending{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .more{margin-top:14px}.more>summary{cursor:pointer;color:var(--accent);font-weight:700}
 .split{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:24px}.split>div{min-width:0}main>section>h3,.split h3{margin-top:20px}
 .timeline{list-style:none;margin:0;padding:0 0 0 16px;border-left:2px solid var(--border);display:grid;gap:16px}.timeline li{position:relative}.timeline li::before{content:"";position:absolute;left:-23px;top:8px;width:12px;height:12px;border-radius:50%;background:var(--surface);border:2px solid var(--accent)}.when{margin:0 0 4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.core{margin:8px 0;padding:10px 14px;border-left:4px solid var(--accent);background:var(--alt);border-radius:0 10px 10px 0;font-weight:700}.core small{display:block;font-weight:normal;font-size:12px}
+.core{margin:8px 0;padding:10px 14px;font-weight:700}.core small{display:block;font-weight:normal}
 .essence ul:not(.chips){padding-left:1.2em;margin:0}
-.improvement{padding:14px 0;border-bottom:1px solid var(--border)}.improvement code{font-size:13px;overflow-wrap:anywhere}.steps{list-style:none;margin:8px 0;padding:0;display:grid;gap:6px}.steps li{display:grid;grid-template-columns:minmax(0,8.5em) minmax(0,1fr);gap:8px;justify-items:start;align-items:start;padding:8px 0;border-bottom:1px solid var(--border)}.steps small{font-size:12px;overflow-wrap:anywhere}
+.improvement{padding:14px 0;border-bottom:1px solid var(--border)}.improvement code{font-size:.875rem;overflow-wrap:anywhere}.steps{list-style:none;margin:8px 0;padding:0;display:grid;gap:6px}.steps li{display:grid;grid-template-columns:minmax(0,8.5em) minmax(0,1fr);gap:8px;justify-items:start;align-items:start;padding:8px 0;border-bottom:1px solid var(--border)}.steps small{overflow-wrap:anywhere}
 .effect{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;font-variant-numeric:tabular-nums}.effect strong{font-size:20px}.effect small{flex-basis:100%}
-.source-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:8px;margin:12px 0}.source-facts div{padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--alt)}.source-facts dt{font-size:12px;font-weight:700;color:var(--muted)}.source-facts dd{margin:0;font-size:14px;overflow-wrap:anywhere}
-.action-records{border-top:1px solid var(--border);padding-top:10px}.action-records h4{margin:0 0 6px;font-size:14px}.action-records ol{list-style:none;margin:0;padding:0;display:grid;gap:8px}.action-records li{padding:8px 10px;border:1px solid var(--border);border-radius:10px}.action-records p{margin:0}.record-facts{gap:4px;margin-top:6px}.record-facts div{grid-template-columns:4.5em minmax(0,1fr);gap:8px}.record-facts dd{font-size:14px;word-break:auto-phrase}
+.source-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:8px;margin:12px 0}.source-facts div{padding:8px 12px}.source-facts dt{font-size:.875rem;font-weight:700;color:var(--muted)}.source-facts dd{margin:0;font-size:14px;overflow-wrap:anywhere}
+.action-records{border-top:1px solid var(--border);padding-top:10px}.action-records h4{margin:0 0 6px;font-size:14px}.action-records ol{list-style:none;margin:0;padding:0;display:grid;gap:8px}.action-records li{padding:8px 10px;border:1px solid var(--border);border-radius:10px}.action-records p{margin:0}.record-facts dd{word-break:auto-phrase}
 .improvement .table-view h4{margin:12px 0 4px;font-size:14px;color:var(--muted)}
 .action:target,.improvement:has(>.when:target){outline:3px solid var(--accent);outline-offset:4px;border-radius:12px}
-.status-list{margin:0;display:grid;gap:0}.status-list div{display:grid;grid-template-columns:10em 1fr;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)}.status-list dt{font-weight:700}.status-list dd{margin:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}.status-list small{flex-basis:100%}
+.status-list dd{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.status-list small{flex-basis:100%}
 .coverage{list-style:none;margin:0;padding:0;display:grid;gap:8px}.coverage li{display:grid;grid-template-columns:8em 1fr 4em;gap:10px;align-items:center}
-@media (max-width:520px){.hero-body{grid-template-columns:1fr}.status-list div{grid-template-columns:1fr}}
+@media (max-width:520px){.hero-body{grid-template-columns:1fr}}
 ${chartStyles}
 ${workspace ? tableSortStyles + regionalStyles : ''}
-${workspace ? `${adminLayoutStyles}\n${reviewStyles}\n${historyStyles}\n${analyticsPageStyles}\n${visitorStyles}\n${contactStyles}\n${caseStyles}\n${discoveryStyles}\n${areaStyles}\n${resultStyles}\n\n${estimateStyles}\n${adminReadingStyles}` : ''}
-</style></head><body>${workspace ? body : `<header><nav><strong>${escape(site.brand)} 管理者画面</strong><a href="/">HPへ戻る</a></nav></header><main>${body}</main>`}${workspace ? `<script>${tableSortScript}</script>` : ''}</body></html>`;
+${workspace ? `${adminLayoutStyles}\n${reviewStyles}\n${historyStyles}\n${analyticsPageStyles}\n${visitorStyles}\n${contactStyles}\n${caseStyles}\n${discoveryStyles}\n${areaStyles}\n${resultStyles}\n\n${estimateStyles}\n${adminReadingStyles}\n${readingStyles}` : ''}
+</style></head><body>${workspace ? body : `<header><nav><strong class="admin-brand">${brandLogo}<span>管理者画面</span></strong><a href="/">HPへ戻る</a></nav></header><main>${body}</main>`}${workspace ? `<script>${tableSortScript}</script>` : ''}</body></html>`;
 }

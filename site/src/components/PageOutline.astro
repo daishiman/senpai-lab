@@ -4,7 +4,7 @@ import { getFaqGroup } from '../data/faq'
 
 interface Props {
   label: string
-  links: { href: string; label: string; interest?: string; children?: { href: string; label: string }[] }[]
+  links: { href: string; label: string; interest?: string; children?: { href: string; label: string }[]; unit?: string }[]
   followMobile?: boolean
 }
 
@@ -19,7 +19,7 @@ const pageLinks: Props['links'] = faq && Astro.url.pathname !== '/faq/' && !link
 <div class="page-outline" data-page-outline data-follow-mobile={followMobile ? '' : undefined}>
   <details>
     <summary>
-      {label} <span class="outline-count">（{pageLinks.length}項目）</span>
+      <span class="outline-label">{label} <span class="outline-count">（{pageLinks.length}項目）</span></span>
       <span class="outline-current" data-outline-current hidden></span>
     </summary>
     <nav aria-label={label}>
@@ -28,7 +28,7 @@ const pageLinks: Props['links'] = faq && Astro.url.pathname !== '/faq/' && !link
           <li class:list={{ 'outline-with-subgroups': !!link.children?.length }}>
             <SiteLink href={link.href} data-interest-link={link.interest}>{link.label}</SiteLink>
             {link.children?.length && <details class="outline-subgroups">
-              <summary aria-label={`${link.label}の内訳 ${link.children.length}分野`}>{link.children.length}分野</summary>
+              <summary aria-label={`${link.label}の内訳 ${link.children.length}${link.unit ?? '分野'}`}>{link.children.length}{link.unit ?? '分野'}</summary>
               <ul>{link.children.map(child => <li><SiteLink href={child.href}>{child.label}</SiteLink></li>)}</ul>
             </details>}
           </li>
@@ -36,11 +36,19 @@ const pageLinks: Props['links'] = faq && Astro.url.pathname !== '/faq/' && !link
       </ul>
     </nav>
   </details>
+  {/* 本文の横に並ぶ幅では最初から開く。描画の前に開き、携帯で一瞬開いて見えることも防ぐ。 */}
+  <script is:inline>
+    if (matchMedia('(min-width: 1024px)').matches) document.currentScript.previousElementSibling.open = true
+    document.currentScript.remove()
+  </script>
   {showConsultation && <div class="outline-consultation"><SiteLink href="/contact/" data-interest-link="outline_contact">無料相談のご案内 <span aria-hidden="true">→</span></SiteLink></div>}
+  <slot />
 </div>
 
 <script>
+  import { motionTime } from '../lib/motion-primitives'
   import { isPlainClick } from '../lib/navigation'
+  import { oncePerFrame } from '../lib/viewport'
 
   const desktop = matchMedia('(min-width: 1024px)')
   const header = document.querySelector<HTMLElement>('.site-header')
@@ -49,6 +57,8 @@ const pageLinks: Props['links'] = faq && Astro.url.pathname !== '/faq/' && !link
     const menu = outline.querySelector<HTMLDetailsElement>(':scope > details')
     const currentTitle = menu?.querySelector<HTMLElement>(':scope > summary > [data-outline-current]')
     if (!menu || !currentTitle) continue
+    // 画面の向きや幅が変わったら、その幅の最初の状態へ戻す。携帯の幅で本文をふさがないようにする。
+    desktop.addEventListener('change', () => { menu.open = desktop.matches })
     if (outline.hasAttribute('data-follow-mobile')) {
       outline.querySelector('nav')?.addEventListener('click', event => {
         if (desktop.matches || !isPlainClick(event) || !(event.target as Element | null)?.closest('a[href^="#"]')) return
@@ -64,27 +74,36 @@ const pageLinks: Props['links'] = faq && Astro.url.pathname !== '/faq/' && !link
       const section = target.closest('section') ?? target
       const heading = target.matches('h2, h3, h4') ? target : section.querySelector('h2, h3, h4')
       const title = heading?.textContent?.trim() || link.textContent?.trim() || ''
-      return [{ link, section, title }]
+      return [{ link, target, section, title }]
     })
     if (!sections.length) continue
 
     let current: HTMLAnchorElement | undefined
     const followMobile = outline.hasAttribute('data-follow-mobile')
-    let pending = false
-    const updateCurrent = () => {
-      pending = false
+    // 項目が多い目次では、いま読んでいる章の項目が一覧の中に見えるところまで送る。
+    const list = outline.querySelector('nav')
+    const keepInView = (link?: HTMLAnchorElement) => {
+      if (!link || !list || !desktop.matches || !menu.open) return
+      const box = list.getBoundingClientRect()
+      const item = link.getBoundingClientRect()
+      if (item.top < box.top) list.scrollTop += item.top - box.top
+      else if (item.bottom > box.bottom) list.scrollTop += item.bottom - box.bottom
+    }
+    const queueUpdate = oncePerFrame(() => {
       const headerBottom = header?.getBoundingClientRect().bottom ?? 0
       const follows = !desktop.matches && followMobile
       const offset = follows ? outline.getBoundingClientRect() : null
       const marker = (offset && offset.top <= headerBottom + 1 ? Math.max(headerBottom, offset.bottom) : headerBottom) + 32
+      // ページ内リンクで着いた見出しは、htmlのscroll-paddingの分だけ下に来る。着いた章をそのまま「いまの章」にする。
+      const landing = Math.max(headerBottom, Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0)
       let active: (typeof sections)[number] | undefined
       let nearestTop = -Infinity
       for (const item of sections) {
-        const { section } = item
+        const { section, target } = item
         if (section.closest('[hidden]') || section.parentElement?.closest('details:not([open])')) continue
         const top = section.getBoundingClientRect().top
-        const anchorOffset = Number.parseFloat(getComputedStyle(section).scrollMarginTop) || 0
-        if (top <= Math.max(marker, headerBottom + anchorOffset + 3) && top > nearestTop) {
+        const anchorOffset = Math.max(...[section, target].map(item => Number.parseFloat(getComputedStyle(item).scrollMarginTop) || 0))
+        if (top <= Math.max(marker, landing + anchorOffset + 3) && top > nearestTop) {
           active = item
           nearestTop = top
         }
@@ -93,6 +112,7 @@ const pageLinks: Props['links'] = faq && Astro.url.pathname !== '/faq/' && !link
       if (atBottom) {
         // 短い章が画面末尾に並ぶ場合、直リンクで指定された見出しを優先する。
         const visible = sections.filter(({ section }) => {
+          if (section.parentElement?.closest('details:not([open])')) return false
           const rect = section.getBoundingClientRect()
           return rect.height && rect.bottom > headerBottom && rect.top < innerHeight
         })
@@ -104,19 +124,24 @@ const pageLinks: Props['links'] = faq && Astro.url.pathname !== '/faq/' && !link
         current?.removeAttribute('aria-current')
         highlighted?.setAttribute('aria-current', 'location')
         current = highlighted
+        keepInView(highlighted)
+        // 目次の外にある「分野の選択欄」なども、いまの章に合わせられるようにする。
+        document.dispatchEvent(new CustomEvent('outline:current', { detail: highlighted?.hash ?? '' }))
       }
       // 閉じた目次には本文の見出しを表示。開いた一覧では従来どおり該当リンクを強調する。
       const title = !menu.open && active && (desktop.matches || follows) ? active.title : ''
       if (currentTitle.textContent !== title) {
         currentTitle.textContent = title
         currentTitle.hidden = !title
+        // 固定された題名（styles/pinned-titles.css）と同じように、下からせり上がって入れ替わる。
+        if (title && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          currentTitle.animate({ translate: ['0 .75rem', '0 0'] }, {
+            duration: motionTime('--motion-enter'),
+            easing: getComputedStyle(document.documentElement).getPropertyValue('--motion-settle').trim(),
+          })
+        }
       }
-    }
-    const queueUpdate = () => {
-      if (pending) return
-      pending = true
-      requestAnimationFrame(updateCurrent)
-    }
+    })
     window.addEventListener('scroll', queueUpdate, { passive: true })
     window.addEventListener('resize', queueUpdate)
     window.addEventListener('hashchange', queueUpdate)
@@ -127,7 +152,7 @@ const pageLinks: Props['links'] = faq && Astro.url.pathname !== '/faq/' && !link
 </script>
 
 <style>
-  .page-outline { min-width: 0; border-radius: .65rem; border: 1px solid var(--border); background: var(--surface); padding: .65rem clamp(.65rem, 1vw, 1rem); }
+  .page-outline { min-width: 0; border-radius: var(--card-radius); border: var(--card-line); background: var(--surface); box-shadow: var(--shadow-rest); padding: .65rem clamp(.65rem, 1vw, 1rem); }
   .page-outline summary { min-height: 44px; cursor: pointer; padding-block: .45rem; color: var(--text); font-size: var(--type-h4); font-family: var(--font-display); font-weight: 600; line-height: 1.4; }
   .outline-count { color: var(--muted); font-size: var(--type-label); font-weight: 400; white-space: nowrap; }
   .outline-current {
@@ -139,33 +164,43 @@ const pageLinks: Props['links'] = faq && Astro.url.pathname !== '/faq/' && !link
     font-size: var(--type-small);
     font-weight: 600;
     line-height: 1.55;
-    text-wrap: pretty;
+    text-wrap: var(--tidy-wrap);
     overflow-wrap: anywhere;
   }
   .outline-current[hidden], details[open] > summary .outline-current { display: none; }
   .page-outline ul { padding: 0; margin: .15rem 0; list-style: none; }
   .page-outline li { margin: 0; }
-  .page-outline a { display: flex; align-items: center; min-height: 44px; padding: .35rem .45rem; font-size: var(--type-small); line-height: 1.55; word-break: auto-phrase; text-wrap: pretty; color: var(--muted); transition: color var(--motion-quick) ease; }
+  .page-outline a { display: flex; align-items: center; min-height: 44px; padding: .35rem .45rem; font-size: var(--type-small); line-height: 1.55; word-break: auto-phrase; text-wrap: var(--tidy-wrap); color: var(--muted); }
   .page-outline a:hover { color: var(--accent-hover); }
   .page-outline a[aria-current="location"] { font-weight: 650; background: var(--surface-alt); color: var(--accent-hover); box-shadow: inset 2px 0 var(--accent); }
   .outline-with-subgroups { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 0 .25rem; }
   .outline-subgroups { display: contents; }
-  .outline-subgroups > summary { display: flex; align-items: center; gap: .15rem; color: var(--accent); font-size: .72rem; font-weight: 500; white-space: nowrap; padding: .25rem 0; }
-  .outline-subgroups > summary::before { content: '▸'; }
-  .outline-subgroups[open] > summary::before { content: '▾'; }
+  .outline-subgroups > summary { display: flex; align-items: center; gap: .15rem; min-width: 44px; color: var(--accent); font-size: var(--type-label); font-weight: 500; white-space: nowrap; padding: .25rem 0; }
+  .outline-subgroups > summary::before { content: '▸'; transition: transform var(--motion-open) var(--motion-ease); }
+  .outline-subgroups[open] > summary::before { transform: rotate(90deg); }
   .outline-subgroups > ul { grid-column: 1 / -1; padding-inline-start: .65rem; }
   details[open] + .outline-consultation { border-top: 1px solid var(--border); padding-top: .65rem; margin-top: .15rem; }
-  .outline-consultation a { color: var(--accent); justify-content: space-between; gap: .5rem; background: var(--surface-alt); border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border)); border-radius: .35rem; padding-inline: .7rem; font-weight: 600; text-decoration: none; }
-  .outline-consultation a:hover { background: color-mix(in srgb, var(--surface-alt) 88%, var(--accent)); border-color: var(--accent); }
+  .outline-consultation a { color: var(--accent); justify-content: space-between; gap: .5rem; background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius-control); padding-inline: .7rem; font-weight: 600; text-decoration: none; }
+  .outline-consultation a:hover { background: var(--surface-alt); color: var(--accent-hover); }
+  /* 携帯では、下に続くカードと左右の端・文字の始まりをそろえる。 */
+  @media (max-width: 719px) {
+    .page-outline { margin-inline: var(--card-bleed); padding-inline: var(--card-inline); }
+  }
   @media (max-width: 1023px) {
-    .page-outline[data-follow-mobile] { position: sticky; top: var(--site-header-height); z-index: 5; padding-block: .2rem; max-height: calc(100dvh - var(--site-header-height) - var(--dock-block) - 1rem); overflow: auto; }
-    .page-outline[data-follow-mobile] > details > summary { font-size: var(--type-small); }
-    .outline-current { margin-block: .35rem 0; font-size: var(--type-label); }
+    .outline-consultation { display: none; }
+    .page-outline[data-follow-mobile] { position: sticky; top: var(--site-header-height); z-index: 5; padding-block: .125rem; max-height: calc(100dvh - var(--site-header-height) - var(--dock-block) - 1rem); overflow: auto; }
+    .page-outline[data-follow-mobile] > details > summary { display: flex; align-items: center; gap: .25rem; font-size: var(--type-small); list-style: none; white-space: nowrap; }
+    .page-outline[data-follow-mobile] > details > summary::-webkit-details-marker { display: none; }
+    .page-outline[data-follow-mobile] > details > summary::before { content: '▸'; font-size: 1.5em; line-height: 1; transition: transform var(--motion-open) var(--motion-ease); }
+    .page-outline[data-follow-mobile] > details[open] > summary::before { transform: rotate(90deg); }
+    .page-outline[data-follow-mobile] > details:not([open]) > summary:has(.outline-current:not([hidden])) .outline-label { position: absolute; clip-path: inset(50%); }
+    .outline-current { min-width: 0; margin: 0; padding: 0; border: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; font-weight: var(--weight-title); }
+    /* 読んでいる章の題名を示している間は、ほかのページの固定された題名（styles/pinned-titles.css）と同じ淡い緑にする。 */
+    .page-outline[data-follow-mobile]:has(> details:not([open]) .outline-current:not([hidden])) { background: var(--head-face); }
   }
   @media (min-width: 1024px) {
     .page-outline summary { font-size: var(--type-small); }
     .page-outline > details > summary { font-size: .85rem; }
-    .outline-count { font-size: .75rem; }
     .page-outline { position: sticky; top: calc(var(--site-header-height) + 1rem); max-height: calc(100dvh - var(--site-header-height) - 2rem); overflow: auto; }
     .page-outline:has(.outline-consultation) nav { max-height: max(4rem, calc(100dvh - var(--site-header-height) - 11rem)); overflow-y: auto; }
   }

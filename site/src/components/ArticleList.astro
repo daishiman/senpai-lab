@@ -1,81 +1,126 @@
 ---
 import SiteLink from './SiteLink.astro'
+import FindBar from './FindBar.astro'
 import ArticleDates from './ArticleDates.astro'
 import PhraseText from './PhraseText.astro'
 import { articlePath, articles, articleSummary } from '../data/articles'
+import { articleSearchEntry, groupReadings, newestFirst } from '../lib/article-directory'
+import { splitTitle } from '../lib/phrase-text'
+import { formatSiteDate } from '../lib/site-data'
 
 interface Props {
   nested?: boolean
 }
 
 const { nested = false } = Astro.props
-type Article = (typeof articles)[number]
-const groupOf = (item: Article) => {
-  if (['compare-ai-research-results', 'review-an-ai-workflow'].includes(item.slug) || /精度|検証/.test(item.topic)) return 'quality'
-  if (['find-the-first-task', 'set-a-finish-line'].includes(item.slug) || item.service === 'ai-adoption') return 'start'
-  if (item.service === 'workflows') return 'examples'
-  return 'learn'
-}
-// 同日公開の記事は編集部の掲載順を保つ。
-const dateOf = (item: Article) => item.publishedOn ?? item.draftedOn
-const newestFirst = [...articles].sort((a, b) => dateOf(b).localeCompare(dateOf(a)))
-const groups = nested ? [{ id: 'recent', label: '', items: newestFirst.slice(0, 3) }] : [
-  { id: 'start', label: 'AI導入・業務改善を始める' },
-  { id: 'examples', label: '業務自動化の具体例・仕組み' },
-  { id: 'quality', label: 'AIの精度・調査結果を確かめる' },
-  { id: 'learn', label: 'AIを学ぶ・相談する' },
-].map(group => ({ ...group, items: newestFirst.filter(item => groupOf(item) === group.id) })).filter(group => group.items.length)
+const withTitleParts = (item: (typeof articles)[number]) => ({ item, ...splitTitle(item.title) })
+const recent = nested ? newestFirst(articles).slice(0, 3).map(withTitleParts) : []
+const groups = nested ? [] : groupReadings(articles).map(group => ({
+  ...group,
+  lists: [
+    { older: false, items: group.recent.map(withTitleParts) },
+    { older: true, items: group.older.map(withTitleParts) },
+  ].filter(list => list.items.length),
+}))
+const tabs = [
+  { href: '#reading-list', label: 'すべて', count: articles.length },
+  ...groups.map(group => ({ href: `#readings-${group.id}`, label: group.label, count: group.count })),
+]
 ---
 
-{!nested && <nav class="reading-categories" aria-label="読みものを目的から探す">
-  <p>目的から探す</p>
-  <ul>{groups.map(group => <li><SiteLink href={`#readings-${group.id}`}><strong>{group.label}</strong> <span>{group.items.length}件</span></SiteLink></li>)}</ul>
-</nav>}
-{groups.map(group => <div class:list={['article-group', { 'article-list-directory': !nested }]} id={nested ? undefined : `readings-${group.id}`}>
-  {!nested && <h2>{group.label}</h2>}
-  <ul class="article-list">
-  {group.items.map(item => {
-    const [title, ...subtitle] = item.title.split('｜')
-    return (
-      <li>
-        <SiteLink href={articlePath(item.slug)}>
-          <div class="article-copy">
-            {nested && <p class="eyebrow">{item.topic}</p>}
-            <h3><PhraseText text={title} />{subtitle.length > 0 && <span class="article-subtitle"><span class="visually-hidden">｜</span><PhraseText text={subtitle.join('｜')} /></span>}</h3>
-            {!nested && <p class="article-description"><PhraseText text={articleSummary(item)} /></p>}
-            <ArticleDates {...item} />
-          </div>
-          <span class="article-arrow motion-arrow" aria-hidden="true">→</span>
-        </SiteLink>
-      </li>
-  )})}
-  </ul>
-</div>)}
+{nested ? <ul class="article-list">
+  {recent.map(({ item, title, subtitle }) => <li>
+    <SiteLink href={articlePath(item.slug)} data-article-link>
+      <div class="article-copy">
+        <p class="eyebrow">{item.topic}</p>
+        <h3><PhraseText text={title} />{subtitle && <span class="article-subtitle"><span class="visually-hidden">｜</span><PhraseText text={subtitle} /></span>}</h3>
+        <ArticleDates {...item} />
+      </div>
+      <span class="article-arrow motion-arrow" aria-hidden="true">→</span>
+    </SiteLink>
+  </li>)}
+</ul> : <div class="reading-directory" id="reading-list">
+  <FindBar name="reading" label="読みものを検索（題名・要点・章名）" placeholder="例：議事録" clearLabel="検索をクリア" result={`全${articles.length}件の読みもの`} choicesLabel="読みものの分類" choices={tabs} tabs />
+  <div class="reading-empty" data-reading-empty hidden>
+    <p>該当する読みものが見つかりません。別の言葉でお試しください。</p>
+    <ul class="link-row">
+      <li><SiteLink class="text-link" href="#reading-list">すべての読みものを見る</SiteLink></li>
+      <li><SiteLink class="text-link" href="/faq/">よくある質問で探す</SiteLink></li>
+    </ul>
+  </div>
+  {groups.map(group => <section class="group-card" id={`readings-${group.id}`} aria-labelledby={`readings-title-${group.id}`} data-reading-group>
+    <div class="group-head">
+      <h2 id={`readings-title-${group.id}`}>{group.title}</h2>
+      <p><PhraseText text={group.guide} /></p>
+    </div>
+    {group.lists.map(list => {
+      const Fold = list.older ? 'details' : 'div'
+      return <Fold class:list={{ 'older-readings': list.older }} data-reading-older={list.older ? '' : undefined}>
+        {list.older && <summary>ほかの記事（{list.items.length}件）</summary>}
+        <ul class="article-list">
+          {list.items.map(({ item, title, subtitle }) => {
+            const entry = articleSearchEntry(item)
+            return <li data-article-text={entry.body}>
+              <SiteLink href={articlePath(item.slug)} data-article-link>
+                <div class="article-copy">
+                  <h3><PhraseText text={title} />{subtitle && <span class="article-subtitle"><span class="visually-hidden">｜</span><PhraseText text={subtitle} /></span>}</h3>
+                  <p class="article-description"><PhraseText text={articleSummary(item)} /></p>
+                  <p class="article-date">
+                    <span>{item.publishedOn ? '公開' : '作成'} <time datetime={item.publishedOn ?? item.draftedOn}>{formatSiteDate(item.publishedOn ?? item.draftedOn)}</time></span>
+                    {item.publishedOn && item.updatedOn && item.updatedOn !== item.publishedOn && <span>更新 <time datetime={item.updatedOn}>{formatSiteDate(item.updatedOn)}</time></span>}
+                  </p>
+                </div>
+                <span class="article-arrow motion-arrow" aria-hidden="true">→</span>
+              </SiteLink>
+              <details class="article-chapters" data-article-chapters>
+                <summary>書いてあること（{item.sections.length}項目）</summary>
+                <ul>
+                  {item.sections.map((section, index) => <li><SiteLink href={`${articlePath(item.slug)}#article-section-${index + 1}`} data-chapter-text={entry.chapters[index]}>{section.outlineTitle}</SiteLink></li>)}
+                </ul>
+              </details>
+            </li>
+          })}
+        </ul>
+      </Fold>
+    })}
+  </section>)}
+</div>}
 
 <style>
   .article-list { list-style: none; padding: 0; margin: 0; }
-  li { margin: 0; border-top: var(--row-rule); }
-  .article-list a { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .8rem 1.5rem; color: var(--text); padding: var(--space-group) 0; text-decoration: none; }
-  .article-list a:hover :is(h2, h3) { color: var(--accent); text-decoration: underline; }
+  .article-list > li { margin: 0; border-top: var(--row-rule); }
+  .article-list a[data-article-link] { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .8rem 1.5rem; color: var(--text); padding: var(--space-group) 0; text-decoration: none; }
+  .article-list a[data-article-link]:hover h3 { color: var(--accent); text-decoration: underline; }
   .article-copy { min-width: 0; }
   h3 { font-size: var(--type-h3); margin: 0; }
   .article-subtitle { display: block; margin-top: .15rem; font-size: .9em; font-weight: 500; color: var(--muted); }
-  .article-description { margin: .35rem 0 0; color: var(--muted); font-size: .94rem; }
   .article-arrow { color: var(--accent); }
-  .article-group { min-width: 0; }
-  .article-list-directory { margin-block: 2.75rem; scroll-margin-top: 1rem; }
-  /* 分類名は区切りの目印にとどめ、記事名をいちばん目立たせる。 */
-  .article-list-directory h2 { margin: 0; padding-bottom: .6rem; border-bottom: 2px solid var(--accent); font-size: var(--type-h4); color: var(--accent); }
-  .article-list-directory li:first-child { border-top: 0; }
-  .article-list-directory .article-list a { padding-block: 1.25rem; }
-  .article-list-directory h3 { font-weight: 650; }
-  .article-list-directory .article-subtitle { margin-top: .2rem; font-size: var(--type-body); font-weight: 400; color: var(--text); }
-  .article-list-directory .article-description { margin-top: .4rem; font-size: var(--type-small); line-height: 1.7; }
-  .reading-categories { padding: 1rem 0; border-block: 1px solid var(--border); }
-  .reading-categories p { margin: 0 0 .3rem; font-size: var(--type-small); font-weight: 700; }
-  .reading-categories ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); list-style: none; padding: 0; margin: 0; gap: .25rem 1.5rem; }
-  .reading-categories li { margin: 0; border: 0; }
-  .reading-categories a { display: flex; justify-content: space-between; gap: .5rem; align-items: center; min-height: 44px; font-size: var(--type-small); text-decoration: none; }
-  .reading-categories a strong { font-weight: 650; text-decoration: underline; }
-  .reading-categories a span { color: var(--muted); white-space: nowrap; }
+
+  .reading-directory { scroll-margin-top: 1rem; }
+  .reading-directory [hidden] { display: none !important; }
+  .reading-empty { margin-block: var(--space-group); }
+  .reading-empty p { margin: 0; }
+  .reading-empty ul { margin: .35rem 0 0; padding: 0; list-style: none; }
+  .reading-empty li { margin: 0; }
+
+  /* 絞り込みで先頭の記事が隠れても、見えている記事の間だけに線を引く。 */
+  .group-card .article-list > li { border-top: 0; }
+  .group-card .article-list > li:not([hidden]) ~ li { border-top: var(--row-rule); }
+  .group-card .article-list a[data-article-link] { gap: .75rem; padding-block: 1rem .35rem; }
+  .group-card h3 { font-weight: 650; }
+  .group-card .article-subtitle { margin-top: .2rem; font-size: var(--type-body); font-weight: 400; color: var(--text); }
+  .article-description { margin: .4rem 0 0; color: var(--muted); font-size: var(--type-small); line-height: 1.7; }
+  .article-date { display: flex; flex-wrap: wrap; gap: 0 .85rem; margin: .35rem 0 0; color: var(--muted); font-size: var(--type-label); line-height: 1.6; }
+  .article-date time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .article-chapters { margin-bottom: .6rem; }
+  .article-chapters summary { padding-block: .6rem; color: var(--accent); font-size: var(--type-small); font-weight: 600; line-height: 1.6; }
+  .article-chapters ul { list-style: none; margin: 0; padding: 0; }
+  .article-chapters li { margin: 0; }
+  .article-chapters a { display: flex; align-items: center; min-height: 44px; padding-block: .35rem; font-size: var(--type-small); line-height: 1.55; }
+  .article-chapters a[data-hit] { padding-inline: .5rem; border-radius: var(--radius-control); background: var(--surface-alt); font-weight: 650; }
+  .older-readings { border-top: var(--row-rule); }
+  .older-readings > summary { padding-block: .6rem; font-weight: 600; }
+  /* 外側の白い面がすでに括りを示すため、開いた枠を重ねない。 */
+  .older-readings[open] { padding: 0; border-width: 1px 0 0; border-radius: 0; }
+  .older-readings[data-expanded] > summary { display: none; }
 </style>

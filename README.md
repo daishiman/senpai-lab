@@ -49,7 +49,8 @@ mainへのマージを起点にGitHub Actionsがサイトを検査し、Cloudfla
 - 事業の目的、独自の実績、支援内容、料金・契約条件、根拠への参照を保ち、要点から詳細へ進める情報配置を使う。検索・AI回答に必要な本文HTML、メタ情報、構造化データ、内部リンクを照合する。
 - 同種の情報の配置・用語・料金・集計定義は共通化する。ページ内の追従目次、FAQの分類・探索、無料相談ボタンの一度だけの光と軽減設定を維持する。
 - 管理画面は同じ行の指標の数値を揃え、各表で列ごとの昇順・降順を選べるようにする。実測0と未取得を区別し、未取得値を末尾に置く。絞り込み、リンク、確認操作とデータの意味を維持する。
-- これらは公開前検査、`tools/site-quality/アニメーション点検.py`、`tools/site-quality/ブラウザー点検.py`、`tools/admin-analytics/browser-check.py`、計測点検を含む配信CIで再検証する。
+- これらは公開前検査、`tools/site-quality/アニメーション点検.py`、`tools/site-quality/ブラウザー点検.py`、`tools/site-quality/見やすさ点検.py`、`tools/admin-analytics/browser-check.py`、計測点検を含む配信CIで再検証する。
+- ページごとに確かめる内容は`tools/site-quality/ページ別の確認項目.json`に残す。手順と項目の足し方は[画面の点検手順](tools/site-quality/README.md)を参照する。
 
 ## 仮サイトをローカルで確認
 

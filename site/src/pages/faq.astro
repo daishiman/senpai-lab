@@ -1,6 +1,9 @@
 ---
 import SiteLink from '../components/SiteLink.astro'
+import ConsultationActions from '../components/ConsultationActions.astro'
 import FaqSection from '../components/FaqSection.astro'
+import FindBar from '../components/FindBar.astro'
+import MoreFold from '../components/MoreFold.astro'
 import PageIntro from '../components/PageIntro.astro'
 import OutlineLayout from '../components/OutlineLayout.astro'
 import { faqGroups, type FaqGroup } from '../data/faq'
@@ -37,22 +40,14 @@ const total = topics.reduce((sum, [, group]) => sum + group.questions.length, 0)
 ---
 
 <Base title="よくある質問" description={description} layout="wide">
-  <OutlineLayout label="分野から探す" links={categories.map(category => ({href: `#faq-category-${category.id}`, label: category.title, children: category.groups.map(group => ({ href: `#${group.id}`, label: group.directoryTitle ?? group.title }))}))} followMobile>
-    <PageIntro slot="intro" title="よくある質問">
-      <div class="faq-search" data-faq-search hidden>
-        <label for="faq-query">質問と回答を検索</label>
-        <div class="faq-search-controls"><input id="faq-query" type="search" placeholder="例：研修の費用" autocomplete="off" maxlength="160" /><button type="button" data-faq-clear aria-label="検索と直前の話題をクリア">クリア</button></div>
-        <p data-faq-result role="status" aria-atomic="true">全{total}件の質問</p>
-      </div>
-    </PageIntro>
+  <OutlineLayout label="分野から探す" links={categories.map(category => ({href: `#faq-category-${category.id}`, label: category.title, children: category.groups.map(group => ({ href: `#${group.id}`, label: group.directoryTitle ?? group.title }))}))}>
+    <PageIntro slot="intro" title="よくある質問" />
     <div class="content-column faq-directory">
+      <FindBar name="faq" label="質問と回答を検索" placeholder="例：研修の費用、相談できる地域" clearLabel="検索と直前の話題をクリア" result={`全${total}件の質問`} choicesLabel="分野から探す" choices={categories.map(category => ({ href: `#faq-category-${category.id}`, label: category.title }))} />
       <p class="faq-empty" data-faq-empty hidden>該当する質問が見つかりません。別の言葉でお試しください。</p>
-      <div class="faq-matches" data-faq-matches hidden>
+      <div class="faq-matches group-card" data-faq-matches hidden>
         <div data-top></div>
-        <details class="faq-fold" data-more hidden>
-          <summary><span data-more-label></span><span class="fold-mark" aria-hidden="true"></span></summary>
-          <div data-rest></div>
-        </details>
+        <MoreFold label="ほかの質問も見る" data-more hidden><div data-rest></div></MoreFold>
         <details class="faq-fold" data-pages hidden>
           <summary>関連するページ<span class="fold-mark" aria-hidden="true"></span></summary>
           <ul>{relatedPages.map(page => <li data-page-topic={page.path} data-hints={page.hints} data-description={page.description}>
@@ -70,7 +65,7 @@ const total = topics.reduce((sum, [, group]) => sum + group.questions.length, 0)
           {category.groups.map(group => <FaqSection {group} title={group.directoryTitle} directory heading="h3" showCount />)}
         </details>
       </section>)}
-      <SiteLink class="action" href="/contact/">無料相談を申し込む</SiteLink>
+      <ConsultationActions />
     </div>
   </OutlineLayout>
 </Base>
@@ -83,29 +78,26 @@ const total = topics.reduce((sum, [, group]) => sum + group.questions.length, 0)
 </script>
 
 <style>
-  [data-faq-search][hidden], .faq-directory :global([hidden]) { display: none !important; }
-  .faq-search { margin-block: .75rem 0; max-width: 44rem; }
-  .faq-search label { display: block; margin-bottom: .35rem; font-weight: 650; }
-  .faq-matches { margin-bottom: var(--space-group); border-bottom: var(--row-rule); }
-  .faq-matches > details { border-top: var(--row-rule); font-weight: 600; }
-  .faq-matches > details[open] { padding-bottom: .75rem; }
+  .faq-directory :global([hidden]) { display: none !important; }
+  /* 1列の画面では検索バーの選択欄で分野を選べるため、同じ役割の目次を重ねて出さない。 */
+  @media (max-width: 1023px) {
+    :global(html[data-find-ready] .with-outline:has(> .faq-directory) > .page-outline) { display: none; }
+  }
+  .faq-matches { padding-block: .35rem; }
+  .faq-matches > .faq-fold { border-top: var(--row-rule); font-weight: 600; }
+  .faq-matches > [data-top]:empty + [hidden] + .faq-fold { border-top: 0; }
+  .faq-matches > [data-top]:has(+ :global(.more-fold:not([open], [hidden]))) { border-bottom: var(--row-rule); }
+  .faq-matches > .faq-fold[open] { padding-bottom: .75rem; }
   .faq-matches ul { padding-left: 1.35rem; margin: 0; }
   .faq-matches li + li { margin-top: .75rem; }
   .faq-matches :global(.question) { font-weight: 400; }
-  .faq-search [role="status"] { color: var(--text); font-weight: 600; }
-  .faq-search-controls { display: flex; gap: .5rem; }
-  .faq-search input { flex: 1; min-width: 0; border: 1px solid var(--muted); border-radius: .4rem; min-height: 44px; padding: .6rem; font: inherit; font-size: 1rem; color: var(--text); background: var(--surface); }
-  .faq-search button { border: 1px solid var(--border); border-radius: .4rem; padding-inline: .85rem; background: var(--surface); color: var(--accent); font: inherit; cursor: pointer; }
-  .faq-search :global(p) { margin: .35rem 0 0; font-size: var(--type-small); }
-  .faq-category { padding-block: 0; border-top: var(--row-rule); scroll-margin-top: 1rem; }
-  .faq-category:last-of-type { border-bottom: var(--row-rule); margin-bottom: var(--space-group); }
-  .faq-fold > summary { display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; gap: .75rem; min-height: 56px; padding: .9rem clamp(.35rem, 2vw, .85rem) .9rem 0; cursor: pointer; }
+  .faq-category { margin-bottom: .6rem; padding-block: 0; scroll-margin-top: var(--anchor-gap, 1rem); }
+  .faq-fold > summary { display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; gap: .75rem; min-height: 56px; padding-block: .9rem; cursor: pointer; }
   .faq-fold > summary::-webkit-details-marker { display: none; }
-  .faq-fold[open] { margin-block: .65rem; padding-bottom: var(--space-group); }
-  .faq-category:has(> .faq-fold[open]), .faq-category:has(> .faq-fold[open]) + .faq-category { border-top: 0; }
+  .faq-matches > .faq-fold[open] { margin-block: .65rem; }
   .faq-category .faq-fold[open] :global(.faq-section + .faq-section) { border-top: var(--row-rule); }
-  .faq-category h2 { margin: 0; font-size: clamp(1.125rem, 1rem + .5vw, 1.4rem); line-height: 1.55; }
-  .fold-mark { width: .65rem; height: .65rem; border: solid var(--accent); border-width: 0 2px 2px 0; transform: translateY(-.15rem) rotate(45deg); transition: transform var(--motion-quick) ease; }
+  .faq-category h2 { margin: 0; color: var(--accent-hover); font-size: clamp(1.125rem, 1rem + .5vw, 1.4rem); line-height: 1.55; }
+  .fold-mark { width: .65rem; height: .65rem; border: solid var(--accent); border-width: 0 2px 2px 0; transform: translateY(-.15rem) rotate(45deg); transition: transform var(--motion-open) var(--motion-ease); }
   .faq-fold[open] > summary .fold-mark { transform: translateY(.15rem) rotate(225deg); }
   @media (hover: hover) {
     .faq-fold > summary:hover h2 { color: var(--accent); }

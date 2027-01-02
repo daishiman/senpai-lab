@@ -4,6 +4,7 @@ import { publicContentSignal, resolveSiteOrigin } from './scripts/site-origin.mj
 import { buildContentJourney } from './scripts/content-journey.mjs'
 import { sourceFingerprint } from './scripts/build-fingerprint.mjs'
 import { makeRss, makeSitemap, readArticleEntries, readPageDescription } from './scripts/search-feeds.mjs'
+import { shortenScopes } from './scripts/short-scopes.mjs'
 import searchIntents from './src/data/search-intents.json' with { type: 'json' }
 
 const publicOrigin = resolveSiteOrigin()
@@ -71,6 +72,8 @@ export default defineConfig({
           ...(publicOrigin ? [writeFile(new URL('rss.xml', dir), makeRss(articleEntries, publicOrigin)),
             writeFile(new URL('_headers', dir), `/*\n  Content-Signal: ${publicContentSignal}\n/_astro/*\n  Cache-Control: public, max-age=31536000, immutable\n/rss.xml\n  Content-Type: application/rss+xml; charset=utf-8\n/content-journey.json\n  X-Robots-Tag: noindex\n/build-info.json\n  X-Robots-Tag: noindex\n`)] : []),
         ])
+        // FAQのページも書き終えてから、全ページの目印をまとめて短くする。
+        await shortenScopes(dir)
       },
     },
   }],

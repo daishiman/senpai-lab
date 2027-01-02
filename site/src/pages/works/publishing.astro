@@ -1,5 +1,6 @@
 ---
 import SiteLink from '../../components/SiteLink.astro'
+import ConsultationActions from '../../components/ConsultationActions.astro'
 import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import PageFaq from '../../components/PageFaq.astro'
 import PageIntro from '../../components/PageIntro.astro'
@@ -54,7 +55,7 @@ const outline = [
       <section id="featured" aria-labelledby="featured-title">
         <h2 id="featured-title">テーマ別のおすすめ</h2>
         <p>いま知りたいことに近いテーマからご覧ください。</p>
-        <div class="topic-nav">
+        <div class="link-row">
           {topics.map(topic => <SiteLink class="text-link" href={`#${topic.id}`}>{topic.title} <span aria-hidden="true">↓</span></SiteLink>)}
         </div>
       </section>
@@ -68,13 +69,12 @@ const outline = [
       ))}
       <PublishingFeed expanded />
       <PageFaq />
-      <p><SiteLink class="action" href="/contact/">無料相談を申し込む <span aria-hidden="true">→</span></SiteLink></p>
+      <ConsultationActions />
     </div>
   </OutlineLayout>
 </Base>
 
 <style>
-  .topic-nav { display: flex; flex-wrap: wrap; gap: .4rem 1rem; align-items: center; }
   .topic-section :global(.video-evidence) { margin-block: .6rem; }
   .content-column :global(.publishing .channels) { grid-template-columns: minmax(0, 1fr); }
 </style>

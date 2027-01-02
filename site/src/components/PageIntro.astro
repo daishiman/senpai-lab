@@ -23,10 +23,10 @@ const detailParagraphs = detailLabel ? paragraphs.slice(1) : []
 
 <div class:list={['intro', { compact }]}>
   {eyebrow && <p class="eyebrow intro-eyebrow"><PhraseText text={eyebrow} /></p>}
-  <MotionHeading as="h1" motion={headingMotion} class:list={{ 'phrase-title': titleParts }}>{titleParts ? titleParts.map(part => <span class:list={{ 'motion-phrase': headingMotion === 'stagger' }}><PhraseText text={part} /></span>) : <PhraseText text={title} />}</MotionHeading>
+  <MotionHeading motion={headingMotion} class:list={{ 'phrase-title': titleParts }}>{titleParts ? titleParts.map(part => <span class:list={{ 'motion-phrase': headingMotion === 'stagger' }}><PhraseText text={part} /></span>) : <PhraseText text={title} />}</MotionHeading>
   {detailParagraphs.length > 0 ? <>
     <p class="intro-description"><PhraseText text={visibleParagraphs[0]} sentenceBreaks /></p>
-    <details class="intro-detail">
+    <details class="text-fold intro-detail">
       <summary aria-label={detailLabel} data-label={detailLabel}></summary>
       {detailParagraphs.map(paragraph => <p><PhraseText text={paragraph} /></p>)}
     </details>
@@ -39,10 +39,10 @@ const detailParagraphs = detailLabel ? paragraphs.slice(1) : []
 <style>
   .compact { padding-top: clamp(1.4rem, 3vw, 2.5rem); }
   .intro-detail { margin-top: .25rem; }
-  .intro-detail summary { cursor: pointer; min-height: 44px; width: fit-content; padding-block: .55rem; color: var(--accent); font-size: var(--type-small); font-weight: 600; }
+  .intro-detail summary { width: fit-content; font-size: var(--type-small); }
   .intro-detail summary::after { content: attr(data-label); }
   .intro-description { display: block; max-inline-size: var(--prose-measure); color: var(--muted); font-size: var(--type-lead); word-break: auto-phrase; }
-  .intro-detail p { margin-top: .25rem; font-size: var(--type-small); }
+  .intro-detail p { margin-top: .6rem;font-size: var(--type-small); }
   .intro .intro-eyebrow { color: var(--accent); font-weight: 700; }
   .phrase-title > span { display: inline-block; max-width: 100%; }
   .compact .phrase-title > span { display: block; }

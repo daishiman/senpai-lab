@@ -371,10 +371,12 @@ function renderPersonDetail(person, contacts, context, review) {
 export const contactStyles = `
 .reply-destinations{display:grid;gap:10px;border:1px solid var(--border);border-radius:8px;padding:12px;min-width:0}.reply-destinations legend{font-weight:700}.reply-check input[type=radio]{width:20px;min-height:20px;flex:0 0 20px;margin-top:3px;accent-color:var(--accent)}.reply-entry button:disabled{opacity:.55;cursor:default}
 .contact-toolbar{gap:8px;flex-wrap:wrap}.contact-refresh{display:inline-flex;align-items:center;min-height:44px;border:1px solid var(--border);border-radius:8px;padding:9px 16px;text-decoration:none;font-weight:600;background:var(--surface)}
-.contact-list-email{display:block;margin-top:5px;font-size:13px;font-weight:400;overflow-wrap:anywhere}.contact-answer-fields dd{white-space:pre-wrap;overflow-wrap:anywhere}.contact-answer-fields dt{overflow-wrap:anywhere}.contact-reply{margin-top:24px;padding-top:16px;border-top:1px solid var(--border)}.reply-entry{grid-template-columns:1fr!important}.reply-entry p{margin:0}.reply-ai{background:var(--alt);padding:12px;border-radius:10px}.reply-ai>div{display:grid;gap:10px}.reply-entry .reply-check{display:flex;align-items:start;gap:8px;font-weight:400}.reply-check input[type=checkbox]{width:20px;min-height:20px;flex:0 0 20px;margin-top:3px;accent-color:var(--accent)}.reply-entry button.reply-secondary{background:var(--surface);color:var(--accent)!important}.reply-record{padding:12px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}.reply-record h4,.reply-record p{margin:8px 0}.reply-record details summary{min-height:44px;display:flex;align-items:center}
+.contact-list-email{display:block;margin-top:5px;font-size:.875rem;font-weight:400;overflow-wrap:anywhere}
+.contact-answer-fields dd{white-space:pre-wrap;overflow-wrap:anywhere}.contact-answer-fields dt{overflow-wrap:anywhere}
+.reply-entry{grid-template-columns:1fr!important}.reply-entry p{margin:0}.reply-ai{padding:12px}.reply-ai>div{display:grid;gap:10px}.reply-entry .reply-check{display:flex;align-items:start;gap:8px;font-weight:400}.reply-check input[type=checkbox]{width:20px;min-height:20px;flex:0 0 20px;margin-top:3px;accent-color:var(--accent)}.reply-entry button.reply-secondary{background:var(--surface);color:var(--accent)!important}.reply-record{padding:12px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}.reply-record h4,.reply-record p{margin:8px 0}.reply-record details summary{min-height:44px;display:flex;align-items:center}
 .contact-notice{margin:20px 0}
 .contact-filters{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:0 0 16px;padding:16px;background:var(--surface);border:1px solid var(--border);border-radius:12px}
-.contact-filters label{display:grid;gap:4px;font-size:13px;font-weight:600;color:var(--muted)}
+.contact-filters label{display:grid;gap:4px;font-size:.875rem;font-weight:600;color:var(--muted)}
 .contact-filters select,.contact-filters input[type="search"]{padding:8px 12px;border:1px solid var(--border);border-radius:8px;font-size:15px;background:var(--page);color:var(--ink);min-height:44px}
 .contact-filters button{padding:8px 20px;border:none;border-radius:8px;background:var(--accent);color:var(--on-accent);font-size:15px;font-weight:600;cursor:pointer;min-height:44px}
 .contact-filters button:hover{opacity:.9}
@@ -395,14 +397,14 @@ export const contactStyles = `
 .contact-answer-group .contact-answer-fields>div{display:grid;grid-template-columns:minmax(0,13rem) minmax(0,1fr);align-items:start;gap:8px 16px;padding:9px 0;border-top:1px solid var(--border)}
 .contact-answer-group .contact-answer-fields dt{font-size:.875rem;font-weight:650;line-height:1.55;color:var(--muted)}
 .contact-answer-group .contact-answer-fields dd{font-size:.9375rem;line-height:1.65;font-weight:500}
-.contact-answer-empty{font-size:.8125rem;color:var(--muted);font-weight:400}
+.contact-answer-empty{font-size:.875rem;color:var(--muted);font-weight:400}
 .contact-answer-choices,.contact-summary-choices{display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0;margin:0;white-space:normal;min-width:0}
 .contact-answer-choices li,.contact-summary-choices li{max-width:100%;padding:3px 9px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--ink);overflow-wrap:anywhere;line-height:1.5}
 .contact-answer-choices li{font-size:.875rem}
-.contact-list-affiliation{display:block;margin-top:4px;font-size:.8125rem;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.contact-list-affiliation{display:block;margin-top:4px;font-size:.875rem;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
 .contact-list-services{margin-top:5px;min-width:0;font-weight:400}
-.contact-list-services>span{display:block;font-size:.75rem;font-weight:650;color:var(--muted);margin-bottom:3px}
-.contact-summary-choices li{font-size:.75rem;font-weight:500}
+.contact-list-services>span{display:block;font-size:.875rem;font-weight:650;color:var(--muted);margin-bottom:3px}
+.contact-summary-choices li{font-size:.875rem;font-weight:500}
 .contact-history .contact-answer-group{padding:12px}
 .contact-history .contact-answer-group .contact-answer-fields>div{grid-template-columns:minmax(0,1fr)}
 .contact-history td:nth-child(3){min-width:18rem}
@@ -414,7 +416,7 @@ export const contactStyles = `
   .contact-history tbody{display:grid;gap:10px}
   .contact-history tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
   .admin-workspace .contact-history td{padding:0;border:0;min-width:0;overflow-wrap:anywhere}
-  .contact-history td:nth-child(1){grid-column:1;grid-row:1;color:var(--muted);font-size:.8125rem}
+  .contact-history td:nth-child(1){grid-column:1;grid-row:1;color:var(--muted);font-size:.875rem}
   .contact-history td:nth-child(2){grid-column:1;grid-row:2}
   .contact-history td:nth-child(3){grid-column:1/-1;grid-row:3;min-width:0}
   .contact-history td:nth-child(4){grid-column:2;grid-row:1}
@@ -426,7 +428,7 @@ export const contactStyles = `
 .contact-toolbar{display:flex;justify-content:flex-end;margin-bottom:14px}.contact-primary,.contact-entry button{display:inline-flex;background:var(--accent);color:var(--on-accent)!important;padding:9px 16px;border:1px solid var(--accent);border-radius:8px;text-decoration:none;min-height:44px;font-weight:600;align-items:center;cursor:pointer}.contact-entry{display:grid;grid-template-columns:1fr 1fr;gap:15px;max-width:760px}.contact-entry label{display:grid;gap:5px;font-weight:600}.contact-entry label:has(textarea){grid-column:1/-1}.contact-entry input,.contact-entry select,.contact-entry textarea{background:var(--surface);border:1px solid var(--border);border-radius:8px;min-height:42px;padding:10px;font:inherit;color:var(--ink);min-width:0;width:100%}.contact-entry button{justify-self:start}
 .contact-list-subject>a,.person-list-name>a{font-size:1rem;font-weight:700;overflow-wrap:anywhere}
 .contact-list-route>.badge{margin-top:5px}
-.record-status-label{display:block;color:var(--muted);font-size:.75rem;font-weight:600;margin-bottom:3px}
+.record-status-label{display:block;color:var(--muted);font-size:.875rem;font-weight:600;margin-bottom:3px}
 .record-review{margin-top:8px}
 .record-review .review-control{justify-content:flex-start}
 .summary-filter{display:block;color:var(--ink)!important;text-decoration:none;min-width:0}
@@ -434,12 +436,11 @@ export const contactStyles = `
 .summary-filter[aria-current=true],.summary-filter:hover{background:var(--alt)}
 @media(max-width:650px){
   .contact-entry{grid-template-columns:1fr}
-  .admin-workspace .contact-list.stacked-table tbody td:nth-child(3){grid-column:1;color:var(--muted);font-size:.8125rem}
-  .contact-list td:nth-child(3)>span{display:block;width:fit-content}
+  .admin-workspace .contact-list.stacked-table tbody td:nth-child(3){grid-column:1;color:var(--muted);font-size:.875rem}
   .admin-workspace .contact-list.stacked-table tbody td:nth-child(4){grid-column:2}
   .admin-workspace .contact-list.stacked-table tbody td:nth-child(4)::before{display:none}
   .contact-list-subject>a,.person-list-name>a{display:inline-flex;align-items:center;min-height:44px}
-  .record-review .review-control button{font-size:.8125rem;padding-inline:8px}
+  .record-review .review-control button{font-size:.875rem;padding-inline:8px}
   .admin-workspace .person-list.stacked-table tbody td:nth-child(3){grid-column:2}
   .admin-workspace .person-list.stacked-table tbody td:nth-child(4){grid-column:1/-1}
   .person-list td:nth-child(4) .review-control{justify-content:flex-start}

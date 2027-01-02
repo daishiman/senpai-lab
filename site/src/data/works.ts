@@ -10,7 +10,7 @@ export interface WorkPhoto {
   caption?: string
 }
 
-export type WorkGroup = 'hyogo-ai' | 'akashi-ai-lab' | 'practice'
+type WorkGroup = 'hyogo-ai' | 'akashi-ai-lab' | 'practice'
 
 interface WorkFields {
   id: string
@@ -24,7 +24,9 @@ interface WorkFields {
   details?: {
     context: string
     approach: string
+    /** 確認した変化だけを書く。動きを付けて強調することがあるため、許可や公開日はoutcomeNoteに分ける。 */
     outcome?: string
+    outcomeNote?: string
   }
   references: EvidenceId[]
   photos?: WorkPhoto[]
@@ -219,11 +221,12 @@ export const works: Work[] = [
     category: '導入支援実績',
     title: '面談・会議の議事録作成をAIで効率化',
     services: ['ai-adoption'],
-    description: '企業の既存の議事録作成の仕組みに、AIに慣れていない担当者も使いやすい議事録作成用のプロンプトを提供しました。導入先から作業時間を削減できたとの報告を受けました。',
+    description: '企業の既存の議事録作成の仕組みに、AIに慣れていない担当者も使いやすい議事録作成用のプロンプトを提供しました。',
     details: {
       context: '企業で複数の面談が行われており、担当者が面談に同席してその都度議事録を作成する業務に時間がかかっていました。',
       approach: '既存の仕組みを活用し、GeminiのGemで議事録作成用のプロンプトを設計・提供しました。AIに慣れていない担当者も同じ手順で作業できるよう整えました。',
-      outcome: '導入先から作業時間の削減の報告と実績として紹介する許可をいただき、2026年6月11日のnoteで支援の経緯を紹介しました。',
+      outcome: '導入先から作業時間を削減できたとの報告を受けました。',
+      outcomeNote: '実績として紹介する許可をいただき、2026年6月11日のnoteで支援の経緯を紹介しました。',
     },
     references: ['note-minutes-adoption'],
   },

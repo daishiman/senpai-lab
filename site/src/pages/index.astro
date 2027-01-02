@@ -14,20 +14,20 @@ import PageOutline from '../components/PageOutline.astro'
 import PublishingFeed from '../components/PublishingFeed.astro'
 import SectionBand from '../components/SectionBand.astro'
 import ServiceArea from '../components/ServiceArea.astro'
-import SectionCount from '../components/SectionCount.astro'
 import ServiceGuide from '../components/ServiceGuide.astro'
 import ServicePriceBrief from '../components/ServicePriceBrief.astro'
 import { sentenceSegments } from '../lib/phrase-text'
 import { challengePath, hyogoAiLabel, workById, workPath } from '../data/works'
 import { faqGroups } from '../data/faq'
 import Base from '../layouts/Base.astro'
-import { aboutPages, canonicalUrl, mainService, pageOverrides, person, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
+import { aboutPages, canonicalUrl, formatYen, mainService, pageOverrides, person, priceUnitLabels, servicePath, servicesInDisplayOrder, site, visitRegion } from '../lib/site-data'
 
 const configuredCta = pageOverrides['/']?.cta
 const consultationCta = configuredCta?.includes(site.contact.label) ? `${configuredCta}（Googleフォーム）` : 'Googleフォームで無料相談'
-const serviceCities = site.profile.serviceAreas.flatMap(group =>
-  group.places.filter(place => place.type === 'City' && place.name === place.area).map(place => place.name)
-)
+const mainPrice = mainService.prices?.[0]
+const mainPriceLabel = mainPrice
+  ? `業務自動化 ${priceUnitLabels[mainPrice.unit]}${formatYen(mainPrice.amount)}〜（税抜）・契約条件`
+  : '業務自動化の料金'
 const homeCases = [
   'dispatch-sheet-digitization',
   'ai-adoption-design-practice',
@@ -40,9 +40,15 @@ const homeSections = [
   { href: '#person', label: '代表紹介' },
   { href: '#service-area', label: '対応エリア' },
   { href: '#reading', label: '読みもの' },
-  { href: '#publishing', label: '日々の発信' },
+  { href: '#publishing-title', label: '日々の発信' },
   { href: '#questions', label: 'よくある質問' },
   { href: '#news-title', label: 'お知らせ' },
+]
+const akashiLinks: { href: string; label: string; interest?: string }[] = [
+  { href: challengePath, label: `明石のAI交流会（${hyogoAiLabel}）`, interest: 'home_challenge' },
+  { href: '/works/akashi-ai-lab/', label: '明石AIラボの勉強会' },
+  { href: workPath('akashi-training-announcements'), label: '地域メディアの掲載・開催記録' },
+  { href: '/articles/akashi-ai-consultation/', label: '明石でAI活用を相談・学ぶ方法' },
 ]
 
 const siteUrl = canonicalUrl('/')
@@ -57,14 +63,14 @@ const entity = {
 }
 ---
 
-<Base title="明石・兵庫のAI業務効率化・AI導入支援" description={site.profile.description} entity={entity} fullWidth>
+<Base title={`${visitRegion}のAI業務効率化・AI導入支援`} description={site.profile.description} entity={entity} fullWidth>
   <div class="home-layout frame" data-outline-layout>
   <div class="hero-surface" data-outline-intro data-interest-section="home_intro">
     <div class="frame hero">
       <div class="hero-copy">
         <p class="hero-label">人材不足・時間不足に悩む企業の方へ</p>
-        <MotionHeading as="h1" motion="stagger"><span class="motion-phrase">明石・兵庫の</span><span class="motion-phrase">AI業務効率化支援</span></MotionHeading>
-        <p class="hero-offering"><PhraseText text="AIに任せる作業と、人が判断する作業を一緒に決めます。" /></p>
+        <MotionHeading motion="stagger"><span class="motion-phrase">{visitRegion}の</span><span class="motion-phrase">AI業務効率化支援</span></MotionHeading>
+        <p class="hero-offering"><PhraseText text="AIに任せる作業と、人が判断する作業を一緒に決めます。" emphasis="promise" /></p>
         <p class="hero-example"><PhraseText text="例えば、日程調整メールの返信案をAIが作ります。担当者が宛先・文面・日程を承認すると、メールの送信と予定登録が自動で進みます。" /></p>
         <div class="hero-actions">
           <div class="hero-primary">
@@ -77,22 +83,19 @@ const entity = {
             </SiteLink>
             <FormConsultationLink label={consultationCta} interest="home_form" />
           </div>
-          <div class="hero-secondary">
+          <div class="link-row hero-secondary">
             <SiteLink class="text-link" href="/contact/" data-interest-link="home_contact">初回無料相談のご案内 <span aria-hidden="true">→</span></SiteLink>
-            <SiteLink class="text-link" href={`${servicePath(mainService.slug)}#agreement`} data-interest-link="home_harness_price">業務自動化の料金 <span aria-hidden="true">→</span></SiteLink>
+            <SiteLink class="text-link" href={`${servicePath(mainService.slug)}#agreement`} data-interest-link="home_harness_price">{mainPriceLabel} <span aria-hidden="true">→</span></SiteLink>
           </div>
         </div>
         <div class="hero-summary">
           <p>
-            <strong>対応地域</strong>
-            <span>
-              <PhraseText text={`${serviceCities.join('・')}など兵庫県内と大阪市周辺`} /><br />
-              <SiteLink class="text-link" href="#service-area">訪問条件を見る <span aria-hidden="true">↓</span></SiteLink>
-            </span>
+            <strong>対応エリア</strong><PhraseText text="兵庫県内と大阪市周辺は対面相談可。ほかの地域の方もご相談ください。" />
+            <SiteLink class="text-link" href="#service-area">対応する市を見る <span aria-hidden="true">↓</span></SiteLink>
           </p>
-          <p><strong>オンライン</strong>全国からご相談いただけます</p>
+          <p><strong>相談方法</strong><PhraseText text="対面またはオンラインで承ります。オンラインは全国から相談できます。" /></p>
         </div>
-        <details class="hero-lede">
+        <details class="text-fold hero-lede">
           <summary>支援の考え方・主力サービス</summary>
           <p><PhraseText text="既存のAIや業務ツールの活用、業務手順の見直し、必要な仕組みの開発を通じて、仕事に合う方法を一緒に考えます。生まれた時間を、人とのつながりや新しい取り組みに生かすことを大切にしています。" /></p>
           <p>主力の<SiteLink href={servicePath(mainService.slug)} data-interest-link="home_harness_detail">{mainService.title}</SiteLink><PhraseText text="では、業務に合わせたシステム・アプリや自動化の仕組みを設計・開発します。確認・判断・共有から次の仕事までつなぎ、実際に使いながら改善を重ねます。" /></p>
@@ -107,14 +110,15 @@ const entity = {
   <PageOutline label="このページの内容" links={homeSections} followMobile />
 
   <div class="home-content content-column">
-  <SectionBand tone="page" motion>
+  <SectionBand motion>
     <section id="services" class="services" aria-labelledby="services-title" tabindex="-1" data-interest-section="home_services">
+      <div class="group-head section-heading-line">
+        <h2 id="services-title">業務の困りごとから支援を探す</h2>
+        <p class="section-count">{servicesInDisplayOrder.length}つの支援</p>
+      </div>
       <div class="services-heading">
-        <div class="section-heading-line">
-          <MotionHeading as="h2" motion="reveal" id="services-title">業務の困りごとから支援を探す</MotionHeading>
-          <p class="section-count"><SectionCount count={servicesInDisplayOrder.length} />つの支援</p>
-        </div>
-        <p class="subtle"><PhraseText text="日報の提出を例にすると、今のフォームの設定で上司に通知するなら開発は不要です。承認後に自社の工事台帳へ転記する機能を新しく作るなら、開発が必要です。" /></p>
+        <p class="subtle"><PhraseText text="日報の提出を例にすると、今のフォームの設定で上司に通知するなら開発は不要です。" /></p>
+        <p class="subtle"><PhraseText text="承認後に自社の工事台帳へ転記する機能を新しく作るなら、開発が必要です。" /></p>
         <ServiceGuide />
       </div>
       <ul class="service-links" data-motion-line>
@@ -123,14 +127,14 @@ const entity = {
             <SiteLink href={servicePath(item.slug)} data-interest-link={`service_${item.slug.replaceAll('-', '_')}`}>
               <h3><PhraseText text={item.concern} /></h3>
               <p class="service-title"><PhraseText text={item.title} /></p>
-              {item.prices?.length && <div class="service-rate"><ServicePriceBrief service={item} /></div>}
+              {item.prices?.length && <div class="service-rate"><ServicePriceBrief service={item} highlight={item.slug === mainService.slug} /></div>}
               <p class="service-description"><PhraseText text={item.guideDescription} /></p>
               <span class="motion-arrow" aria-hidden="true">→</span>
             </SiteLink>
           </li>
         ))}
       </ul>
-      <div class="section-actions">
+      <div class="link-row section-actions">
         <SiteLink class="text-link" href="/services/">AI業務効率化の支援内容・料金 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href="/ai-cost/">AIで短縮できる時間と費用を試算する <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href="/works/practice/">導入実績・業務改善の実践例 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
@@ -138,83 +142,92 @@ const entity = {
     </section>
   </SectionBand>
 
-  <SectionBand tone="surface">
+  <SectionBand>
     <section id="efficiency-practice" class="efficiency-practice" aria-labelledby="efficiency-practice-title">
-      <div>
-        <MotionHeading as="h2" motion="reveal" id="efficiency-practice-title">AI業務効率化の導入実績・実践例</MotionHeading>
-        <p><PhraseText text="実際の仕事で使う資料や手順をもとに、AIを使う範囲、人が確認する部分、次の仕事への引き継ぎを一緒に整理します。" /></p>
-      </div>
+      <h2 id="efficiency-practice-title">AI業務効率化の導入実績・実践例</h2>
+      <p><PhraseText text="実際の仕事で使う資料や手順をもとに、AIを使う範囲、人が確認する部分、次の仕事への引き継ぎを一緒に整理します。" /></p>
       <ul class="efficiency-cases">
         {homeCases.map(work => (
           <li>
             <p class="case-kind">{work.practiceKind === 'own' ? '自社の実践例' : '企業への支援事例'}</p>
             <h3><SiteLink class="text-link" href={workPath(work)}>{work.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-            <p><PhraseText text={work.description ?? sentenceSegments(work.details?.context ?? '')[0]} sentenceBreaks /></p>
+            <p><PhraseText text={(work.description ?? sentenceSegments(work.details?.context ?? '')[0]) + (work.details?.outcome ?? '')} sentenceBreaks /></p>
           </li>
         ))}
       </ul>
-      <div class="section-actions">
+      <div class="link-row section-actions">
         <SiteLink class="text-link" href="/articles/ai-business-efficiency-examples/">部門別のAI業務効率化の具体例と始め方 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href="/works/practice/#own-tools">自社で開発・活用している業務の仕組み <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </div>
     </section>
   </SectionBand>
 
-  <SectionBand tone="surface-alt">
+  <SectionBand>
     <section id="person" class="profile" aria-labelledby="profile-title">
-      <ProfilePhoto sizes="(max-width: 640px) 26vw, (max-width: 1199px) 152px, 208px" />
-      <div class="profile-identity">
+      <div class="group-head profile-identity">
         <p class="profile-label">代表</p>
         <h2 id="profile-title"><ProfileName /></h2>
       </div>
+      <ProfilePhoto sizes="(max-width: 640px) 26vw, (max-width: 1199px) 152px, 208px" />
       <div class="profile-story">
         <p><PhraseText text="かつて仕事を一人で抱え込んでいた私が、仲間と一緒にAIを試す楽しさを知りました。仕事の悩みを気軽に話せる場を地元にもつくりたくて、明石でAIの勉強会や交流会を開いています。" /></p>
         <p><PhraseText text="自分の仕事でAIを試した過程や、失敗から学んだことをYouTubeやnoteで発信しています。" /></p>
         <ProfileInterview />
       </div>
-      <div class="profile-links">
+      <div class="link-row profile-links">
         <SiteLink class="text-link" href={aboutPages.representative.url}>{aboutPages.representative.label} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href={aboutPages.approach.url} data-interest-link="home_approach">{aboutPages.approach.label} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-        <SiteLink class="text-link" href={challengePath} data-interest-link="home_challenge">明石のAI交流会（{hyogoAiLabel}） <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-        <SiteLink class="text-link" href="/works/akashi-ai-lab/">明石AIラボの勉強会 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-        <SiteLink class="text-link" href={workPath('akashi-training-announcements')}>地域メディアの掲載・開催記録 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-        <SiteLink class="text-link" href="/services/#hyogo">兵庫県内の業種別に見るAI活用の相談例 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-        <SiteLink class="text-link" href="/articles/akashi-ai-consultation/">明石でAI活用を相談・学ぶ方法 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <details class="text-fold profile-more" data-motion-disclosure>
+          <summary>明石での活動・AI活用例（{akashiLinks.length}件）</summary>
+          <ul class="link-row">
+            {akashiLinks.map(({ href, label, interest }) => (
+              <li><SiteLink class="text-link" href={href} data-interest-link={interest}>{label} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></li>
+            ))}
+          </ul>
+        </details>
       </div>
     </section>
   </SectionBand>
 
-  <SectionBand tone="page">
+  <SectionBand>
     <section class="home-area" aria-labelledby="service-area">
-      <h2 id="service-area">AI導入・業務改善の対応エリア</h2>
-      <p><PhraseText text="明石を拠点に、仕事の現場へ足を運んで伺います。オンラインなら、全国どこからでもご相談いただけます。" /></p>
+      <h2 id="service-area">対応エリア</h2>
+      <p><PhraseText text="初回相談は無料です。時間がかかる仕事を一つお聞かせください。今のツールで手間を減らせるか、新しい機能の開発が必要かを一緒に考えます。" /></p>
       <ServiceArea />
-      <SiteLink class="text-link section-link" href="/contact/#consultation-conditions">初回無料相談の方法・日程の決め方 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+      <div class="link-row area-links">
+        <SiteLink class="text-link section-link" href="/contact/#visit-area">対面相談の場所と日程の決め方 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link section-link" href="/services/#hyogo">議事録・転記・返信の相談例 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+      </div>
     </section>
   </SectionBand>
 
-  <SectionBand tone="page">
+  <SectionBand>
     <div class="home-columns">
       <section aria-labelledby="reading" data-interest-section="home_reading">
-        <MotionHeading as="h2" motion="reveal" id="reading">AI業務効率化・自動化のヒント</MotionHeading>
+        <h2 id="reading">AI業務効率化・自動化のヒント</h2>
         <ArticleList nested />
         <SiteLink class="text-link section-link" href="/articles/" data-interest-link="home_reading">読みもの一覧 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </section>
     </div>
   </SectionBand>
 
-  <SectionBand tone="surface">
+  <SectionBand>
     <div class="home-columns">
       <PublishingFeed />
     </div>
   </SectionBand>
 
-  <SectionBand tone="page">
+  <SectionBand>
     <div class="home-columns">
       <div>
         <FaqSection group={faqGroups['/']} title="よくある質問" />
         <SiteLink class="text-link section-link" href="/faq/">よくある質問をすべて見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </div>
+    </div>
+  </SectionBand>
+
+  <SectionBand>
+    <div class="home-columns">
       <section aria-labelledby="news-title">
         <h2 id="news-title">お知らせ</h2>
         <NewsList compact />
@@ -223,9 +236,9 @@ const entity = {
     </div>
   </SectionBand>
 
-  <SectionBand tone="page">
+  <SectionBand tone="accent-hover">
     <section class="contact-panel" aria-labelledby="next-step">
-      <MotionHeading as="h2" motion="reveal" id="next-step">まず、困っている仕事を一つお聞かせください</MotionHeading>
+      <h2 id="next-step">まず、困っている仕事を一つお聞かせください</h2>
       <div class="contact-panel-actions">
         <FormConsultationLink />
         <SiteLink class="text-link" href="/contact/">相談の流れ・内容を見る <span aria-hidden="true">→</span></SiteLink>
@@ -237,7 +250,8 @@ const entity = {
 </Base>
 
 <style>
-  .hero-surface { background: var(--surface); border-bottom: 1px solid var(--border); }
+  /* 冒頭は面にせず、白い背景へ直接置く。下端に線や色の切れ目を作らない。 */
+  .hero-surface { margin-bottom: var(--card-gap); }
   .hero {
     display: grid;
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
@@ -252,35 +266,42 @@ const entity = {
   .hero-offering { font-size: var(--type-lead); font-weight: 650; margin: 1rem 0 .5rem; }
   .hero-example { margin: 0 0 1rem; }
   .hero-summary { display: grid; gap: .25rem; margin: .75rem 0 0; color: var(--muted); }
-  .hero-summary p { display: flex; align-items: baseline; gap: .65rem; margin: 0; font-size: var(--type-body); line-height: 1.65; }
+  .hero-summary p { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 0 .65rem; margin: 0; font-size: var(--type-body); line-height: 1.65; }
+  .hero-summary p > :global(.text-link) { grid-column: 2; justify-self: start; font-size: var(--type-small); }
   .hero-summary strong { min-width: 6em; flex-shrink: 0; font-size: var(--type-small); color: var(--accent); }
   .hero-actions { display: grid; justify-items: start; gap: .35rem; }
   .hero-primary {display:flex; flex-wrap:wrap; gap:.65rem; width:100%}
-  .hero-primary :global(.action) {flex:1 1 auto; padding-inline:.85rem; border-radius:.4rem; white-space:nowrap}
-  .hero-primary :global(.estimate-link) {background:var(--surface-alt); border-color:var(--accent); gap:.55rem}
-  .hero-primary :global(.estimate-link:hover) {background:var(--surface); box-shadow:inset 0 0 0 1px var(--accent)}
+  .hero-primary :global(.action) {flex:1 1 auto; padding-inline:.85rem; white-space:nowrap}
+  .hero-primary :global(.estimate-link) {border-color:var(--accent); gap:.55rem}
   @media(max-width:540px) {
     .hero-primary {display:grid; grid-template-columns:minmax(0,1fr); gap:.55rem}
-    .hero-primary :global(.action) {width:100%; padding-inline:.45rem}
+    .hero-primary :global(.action) {width:100%; padding-inline:.45rem; white-space:normal}
   }
-  .hero-secondary { display: flex; align-items: center; flex-wrap: wrap; gap: var(--link-row-gap) 1.25rem; }
   .hero-secondary .text-link { font-size: var(--type-small); }
   .hero-lede { margin: .3rem 0 0; color: var(--muted); font-size: var(--type-small); }
-  .hero-lede summary { cursor: pointer; min-height: 44px; width: fit-content; padding-block: .5rem; color: var(--accent); font-weight: 600; }
+  .hero-lede summary { width: fit-content; }
   .hero-lede p { margin: 0 0 .7rem; }
-  .hero-actions .action, .contact-panel .action { border-radius: .4rem; }
 
   .home-layout { display: block; width: 100%; }
   .home-content { min-width: 0; width: 100%; }
-  .home-layout > :global(.page-outline) { margin: 0 var(--frame-gutter); }
+  .home-layout > :global(.page-outline) { margin: 0 var(--frame-gutter) var(--card-gap); }
   @media (max-width: 1023px) {
-    .home-layout .home-content :global([id]) { scroll-margin-top: 7.5rem; }
+    .home-layout .home-content :global([id]) { scroll-margin-top: calc(4.25rem + var(--own-rise, 0rem)); }
+  }
+  @media (max-width: 719px) {
+    .home-layout > :global(.page-outline) { margin-inline: var(--card-edge); }
   }
 
   .section-heading-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; }
-  .services-heading h2, .efficiency-practice h2 { margin: 0 0 .4rem; }
-  .services-heading .subtle { margin: 0 0 1rem; }
-  .section-count { margin: 0 0 .5rem; color: var(--muted); font-size: var(--type-small); white-space: nowrap; }
+  .services-heading .subtle { margin: 0 0 .5rem; }
+  .services-heading .subtle + .subtle { margin-bottom: 1rem; }
+  .section-count { color: var(--accent); font-weight: 650; white-space: nowrap; }
+  /* 広い画面では2つの説明を左右に並べ、見出しの右下を空けない。 */
+  @media (min-width: 900px) {
+    .section-count { margin-inline-start: auto; }
+    .services-heading { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 2rem; }
+    .services-heading > :global(service-guide) { grid-column: 1 / -1; }
+  }
   .service-links { position: relative; display: grid; gap: .8rem; list-style: none; padding: .65rem 0 0; margin: 0; }
   .service-links::before { position: absolute; inset: 0 0 auto; height: 1px; background: var(--border); content: ''; transform-origin: left center; }
   .service-links li { min-width: 0; margin: 0; }
@@ -294,60 +315,61 @@ const entity = {
     padding: clamp(1rem, 2vw, 1.45rem);
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: .5rem;
+    border-radius: var(--radius-group);
     color: var(--text);
     text-decoration: none;
+    box-shadow: var(--shadow-rest);
   }
-  .service-links a:is(:hover, :focus-visible) { border-color: var(--accent); }
+  .service-links a:is(:hover, :focus-visible) { border-color: var(--accent); box-shadow: var(--shadow-lift); }
   .service-links a:hover h3 { color: var(--accent); text-decoration: underline; }
   .service-links h3 { grid-area: 1 / 1; font-size: var(--type-h3); }
   .service-links p { margin: 0; }
-  .service-title { grid-area: 2 / 1; font-size: var(--type-small); font-weight: 650; color: var(--accent); }
+  .service-title { grid-area: 2 / 1; font-size: var(--type-small); font-weight: 650; color: var(--muted); }
   .service-description { grid-area: 4 / 1 / 5 / 3; font-size: var(--type-body); color: var(--muted); }
   .service-rate { grid-area: 3 / 1 / 4 / 3; padding: .55rem 0; border-block: 1px solid var(--border); font-variant-numeric: tabular-nums; }
   .service-links .motion-arrow { grid-area: 1 / 2; color: var(--accent); }
-  .section-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--link-row-gap) 1.5rem; margin-top: .75rem; }
+  .section-actions { margin-top: .75rem; }
   .section-actions :global(.text-link) { font-size: var(--type-small); }
 
-  .efficiency-practice > div:first-child p { margin: 0 0 1rem; }
+  .efficiency-practice > p { margin: 0 0 1rem; }
   .efficiency-cases { display: grid; list-style: none; margin: 0; padding: 0; border-top: var(--row-rule); }
   .efficiency-cases li { margin: 0; padding-block: .8rem; border-bottom: var(--row-rule); }
   .efficiency-cases h3 { margin: 0; font-size: var(--type-h4); }
   .efficiency-cases p { margin: .2rem 0 0; color: var(--muted); }
-  .efficiency-cases .case-kind { margin: 0 0 .15rem; font-size: var(--type-label); font-weight: 650; color: var(--accent); }
+  .efficiency-cases .case-kind { margin: 0 0 .15rem; font-size: var(--type-label); font-weight: 650; color: var(--muted); }
 
   .profile {
     display: grid;
     grid-template-columns: clamp(6rem, 15vw, 11rem) minmax(0, 1fr);
-    grid-template-areas: "photo identity" "photo story" "photo links";
+    grid-template-areas: "identity identity" "photo story" "photo links";
     grid-template-rows: auto auto 1fr;
     align-items: start;
     gap: .65rem clamp(1rem, 3vw, 2rem);
   }
   .profile > :global(img) { grid-area: photo; }
   .profile-identity { grid-area: identity; min-width: 0; }
-  .profile-label { margin: 0; font-size: var(--type-label); font-weight: 600; color: var(--muted); }
-  .profile h2 { margin: 0; }
+  .profile-label { font-weight: 650; color: var(--accent); }
   .profile-story { grid-area: story; min-width: 0; }
   .profile-story p { margin: 0; }
   .profile-story p + p { margin-top: .55rem; }
   .profile-story :global(.text-link) { display: inline; }
-  .profile-links { grid-area: links; display: flex; flex-wrap: wrap; gap: var(--link-row-gap) 1.2rem; min-width: 0; padding-top: .5rem; border-top: var(--row-rule); }
+  .profile-links { grid-area: links; min-width: 0; padding-top: .5rem; border-top: var(--row-rule); }
   .profile-links :global(.text-link) { font-size: var(--type-small); }
+  .profile-more { flex: 1 0 100%; min-width: 0; }
+  .profile-more summary { width: fit-content; font-size: var(--type-small); }
+  .profile-more ul { list-style: none; margin: 0; padding: 0; }
+  .profile-more li { margin: 0; }
 
-  .home-area h2 { margin: 0 0 .4rem; }
   .home-area > p { margin: 0 0 1rem; }
+  .area-links { margin-top: .6rem; }
+  .area-links > :global(.section-link) { margin-top: 0; }
 
   .home-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-section); }
   .home-columns > :global(*) { min-width: 0; }
   .home-columns > :global(section), .home-columns > div > :global(section) { padding-block: 0; border-top: 0; }
-  .home-columns > :global(section:not(:first-child)) { border-top: var(--row-rule); padding-top: var(--space-group); }
-  .home-columns :global(h2) { font-size: var(--type-h2); }
   .home-columns :global(.article-list h3) { font-size: var(--type-h4); }
   .home-columns :global(.news-list h3) { font-size: var(--type-h4); }
   .section-link { margin-top: .4rem; }
-  .contact-panel { background: var(--accent-hover); border-radius: .45rem; }
-  .contact-panel[aria-labelledby] { padding: clamp(1.4rem, 4vw, 2.5rem); }
   .contact-panel h2 { margin: 0 0 .85rem; color: var(--accent-text); font-size: var(--type-h2); }
   .contact-panel-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem 1.25rem; }
   .contact-panel .text-link { color: var(--accent-text); }
@@ -357,9 +379,10 @@ const entity = {
 
   @media (min-width: 1024px) {
     .home-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(12rem, 16vw, 15rem); column-gap: var(--column-gap); align-items: start; width: min(calc(100% - var(--frame-gutter) * 2), var(--site-frame)); }
+    /* 冒頭は枠に入れず、見出しの左端をロゴとそろえる。 */
     .home-layout > .hero-surface { grid-column: 1 / -1; grid-row: 1; }
-    .home-layout .hero, .home-content :global(.band-content.frame) { width: 100%; }
-    .home-layout > :global(.page-outline) { grid-column: 2; grid-row: 2; margin: var(--space-section) 0 0; top: calc(var(--site-header-height) + 1rem); z-index: auto; padding: .65rem; }
+    .home-layout .hero, .home-content > :global(.section-band) { width: 100%; }
+    .home-layout > :global(.page-outline) { grid-column: 2; grid-row: 2; margin: 0; top: calc(var(--site-header-height) + 1rem); z-index: auto; padding: .65rem; }
     .home-content { grid-column: 1; grid-row: 2; }
     .efficiency-cases { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
   }
@@ -376,10 +399,10 @@ const entity = {
     .hero-photo { justify-self: start; }
   }
   @media (max-width: 640px) {
-    .profile {
-      grid-template-columns: clamp(5.5rem, 26vw, 8rem) minmax(0, 1fr);
-      grid-template-areas: "photo identity" "story story" "links links";
-    }
-    .profile-identity { align-self: center; }
+    /* 写真の横の細い列に長文を詰めず、写真の下まで回り込ませる。 */
+    .profile { display: flow-root; }
+    .profile > :global(img) { float: left; width: clamp(min(5.5rem, 35vw), 26vw, 8rem); margin: .35rem 1rem .5rem 0; }
+    .profile-links { clear: both; margin-top: .65rem; }
+    .section-actions, .profile-links, .profile-more ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; }
   }
 </style>

@@ -4,11 +4,12 @@ import { site } from '../lib/site-data'
 <ruby class="profile-name">{site.profile.name.replace(/\s/g, '')}<rp>（</rp><rt>{site.profile.reading}</rt><rp>）</rp></ruby>
 
 <style>
-  .profile-name { ruby-align: center; }
+  /* 名前と読みは途中で折り返せないため、写真の横に収まる大きさを上限にする。 */
+  .profile-name { ruby-align: center; font-size: min(1em, 8.6vw); }
   .profile-name rt {
     color: var(--muted);
     font-weight: 500;
-    font-size: max(.48em, .75rem);
+    font-size: min(max(.48em, .75rem), 4.3vw);
     line-height: 1.4;
     margin-block-end: .55em;
   }

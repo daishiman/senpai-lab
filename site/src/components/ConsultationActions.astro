@@ -1,0 +1,11 @@
+---
+// ページの終わりに置く相談への案内。まず /contact/ で相談の内容と流れを確かめてもらう。
+// 支援内容を読み終えた人をGoogleフォームへ直接案内する所では、ServiceConsultationを使う。
+// 補足のリンクがあるページだけ、スロットに入れる。
+import SiteLink from './SiteLink.astro'
+---
+
+<div class="bottom-actions">
+  <SiteLink class="action" href="/contact/">無料相談を申し込む <span aria-hidden="true">→</span></SiteLink>
+  <slot />
+</div>

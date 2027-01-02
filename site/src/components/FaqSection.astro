@@ -3,7 +3,9 @@ import { faqHash, questionAnchor } from '../lib/faq-anchor'
 import { faqCatalog, nextQuestions } from '../lib/faq-catalog'
 import SiteLink from './SiteLink.astro'
 import FaqAnswer from './FaqAnswer.astro'
+import MoreFold from './MoreFold.astro'
 import PhraseText from './PhraseText.astro'
+import { splitQuestions } from '../data/first-view'
 import type { FaqGroup } from '../data/faq'
 import { resolveEvidenceSources } from '../data/evidence'
 import { youtubeVideo } from '../lib/youtube'
@@ -41,6 +43,7 @@ const faqData = canonical && original.length ? {
 const local = new Set(group.questions.map(entry => entry.id))
 const externalTitles = directory ? [] : [...new Set(group.questions.flatMap(entry => nextQuestions.get(entry.id) ?? []))]
   .filter(id => !local.has(id)).map(id => faqCatalog.get(id)!)
+const parts = splitQuestions(group.id, group.questions).filter(entries => entries.length)
 ---
 
 {faqData && <script type="application/ld+json" set:html={JSON.stringify(faqData).replace(/</g, '\\u003c')} />}
@@ -48,7 +51,7 @@ const externalTitles = directory ? [] : [...new Set(group.questions.flatMap(entr
 <section class:list={['faq-section', {'service-section': serviceLayout}]} aria-labelledby={group.id}>
   <Heading id={group.id} class:list={{'service-section-title': serviceLayout}}><PhraseText text={title} />{showCount && <span class="faq-count">（{group.questions.length}件）</span>}</Heading>
   <div class:list={['questions', {'service-section-content': serviceLayout}]}>
-    {group.questions.map(entry => {
+    {parts.map((entries, part) => { const rows = entries.map(entry => {
       const sources = resolveEvidenceSources(entry.references, entry.sources).filter(source => includeSource?.(source.url) ?? true)
       const hasVideo = sources.some(source => youtubeVideo(source.url))
       const item = faqCatalog.get(entry.id)!
@@ -60,7 +63,7 @@ const externalTitles = directory ? [] : [...new Set(group.questions.flatMap(entr
               <span class="question-text"><PhraseText text={entry.question} /></span>
               {sources.length > 0 && <span class:list={['source-mark', { 'video-mark': hasVideo }]}>{hasVideo ? '関連動画あり' : '関連情報あり'}</span>}
             </span>
-            <span class="indicator" aria-hidden="true"></span>
+            <span class="plus-mark" aria-hidden="true"></span>
           </summary>
           <div class="answer">
             <div class="question-history" data-question-history hidden>
@@ -83,8 +86,9 @@ const externalTitles = directory ? [] : [...new Set(group.questions.flatMap(entr
           </div>
         </details>
       )
-    })}
+    }); return part ? <MoreFold label={`ほかの質問も見る（${entries.length}件）`}><div class="questions">{rows}</div></MoreFold> : rows })}
   </div>
+  <slot />
   {externalTitles.map(item => <template data-preview={item.id} data-title={item.question}></template>)}
 </section>
 
@@ -95,32 +99,27 @@ const externalTitles = directory ? [] : [...new Set(group.questions.flatMap(entr
 </script>
 
 <style>
-  .faq-section { max-width: 52rem; }
-  .faq-section h2 { scroll-margin-top: 1rem; }
+  .faq-section :is(h2, h3) { scroll-margin-top: var(--anchor-gap, 1rem); }
   .faq-count { color: var(--muted); font-size: var(--type-small); font-weight: 500; white-space: nowrap; }
-  .questions:not(:has(> .question[open]:last-child)) { border-bottom: var(--row-rule); }
-  .question { scroll-margin-top: 1rem; }
+  .questions:not(:has(> .question[open]:last-child, > :global(.more-fold))) { border-bottom: var(--row-rule); }
+  .question:not([open]):has(+ :global(.more-fold:not([open]))) { border-bottom: var(--row-rule); }
+  .question { scroll-margin-top: var(--anchor-gap, 1rem); }
   .question:not([open]) { border-top: var(--row-rule); }
   .question[open] + .question:not([open]) { border-top: 0; }
   .question[open] { margin-block: .8rem; }
   .question[open]:first-child { margin-top: 0; }
   .question[open] > summary .question-text { color: var(--accent-hover); }
-  .question > summary { display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; gap: .75rem; cursor: pointer; min-height: 48px; padding: 1rem var(--group-inset); font-size: var(--type-h4); font-family: var(--font-display); font-weight: 600; line-height: 1.55; word-break: auto-phrase; text-wrap: pretty; }
+  .question > summary { display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; gap: .75rem; cursor: pointer; min-height: 48px; padding: 1rem var(--group-inset); font-size: var(--type-h4); font-family: var(--font-display); font-weight: 600; line-height: 1.55; word-break: auto-phrase; text-wrap: var(--tidy-wrap); }
   .question > summary::-webkit-details-marker { display: none; }
   .question:target:not([open]) > summary { background: var(--surface-alt); }
-  .source-mark { display: inline-flex; align-items: center; gap: .25rem; margin-inline-start: .45rem; color: var(--muted); font-size: .75rem; font-weight: 500; white-space: nowrap; vertical-align: .12em; }
-  .indicator { position: relative; width: 1rem; height: 1rem; color: var(--accent); }
-  .indicator::before, .indicator::after { content: ''; position: absolute; inset: calc(50% - 1px) 0 auto; height: 2px; background: currentColor; }
-  .indicator::after { transform: rotate(90deg); transition: transform var(--motion-quick) ease; }
-  .question[open] > summary .indicator::after { transform: rotate(0); }
-  .question[open] > summary { border-bottom: 1px solid var(--border); }
+  .source-mark { display: inline-flex; align-items: center; gap: .25rem; margin-inline-start: .45rem; color: var(--muted); font-size: .8125rem; font-weight: 500; white-space: nowrap; vertical-align: .12em; }
   .answer { padding: var(--group-inset); }
   .answer p { margin: 0; }
   .next-questions { margin-top: var(--space-group); }
   .next-questions [data-suggestions] {
     padding: .9rem var(--group-inset) .35rem;
-    background: color-mix(in srgb, var(--surface-alt) 62%, var(--surface));
-    border-radius: .55rem;
+    background: var(--surface-alt);
+    border-radius: var(--radius-control);
   }
   .next-questions :global([hidden]) { display: none !important; }
   .next-questions [data-suggestions] > p { color: var(--accent-hover); font-size: var(--type-small); font-weight: 650; }
@@ -134,7 +133,7 @@ const externalTitles = directory ? [] : [...new Set(group.questions.flatMap(entr
   .question-history button { min-height: 44px; padding: .4rem 0; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: var(--type-small); font-weight: 600; cursor: pointer; }
   .question-history button:hover { text-decoration: underline; }
   .question[data-current] > summary { box-shadow: inset 4px 0 var(--accent); }
-  .question > summary { scroll-margin-top: 1rem; }
+  .question > summary { scroll-margin-top: var(--anchor-gap, 1rem); }
   .next-questions :global([data-faq-directory-link]) { border-top: 1px solid var(--border); display: flex; }
   .answer > .text-link { font-size: .9rem; }
   @media (max-width: 600px) {

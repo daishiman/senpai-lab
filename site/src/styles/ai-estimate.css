@@ -9,15 +9,26 @@
 .estimator p { margin: 0; font-size: 1rem; line-height:1.75; }
 .estimator p + p { margin-top:.6rem }
 .estimate-grid { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); align-items:start; gap:clamp(1.5rem, 4vw, 4rem); }
-.estimator :is(aside,#result,fieldset,.commit,details) { border-radius:12px; padding:clamp(1rem,2.1vw,1.7rem); border:1px solid var(--border); background:var(--surface); min-width:0 }
+.estimator { --pane-inline:clamp(1rem,2.1vw,1.7rem); --pane-block:var(--pane-inline) }
+.estimator :is(aside,#result,fieldset,.commit,details) { border-radius:var(--card-radius); padding:var(--pane-block) var(--pane-inline); border:var(--card-line); background:var(--surface); min-width:0 }
+.estimator form > :is(fieldset,details,.commit) { box-shadow:var(--shadow-rest) }
+.estimator :is(fieldset,.answer-space,#figures) details { border-radius:var(--group-radius) }
+/* 入力と結果の面も、ほかのページの章と同じく見出しの行だけを淡い緑にする。 */
+.estimator form > fieldset > legend,
+.estimator :is(#hint,#result) > h2:first-child {
+  width:auto; margin:calc(var(--pane-block) * -1) calc(var(--pane-inline) * -1) .9rem; padding:.8rem var(--pane-inline);
+  background:var(--head-face); border-radius:var(--head-radius) var(--head-radius) 0 0; color:var(--text)
+}
+/* legendはfloatを外すと枠線の上に載るため、floatのまま幅を足す。入力欄どうしの間隔があるので、下の余白は小さくする。 */
+.estimator form > fieldset > legend { width:calc(100% + var(--pane-inline) * 2); margin-bottom:.1rem }
 .estimator form,.estimator fieldset { display:grid; margin:0; min-width:0 }
 .estimator form { gap:1.45rem }
 .estimator fieldset { gap:.95rem }
-.estimator legend { font-size:1.2rem; font-weight:650; padding:0 .4rem; line-height:1.5 }
+.estimator legend { float:left; width:100%; padding:0; font-size:1.2rem; font-weight:650; line-height:1.5; word-break:auto-phrase; text-wrap:balance }
+.estimator legend + * { clear:both }
 .estimator legend span { color:var(--accent); margin-right:.55rem; font-variant-numeric:tabular-nums }
 .estimator .pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.9rem }
 .estimator .inline { display:flex; flex-wrap:wrap; align-items:center; gap:.2rem .55rem; justify-content:space-between }
-.estimator .grow { flex:1 1 12rem }
 .estimator :is(label, strong, summary) { font-size:1rem; line-height:1.6; font-weight:600 }
 .estimator :is(summary, button,select,.toggle) { cursor:pointer; font-family:inherit }
 #jobs {display:grid; gap:0; padding:0; margin:0; list-style:none; min-width:0}
@@ -25,26 +36,26 @@
 .estimator .row-head { display:flex; align-items:center; gap:.15rem; min-width:0 }
 .estimator .job-number {flex:0 0 1.6rem; text-align:center; background:var(--surface-alt); font-weight:700; border-radius:50%;line-height:1.6}
 .estimator .task-title { flex:1; min-width:0; display:flex; gap:.4rem; align-items:center; text-align:left; padding:0 .25rem; line-height:1.45 }
-.estimator .task-title::after {content:''; width:.42rem;height:.42rem;flex:none;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-top:-.25rem}
-.estimator .task-title[aria-expanded=true]::after {transform:rotate(225deg);margin-top:.18rem}
-.estimator .row-head :is([data-move],.remove) {font-size:1.18rem; min-width:44px; padding:0; border-radius:4px}
+.estimator .task-title::after {content:''; width:.42rem;height:.42rem;flex:none;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-.125rem) rotate(45deg);transition:transform var(--motion-open) var(--motion-ease)}
+.estimator .task-title[aria-expanded=true]::after {transform:translateY(.09rem) rotate(225deg)}
+.estimator .row-head :is([data-move],.remove) {font-size:1.18rem; min-width:44px; padding:0; border-radius:var(--radius-control)}
 .estimator .row-head :disabled {opacity:.28;cursor:default}
 .estimator .row-head button:enabled:hover {background:var(--surface-alt)}
-.estimator .job-options {display:grid;gap:.7rem;background:var(--surface-alt);padding:.85rem;border-radius:.5rem}
+.estimator .job-options {display:grid;gap:.7rem;background:var(--surface-alt);padding:.85rem;border-radius:var(--radius-control)}
 .estimator .step-time {align-items:end}
 .estimator .step-time label {font-weight:500;font-size:.87rem}
-.estimator .step-time .box {margin-top:.15rem;min-height:41px}
+.estimator .step-time .box {margin-top:.15rem;min-height:44px}
 .estimator .job-options button {justify-self:start}
-.estimator :is(.presets,.examples) {display:flex;gap:.4rem;flex-wrap:wrap}
-.estimator :is(.presets,.examples) button {font-size:.93rem;line-height:1.4;padding:.48rem .74rem;border:1px solid var(--border);border-radius:.45rem}
-.estimator :is(.presets,.examples) button[aria-pressed=true] {color:var(--accent-text);background:var(--accent);border-color:var(--accent)}
-.estimator :is(.presets,.examples) button:hover {border-color:var(--accent)}
-.estimator .flow-overview {background:var(--surface-alt);border-inline-start:3px solid var(--accent);padding:.9rem}
+.estimator .examples {display:flex;gap:.4rem;flex-wrap:wrap}
+.estimator .examples button {font-size:.93rem;line-height:1.4;padding:.48rem .74rem;border:1px solid var(--border);border-radius:var(--radius-control)}
+.estimator .examples button[aria-pressed=true] {color:var(--accent-text);background:var(--deep) border-box;border-color:transparent}
+.estimator .examples button:hover {border-color:var(--accent)}
+.estimator .flow-overview {background:var(--surface-alt);border-radius:var(--radius-control);padding:.9rem}
 .estimator #flow-label {margin-top:.25rem;font-size:.92rem}
 .estimator #flow-time {font-weight:650;color:var(--accent)}
-.estimator #contact-preview {white-space:pre-wrap;overflow-wrap:anywhere;font-size:.92rem;background:var(--surface);border-radius:.55rem;padding:.9rem;margin-top:.7rem}
+.estimator #contact-preview {white-space:pre-wrap;overflow-wrap:anywhere;font-size:.92rem;background:var(--surface);border-radius:var(--radius-control);padding:.9rem;margin-top:.7rem}
 .estimator .handoff {border-top:1px solid var(--border);margin-top:.85rem}
-.estimator .handoff .action {width:100%;border-radius:6px;padding:.65rem;text-align:center}
+.estimator .handoff .action {width:100%;padding:.65rem;text-align:center}
 .estimator .handoff .text-link {margin-top:.7rem}
 .estimator .job [hidden] {display:none!important}
 .estimator .job :is(input,select) {max-width:100%}
@@ -54,9 +65,9 @@
 .estimator .job label { min-width:0 }
 .estimator .job-number { color:var(--accent) }
 .estimator .job:first-child { margin:0 }
-.estimator :is(.box,select) { width:100%; min-height:48px; margin-top:.4rem; border-radius:.4rem; background:var(--surface); color:var(--text); border:1px solid var(--muted); padding:.45rem .72rem; font:inherit; font-weight:400; font-size:1rem }
-.estimator .box { display:flex; gap:.45rem; align-items:center; color:var(--muted); white-space:nowrap }
-.estimator input[type=number] { flex:1; min-width:0; width:0; background:none; color:var(--text); font:inherit; padding:0; border:0; appearance:textfield; }
+.estimator :is(.box,select) { width:100%; min-height:48px; margin-top:.4rem; border-radius:var(--radius-control); background:var(--surface); color:var(--text); border:1px solid var(--muted); padding:.45rem .72rem; font:inherit; font-weight:400; font-size:1rem }
+.estimator .box { display:flex; gap:.45rem; align-items:center; padding-block:0; color:var(--muted) }
+.estimator .box input[type=number] { flex:1; min-width:0; width:0; min-height:44px; background:none; color:var(--text); font:inherit; padding:0; border:0; appearance:textfield; }
 .estimator input[type=number]::-webkit-inner-spin-button { appearance:none }
 .estimator .box:focus-within { outline:2px solid var(--accent); outline-offset:2px }
 .estimator input[type=number]:focus { outline:0 }
@@ -66,8 +77,8 @@
 .estimator :is(.hint,.caption,.subtle,#status) { color:var(--muted); font-size:.91rem; line-height:1.65; font-weight:400 }
 .estimator .text-link { font-size:.98rem; line-height:1.5; padding:.3rem 0; justify-self:start; text-decoration:underline; text-align:start }
 .estimator button { font:inherit; border:0; background:none; color:var(--accent); min-height:44px; font-weight:600; }
-.estimator .action { background:var(--accent); color:var(--accent-text); font-weight:600; line-height:1.65; min-height:52px }
-.estimator .action:hover { background:var(--accent-hover) }
+.estimator .action { background:var(--deep); color:var(--accent-text); font-weight:600; line-height:1.65; min-height:52px }
+.estimator .action:hover { background:var(--deep-hover) }
 .estimator details > summary { min-height:44px; padding:.55rem 0;color:var(--accent) }
 .estimator :is(.commit,details) {padding-block:1rem }
 .estimator details[open] > fieldset { padding:1.25rem 0 0; border:0 }
@@ -81,28 +92,44 @@
 .estimator #issue:empty { display:none }
 .estimator .commit .text-link {display:block;margin:.35rem auto 0}
 .estimator .answer-space { min-width:0; position:sticky; top:calc(var(--header-height,5rem) + 1rem) }
-.estimator :is(aside, #result) { background:var(--surface-alt); border-color:transparent; }
+/* 入力の面より一段浮かせて、いま見るべき結果がどこかを示す。 */
+.estimator :is(aside, #result) { box-shadow:var(--shadow-lift) }
 .estimator h2 {font-size:clamp(1.25rem,2vw,1.65rem); margin-block-end:.85rem }
-.estimator :is(#result,form,[tabindex]) { scroll-margin-top: 7rem }
+/* ヘッダーの分は html の scroll-padding が空けるので、ここでは足さない。 */
+.estimator :is(#result,form,[tabindex]) { scroll-margin-top: 0 }
 .estimator #result { max-height:calc(100dvh - 8rem); overflow:auto; overscroll-behavior:auto; scrollbar-gutter:stable }
 .estimator :is(.illustration,.lead){padding-top:1rem}
 .estimator .illustration {border-block:1px solid var(--border);padding-block:1.4rem;margin-block:1.5rem }
 .estimator .huge, .estimator .illustration strong { color:var(--accent); font-size:clamp(1.85rem,3vw,2.4rem); display:block; line-height:1.42; margin:.2rem 0; font-weight:700;overflow-wrap:anywhere }
 .estimator .loss, .estimator .notice {color:#963741}
 .estimator h3 {margin:1.5rem 0 .55rem;font-size:1.1rem }
-.estimator .stat { display:flex; flex-wrap:wrap; justify-content:space-between;align-items:baseline;gap:.1rem .7rem; border-bottom:1px solid #b2d1cc; padding-block:.56rem;font-size:.92rem}
+.estimator .stat { display:flex; flex-wrap:wrap; justify-content:space-between;align-items:baseline;gap:.1rem .7rem; border-bottom:1px solid var(--border); padding-block:.56rem;font-size:.92rem}
 .estimator .stat b { margin-inline-start:auto;font-size:1.09rem;text-align:right;overflow-wrap:anywhere }
 .estimator .stat + p {margin-top:.88rem}
 .estimator .buttons {display:flex; flex-wrap:wrap; gap:.5rem 1.2rem;margin-block:.6rem}
 .estimator #result .action {margin-top:1rem}
-.estimator .math-notes {margin-top:var(--space-section);max-width:var(--reading-column)}
+.estimator .math-notes {margin-top:var(--space-section)}
 .estimator .math-notes .text-link {margin-top:.75rem}
+.estimator .math-notes details {margin-block:1rem}
 @media(min-width:1024px){
-  .estimate-layout.content-split.with-outline > .page-outline { grid-row:1; position:static }
+  .estimate-layout.content-split.with-outline > .page-outline { grid-row:1; position:static; margin-bottom:var(--card-gap) }
+  /* 計算欄の上に置く目次は2列にし、開いたままでも入力欄を下へ押し下げにくくする。 */
+  .estimate-layout .page-outline nav > ul { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(7.2rem,100%),1fr)); column-gap:.5rem }
   .estimate-layout.content-split.with-outline > .estimator { grid-column:1 / -1; margin-inline:0; width:100% }
 }
-.estimator :is(fieldset,details,input,button) { scroll-margin-top:calc(var(--site-header-height,5rem) + 1rem) }
-.estimator select { min-width:0; max-width:100%; text-overflow:ellipsis }
+.estimator :is(fieldset,details,input,button) { scroll-margin-top:0 }
+.estimator select { min-width:0; max-width:100%; text-overflow:ellipsis; font-size:1rem }
+/* 結果の欄は長くなると中だけが動く。その切り取り線で影が欠けないよう、影の分だけ欄を広げる。 */
+@media(min-width:1024px){
+  .estimator .answer-space {padding:.25rem 1rem 2rem;margin:-.25rem -1rem 0}
+}
+/* 携帯では、ほかのページの章と同じく面を画面の端の手前まで広げる。 */
+@media(max-width:719px){
+  .estimate-grid {margin-inline:var(--card-bleed)}
+  .estimator {--pane-inline:var(--card-inline)}
+  .estimator form {gap:var(--card-gap)}
+  .estimator form > #half-note {padding-inline:var(--card-inline)}
+}
 @media(max-width:1023px){
   .estimate-grid {grid-template-columns:minmax(0,1fr);gap:1.25rem}
   .estimator .answer-space {position:static;max-height:none;overflow:visible}
@@ -110,7 +137,7 @@
 }
 @media(max-width:530px){
   .estimator .job .row-head {gap:0}
-  .estimator :is(.presets,.examples) button {padding:.42rem .6rem}
+  .estimator .examples button {padding:.42rem .6rem}
   .estimator .job .task-title {font-size:.91rem}
   .estimator .step-time label {font-size:.88rem}
   .estimator .job .step-time {grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -122,6 +149,10 @@
   .estimator .job .pair:has(select) label{display:flex;align-items:center;justify-content:space-between;gap:.35rem}
   .estimator .job .pair:has(select) :is(select,.box){width:50%;margin-top:0}
   .estimator .action{width:100%}
+}
+@media(max-width:400px){
+  .estimator .row-head {flex-wrap:wrap;justify-content:flex-end}
+  .estimator .job .task-title {flex-basis:calc(100% - 1.6rem)}
 }
 @media(max-width:365px){
   .estimator .pair{grid-template-columns:minmax(0,1fr)}
@@ -141,18 +172,17 @@
 .estimator .answer-space :is(.caption,.hint) {font-size:.88rem}
 .estimator .answer-space .stat { padding-block:.45rem }
 
-.estimator #live-threshold details, .estimator #figures details {padding:.4rem .7rem; margin-top:.45rem}
+.estimator #live-threshold details, .estimator #figures details {padding:.4rem .7rem; margin-block:.45rem .75rem}
 .estimator #live-threshold summary,.estimator #figures summary {font-size:.94rem}
 .estimator .job .task-title {background:transparent}
-.estimator select[name=plan] {font-size:.95rem}
-.estimator .answer-space :is(#result,#hint) {padding-block:1.3rem}
+.estimator .answer-space :is(#result,#hint) {--pane-block:1.3rem}
 .estimator .answer-space .stat b {font-size:1rem}
 .estimator .answer-space .illustration {margin-block:.65rem;padding-block:.7rem}
 .estimator #method-note {margin-top:-.4rem}
 .estimator .job > .pair {gap:.6rem}
 .estimator :is(label,summary) {overflow-wrap:anywhere}
 @media(max-width:530px) {
-  .estimator .presets, .estimator .examples {display:flex;flex-wrap:wrap;gap:.5rem}
+  .estimator .examples {display:flex;flex-wrap:wrap;gap:.5rem}
 }
 
 .estimator #quote-settings {display:grid;min-width:0;gap:.6rem}
@@ -163,7 +193,7 @@
 .estimator .input-review {margin:.75rem 0;padding:.5rem .9rem}
 .estimator .input-review summary {font-weight:650}
 .estimator #status a {display:block;margin-block:.55rem}
-.estimator #status:has(a) {border:1px solid var(--border);padding:.7rem .9rem;border-radius:.55rem;background:var(--surface)}
+.estimator #status:has(a) {border:1px solid var(--border);padding:.7rem .9rem;border-radius:var(--radius-control);background:var(--surface)}
 .estimator .job .task-title {overflow-wrap:anywhere}
 .estimator #extended label {display:block;margin-block:.5rem}
 
@@ -177,14 +207,14 @@
 .estimator .check-count {border-color:var(--error-ink)}
 .estimator :is(#input-alert,#issue) {
   color:#85242d; background:var(--error-bg); border:1px solid #e8b4b6;
-  border-left:4px solid var(--error-ink); border-radius:.45rem;
+  border-left:4px solid var(--error-ink); border-radius:var(--radius-control);
   padding:.95rem 1rem; min-width:0; overflow-wrap:anywhere;
 }
 .estimator #issue:not(:empty){margin-top:.85rem}
 .estimator [aria-invalid=true] {scroll-margin-block:calc(var(--site-header-height,5rem) + 3rem)}
 .estimator #issue:empty {display:none}
 .estimator #hint.review-required {background:var(--surface);border:1px solid #e8b4b6}
-.estimator #hint.review-required h2 {color:var(--error-ink);margin-bottom:.85rem}
+.estimator #hint.review-required h2 {color:var(--error-ink);background:var(--error-bg);border-color:#e8b4b6;margin-bottom:.85rem}
 .estimator :is(#input-alert,#issue) strong {display:block;font-weight:700;font-size:1.03rem;line-height:1.6}
 .estimator #input-alert p,.estimator #issue p {margin:.35rem 0 .5rem;line-height:1.65;font-size:.94rem;font-weight:500}
 .estimator :is(#input-alert,#issue) button.issue-link {color:var(--error-ink);font-size:.94rem;text-align:start;min-height:44px;line-height:1.55;display:block;padding:.42rem .1rem;width:100%;text-decoration:underline;text-underline-offset:.22rem;white-space:normal}
@@ -208,7 +238,7 @@
 .estimator .step-breakdown td:not(.loss) {color:var(--accent);font-weight:650}
 .estimator .step-breakdown th span {display:block;color:var(--muted);font-size:.86rem;font-weight:400;margin-top:.15rem}
 .estimator .step-breakdown thead th {font-size:.84rem;color:var(--muted)}
-.estimator #figures details:not([open]) {padding:0}
+.estimator #figures details:not([open]) {padding-block:0}
 .estimator #figures summary {cursor:pointer;font-weight:600;text-decoration:underline;text-underline-offset:.2em}
 .estimator #figures section {margin-top:1.1rem;border-top:1px solid var(--border)}
 .estimator #figures section h3 {margin-top:1rem}
@@ -216,13 +246,13 @@
 .estimator .step-breakdown td {text-wrap:balance}
 @media(max-width:520px) {
   .estimator .step-breakdown :is(th,td):last-child {width:40%}
-  .estimator .step-breakdown th span {font-size:.8rem}
+  .estimator .step-breakdown th span {font-size:.82rem}
 }
 
 .estimator .other-entry {display:grid;gap:.35rem;min-width:0}
 .estimator .other-entry input {
   box-sizing:border-box;width:100%;min-width:0;min-height:48px;
-  border:1px solid var(--muted);border-radius:.4rem;padding:.5rem .72rem;
+  border:1px solid var(--muted);border-radius:var(--radius-control);padding:.5rem .72rem;
   background:var(--surface);color:var(--text);font:inherit;font-size:1rem;font-weight:400
 }
 .estimator .other-entry input:focus {outline:2px solid var(--accent);outline-offset:2px}

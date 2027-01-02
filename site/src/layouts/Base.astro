@@ -3,6 +3,9 @@ import SiteLink from '../components/SiteLink.astro'
 import Analytics from '../components/Analytics.astro'
 import '../styles/motion.css'
 import '../styles/content-groups.css'
+import '../styles/scroll-motion.css'
+import '../styles/pinned-titles.css'
+import BrandLogo from '../components/BrandLogo.astro'
 import Breadcrumbs from '../components/Breadcrumbs.astro'
 import PhraseText from '../components/PhraseText.astro'
 import SiteNavigation from '../components/SiteNavigation.astro'
@@ -38,7 +41,8 @@ const socialType = entity?.['@type'] === 'Article' ? 'article' : 'website'
 const themeStyle = {
   '--page': palette.page,
   '--surface': palette.surface,
-  '--surface-alt': palette.surfaceAlt,
+  '--wash-color': palette.wash,
+  '--deep-color': palette.deep,
   '--text': palette.text,
   '--muted': palette.muted,
   '--accent': palette.accent,
@@ -100,10 +104,7 @@ const structuredData = canonical
     <header class="site-header">
       <div class="frame masthead">
         <div class="brand-line">
-          <SiteLink class="brand" href="/" aria-current={pathname === '/' ? 'page' : undefined}>
-            <img src="/images/senpai-lab-mark.svg?v=20261220" width="30" height="36" alt="" />
-            <span class="brand-wordmark">{site.brand}</span>
-          </SiteLink>
+          <BrandLogo current={pathname === '/'} />
           {site.preview && <span class="preview-note">確認用プレビュー</span>}
         </div>
         <SiteNavigation {pathname} />
@@ -141,14 +142,11 @@ const structuredData = canonical
         </div>
       </nav>
       <div class="frame footer-brand">
-        <SiteLink class="brand" href="/">
-          <img src="/images/senpai-lab-mark.svg?v=20261220" width="23" height="28" alt="" />
-          <span>{site.brand}</span>
-        </SiteLink>
+        <BrandLogo small />
         <p class="footer-principle"><PhraseText text={site.workflowPrinciple} /></p>
         <p class="footer-location">
           <span>所在地：{locationLabel}</span>
-          <SiteLink href="/contact/#visit-area">訪問エリア：兵庫県内・大阪市周辺 <span aria-hidden="true">→</span></SiteLink>
+          <SiteLink href="/contact/#visit-area">対応エリアと日程のご相談 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           <span>オンライン相談：全国</span>
         </p>
         <p class="footer-social-guide">AI活用のヒントを発信中です。フォローやチャンネル登録をお願いします。</p>
@@ -161,9 +159,13 @@ const structuredData = canonical
 </html>
 
 <script>
+  import { setupPinnedTitles } from '../lib/pinned-titles'
   import { initSiteMotion } from '../lib/site-motion'
 
   initSiteMotion()
+  // 最初の表示を待たせないよう、ページが出そろってから用意する。
+  if (document.readyState === 'complete') setupPinnedTitles()
+  else window.addEventListener('load', setupPinnedTitles, { once: true })
   const analytics = document.querySelector<HTMLDetailsElement>('#analytics-settings')
   if (analytics) {
     const openLinkedAnalytics = () => {
@@ -183,37 +185,79 @@ const structuredData = canonical
   *, *::before, *::after { box-sizing: border-box; }
   html {
     --site-header-height: calc(4.8rem + 1px);
+    /* 読みものとFAQで、ヘッダーの下に残る検索・分類の1行（FindBar）の高さ。 */
+    --find-bar-height: calc(max(44px, 2.3rem + 2px) + 1rem);
     --prose-measure: 40ic;
     --site-frame: 76rem;
-    --reading-column: 42rem;
+    /* 本文の列の幅。1行の長さは--prose-measureで抑えるので、1列の画面では左右の余白をそろえて幅いっぱいに使う。 */
+    --reading-column: 100%;
     --column-gap: clamp(1.5rem, 2.7vw, 2.5rem);
     --frame-gutter: clamp(1.25rem, 3vw, 2.5rem);
-    --space-section: clamp(2rem, 3.5vw, 3.5rem);
+    --space-section: clamp(1.5rem, 2.8vw, 2.5rem);
     --space-group: clamp(1rem, 1.8vw, 1.65rem);
     --space-card: clamp(1.15rem, 2.2vw, 2rem);
     --space-heading: clamp(1.15rem, 2vw, 1.75rem);
-    --content-inset: 0rem;
     --outline-columns: minmax(0, var(--reading-column)) minmax(0, 1fr);
     --type-h1: clamp(2.05rem, 4vw, 2.9rem);
     --type-h2: clamp(1.45rem, 2.25vw, 2rem);
     --type-h3: clamp(1.25rem, 1.65vw, 1.4rem);
     --type-h4: 1.1875rem;
     --type-panel-title: clamp(1.3rem, 2.3vw, 1.65rem);
-    --type-side-title: clamp(1.65rem, 2vw, 2.1rem);
     --type-body: 1.0625rem;
     --type-lead: clamp(1.0625rem, 1.4vw, 1.1875rem);
     --type-small: .9rem;
     --type-label: .825rem;
     --font-ui: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", sans-serif;
     --font-display: var(--font-ui);
+    /* 見出しは本文と同じ書体にし、太さで順番を示す。title＝題名（h1）と章（h2）、heading＝その中の見出し（h3・h4）。本文は400。 */
+    --weight-title: 700;
+    --weight-heading: 600;
+    /* スクロールで面が上がってくる距離。動かない環境では0にし、ページ内リンクの着地点にも同じ値を足す。 */
+    --card-rise: 0rem;
+    /* 見出しの行（.group-head）の題名が上がってくる距離。題名がページ内リンクの移動先になるときは、面の分とは別に足す。 */
+    --title-rise: 0rem;
+    /* 角丸は用途で選ぶ。control＝入力欄と写真、group＝面の中のまとまりとメニュー、card＝章の面とダイアログ、pill＝押すボタン。 */
+    --radius-control: .5rem;
+    --radius-group: .75rem;
+    --radius-card: 1.25rem;
+    --radius-pill: 2rem;
+    /* 色は淡い緑（wash-color）と濃い緑（deep-color）の2つだけ。どの面も1色で塗り、グラデーションを使わない。元の色はdata/theme.json。
+       surface-alt＝面の中のまとまり・選択中・触れたとき、deep＝押すボタン・番号・題名の文字・最後の相談の面。部品には色を直接書かない。 */
+    --surface-alt: color-mix(in srgb, var(--wash-color) 34%, var(--surface));
+    --deep: var(--deep-color);
+    --deep-hover: color-mix(in srgb, var(--deep-color) 78%, #000);
+    /* 影は「どれだけ手前にあるか」だけを表す。rest＝置いてある面、lift＝押せる面に触れたとき、float＝本文の上に浮くもの、dialog＝画面をふさぐもの。action＝押すボタン。
+       面の縁に沿う薄い影と、下へ広がる影を重ねる。広がる影は負の広がりで左右へのにじみを抑える。 */
+    --shadow-rest: 0 1px 2px #12302c1a, 0 .6rem 1.6rem -.5rem #12302c33;
+    --shadow-lift: 0 2px 4px #12302c1f, 0 1.1rem 2.25rem -.6rem #12302c4d;
+    --shadow-float: 0 2px 6px #12302c1f, 0 1rem 2.5rem -.25rem #12302c3d;
+    --shadow-dialog: 0 1.5rem 4.5rem #12302c52;
+    --shadow-action: 0 1px 2px #12302c33, 0 .4rem .9rem -.3rem color-mix(in srgb, var(--deep-color) 50%, transparent);
     /* 画面下のSNS欄（SocialDock）の高さ。右端の縦列にする幅では0にする。 */
     --dock-block: calc(3.5rem + 1px + env(safe-area-inset-bottom));
+    /* 段落の最後に1語だけ残さない折り返し。文章側では値を直接書かず、この変数を使う。 */
+    --tidy-wrap: pretty;
     scrollbar-gutter: stable;
-    scroll-padding-block-start: var(--site-header-height);
+    /* 移動先の上には、面が上がってくる距離と、上に残る題名（pinned-titles.css）の高さのうち大きいほうを空ける。 */
+    scroll-padding-block-start: calc(var(--site-header-height) + max(var(--card-rise), var(--pin-height, 0rem)));
     scroll-padding-block-end: var(--dock-block);
+  }
+  /* 色を利用者の設定に合わせる画面では、設定の色だけにする。 */
+  @media (forced-colors: active) {
+    html { --surface-alt: Canvas; --deep: Canvas; --deep-hover: Canvas; }
+  }
+  @supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+      html { --card-rise: 1rem; --title-rise: 1rem; }
+    }
+  }
+  /* Safari系では、幅と文の組み合わせによってprettyの計算でページが落ちるため、通常の折り返しにする。 */
+  @supports (font: -apple-system-body) {
+    html { --tidy-wrap: wrap; }
   }
   html:has(dialog[open]) { overflow: hidden; }
   body {
+    position: relative;
     margin: 0;
     min-height: 100vh;
     padding-block-end: var(--dock-block);
@@ -223,15 +267,18 @@ const structuredData = canonical
     font-weight: 400;
     line-height: 1.85;
     line-break: strict;
-    overflow-wrap: break-word;
+    /* 文字を大きくする設定でも、横並びの枠が言葉の長さで画面の外へ広がらないようにする。 */
+    overflow-wrap: anywhere;
     word-break: normal;
   }
   a { color: var(--accent); text-underline-offset: .24em; text-decoration-thickness: .06em; }
   a:hover { color: var(--accent-hover); text-decoration-thickness: .11em; }
   :focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+  /* 本文全体は「本文へ移動」の行き先で、操作する部品ではない。本文を押したあとのキー操作で枠を出さない。 */
+  main:focus-visible { outline: none; }
   img { display: block; max-width: 100%; }
   .frame { width: min(calc(100% - var(--frame-gutter) * 2), var(--site-frame)); margin-inline: auto; }
-  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .content-column { width: min(100%, var(--reading-column)); }
   .content-split {
     display: grid;
@@ -246,30 +293,30 @@ const structuredData = canonical
   .content-split.with-outline > .content-column {
     grid-column: 1;
     grid-row: 2;
-    width: min(calc(100% - var(--content-inset)), var(--reading-column));
-    margin-inline-start: var(--content-inset);
+    width: 100%;
+    margin-inline-start: 0;
   }
-  main.content-standard > .content-column { width: min(100%, calc(var(--reading-column) + var(--content-inset))); }
+  /* 図や一覧が持つ既定の字下げを消し、本文の左端をそろえる。 */
   main.content-standard > .content-column > :where(:not(.intro)),
-  main:is(.content-wide, .content-reading) > :where(:not(.intro, .breadcrumbs, .section-nav, .content-split, .reading)) {
-    margin-inline-start: var(--content-inset);
+  main:is(.content-wide, .content-reading) > :where(:not(.intro, .breadcrumbs, .content-split, .reading)) {
+    margin-inline-start: 0;
   }
-  main:is(.content-wide, .content-reading) > .content-split:not(.with-outline) { padding-inline-start: var(--content-inset); }
+  main:is(.content-wide, .content-reading) > .content-split:not(.with-outline) { padding-inline-start: 0; }
   .site-header { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--border); }
   .masthead { display: flex; align-items: center; justify-content: space-between; gap: .65rem 1.5rem; min-height: 4.8rem; padding-block: .65rem; }
-  .brand { display: inline-flex; align-items: center; gap: .6rem; min-height: 44px; color: var(--text); line-height: 1.18; text-decoration: none; white-space: nowrap; }
-  .brand-wordmark { font-weight: 750; font-size: 1.55rem; letter-spacing: -.035em; }
   .brand-line { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .9rem; }
   main { min-height: 68vh; padding-block: 1.15rem clamp(3rem, 6vw, 6rem); font-size: var(--type-body); }
   main.full-width-main { padding-block: 0; }
-  .preview-note { color: var(--muted); font-size: .72rem; white-space: nowrap; }
+  .preview-note { color: var(--muted); font-size: var(--type-label); white-space: nowrap; }
   .intro { padding-block: clamp(1.4rem, 3vw, 2.7rem) clamp(1.5rem, 2.5vw, 2.5rem); }
   .intro p { margin-block: var(--space-heading) 0; color: var(--muted); font-size: var(--type-lead); }
   .intro p + p { margin-block-start: .8rem; }
   .intro .eyebrow { margin: 0 0 .65rem; font-size: var(--type-label); }
-  main:not(.full-width-main) .intro > :where(:not(h1, .eyebrow)) { margin-inline-start: var(--content-inset); }
-  h1, h2, h3, h4 { color: var(--text); font-family: var(--font-display); font-weight: 600; font-feature-settings: "palt"; word-break: auto-phrase; }
+  main:not(.full-width-main) .intro > :where(:not(h1, .eyebrow)) { margin-inline-start: 0; }
+  h1, h2, h3, h4 { color: var(--text); font-family: var(--font-display); font-weight: var(--weight-heading); font-feature-settings: "palt"; word-break: auto-phrase; }
+  h1, h2 { font-weight: var(--weight-title); }
   h1 { margin: 0; font-size: var(--type-h1); line-height: 1.24; text-wrap: balance; }
+  h2, h3 { text-wrap: balance; }
   h2 { margin: 0 0 var(--space-heading); font-size: var(--type-h2); line-height: 1.38; }
   h3 { margin: 0; font-size: var(--type-h3); line-height: 1.45; }
   h4 { margin: 0 0 .45rem; font-size: var(--type-h4); line-height: 1.55; }
@@ -277,24 +324,24 @@ const structuredData = canonical
     max-inline-size: 40em;
     max-inline-size: var(--prose-measure);
     word-break: auto-phrase;
-    text-wrap: pretty;
+    text-wrap: var(--tidy-wrap);
   }
-  main section { padding-block: var(--space-section); border-top: var(--section-rule); scroll-margin-top: 1rem; }
+  /* 移動先の上に空ける幅。検索バーなどが上に残る一覧では、その部品が--anchor-gapを広げる。 */
+  main section { scroll-margin-top: var(--anchor-gap, 1rem); }
   li + li { margin-top: .3rem; }
   .subtle { color: var(--muted); font-size: var(--type-small); line-height: 1.65; }
   .eyebrow { margin: 0 0 .45rem; color: var(--muted); font-size: var(--type-label); font-weight: 700; }
-  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: .7rem; padding: var(--space-card); }
-  .action { display: inline-flex; justify-content: center; align-items: center; gap: .7rem; min-height: 48px; padding: .6rem 1.25rem; border-radius: 2rem; background: var(--accent); color: var(--accent-text); font-weight: 600; text-decoration: none; }
-  .action:hover { background: var(--accent-hover); color: var(--accent-text); }
-  .action-secondary { background: var(--surface); color: var(--accent); border: 1px solid var(--accent); }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-group); padding: var(--space-card); }
+  .action { display: inline-flex; justify-content: center; align-items: center; gap: .7rem; min-height: 48px; padding: .6rem 1.25rem; border-radius: var(--radius-pill); background: var(--deep); color: var(--accent-text); font-weight: 600; text-decoration: none; box-shadow: var(--shadow-action); }
+  .action:hover { background: var(--deep-hover); color: var(--accent-text); }
+  .action-secondary { background: var(--surface); color: var(--accent); border: 1px solid var(--accent); box-shadow: none; }
   .action-secondary:hover { background: var(--surface-alt); color: var(--accent-hover); }
-  .text-link { display: inline-flex; align-items: center; gap: .25rem; min-height: 44px; min-width: 44px; font-weight: 600; }
+  /* 文字が折り返しても、矢印は最後の文字のすぐ後ろに続ける。 */
+  .text-link { display: inline-block; align-content: center; min-height: 44px; min-width: 44px; font-weight: 600; word-break: auto-phrase; text-wrap: var(--tidy-wrap); }
   .text-link:has(> .motion-arrow) { text-decoration: none; }
-  .text-link > .motion-arrow { flex-shrink: 0; }
-  .back-link, .bottom-link { margin-top: 1.6rem; }
+  .text-link > .motion-arrow { display: inline-block; flex-shrink: 0; }
   .related-sources { max-width: calc(var(--prose-measure) + 1.5rem); margin-top: 1rem; border-top: 1px solid var(--border); }
   .related-sources:not(details) { padding-block-start: .65rem; }
-  .related-sources summary { cursor: pointer; padding-block: .65rem; min-height: 44px; color: var(--accent); font-weight: 650; }
   .site-footer { background: var(--surface); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); }
   .footer-nav { display: grid; grid-template-columns: 1fr 1fr 1.35fr; gap: clamp(1.25rem, 4vw, 3.5rem); padding-block: clamp(2rem, 4vw, 4rem); }
   .footer-group { min-width: 0; }
@@ -306,7 +353,6 @@ const structuredData = canonical
   .footer-group .footer-contact { color: var(--text); font-weight: 650; }
   .footer-contact .motion-arrow { flex-shrink: 0; }
   .footer-brand { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .25rem 1.5rem; border-top: 1px solid var(--border); padding-block: .75rem; }
-  .footer-brand .brand { font-size: 1rem; gap: .45rem; min-height: 44px; }
   .footer-principle { flex: 1 1 20rem; margin: .35rem 0; color: var(--muted); font-size: var(--type-small); }
   .footer-location, .footer-social-guide { flex-basis: 100%; margin: .45rem 0 0; color: var(--muted); font-size: var(--type-small); }
   .footer-location { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.5rem; }
@@ -318,22 +364,22 @@ const structuredData = canonical
   .skip { position: fixed; top: .5rem; left: .5rem; z-index: 11; background: var(--surface); padding: .5rem; transform: translateY(-200%); }
   .skip:focus { transform: none; }
   dialog.floating-panel {
-    --closed-panel-transform: translateY(1rem) scale(.94);
+    --closed-panel-transform: translateY(.5rem) scale(.98);
     background: var(--surface);
     color: var(--text);
     border: 1px solid var(--border);
-    border-radius: 1.15rem;
+    border-radius: var(--radius-card);
     padding: 0;
     opacity: 0;
     transform: var(--closed-panel-transform);
-    transition: opacity var(--motion-reveal) ease, transform var(--motion-panel) var(--motion-ease), display var(--motion-panel) allow-discrete, overlay var(--motion-panel) allow-discrete;
-    box-shadow: 0 1.6rem 5rem #17292545;
+    transition: opacity var(--motion-open) ease, transform var(--motion-open) var(--motion-settle), display var(--motion-open) allow-discrete, overlay var(--motion-open) allow-discrete;
+    box-shadow: var(--shadow-dialog);
   }
   dialog.floating-panel[open] { opacity: 1; transform: none; }
   dialog.floating-panel::backdrop {
-    background: #172925a0;
+    background: #16262fa0;
     opacity: 0;
-    transition: opacity var(--motion-reveal) ease, display var(--motion-panel) allow-discrete, overlay var(--motion-panel) allow-discrete;
+    transition: opacity var(--motion-open) ease, display var(--motion-open) allow-discrete, overlay var(--motion-open) allow-discrete;
   }
   dialog.floating-panel[open]::backdrop { opacity: 1; }
   @starting-style {
@@ -343,7 +389,7 @@ const structuredData = canonical
   @media (min-width: 1024px) {
     html {
       --reading-column: clamp(42rem, 58vw, 56rem);
-      --outline-columns: minmax(0, 1fr) clamp(14rem, 18vw, 17rem);
+      --outline-columns: minmax(0, 1fr) clamp(14rem, 21vw, 20rem);
     }
   }
   @media (min-width: 1200px) {
@@ -359,13 +405,21 @@ const structuredData = canonical
     .masthead { align-items: flex-start; flex-direction: column; gap: .15rem; padding-block: .65rem .35rem; }
     .brand-line { width: 100%; justify-content: space-between; }
   }
+  @media (max-width: 530px) {
+    html { --site-header-height: calc(88px + .5rem + 1px); }
+    .masthead { gap: 0; padding-block: .25rem; }
+    .brand-line { flex-wrap: nowrap; gap: .25rem; }
+    .brand-line:has(.preview-note) .brand-wordmark { height: 1.14rem; }
+    .preview-note { white-space: normal; line-height: 1.4; }
+  }
   @media (max-width: 359px) {
     html { --frame-gutter: 1rem; }
+    .action { max-width: 100%; padding-inline: .75rem; white-space: normal; overflow-wrap: anywhere; }
   }
   @media (max-width: 1023px) {
     .content-split { grid-template-columns: minmax(0, 1fr); width: min(100%, var(--reading-column)); }
     .content-split.with-outline { grid-template-columns: minmax(0, 1fr); }
-    .content-split.with-outline > .page-outline { grid-column: 1; grid-row: 2; margin: 0 0 1.15rem; }
+    .content-split.with-outline > .page-outline { grid-column: 1; grid-row: 2; margin-block: 0 1.15rem; }
     .content-split.with-outline > .content-column { grid-column: 1; grid-row: 3; }
   }
   @media (max-width: 639px) {

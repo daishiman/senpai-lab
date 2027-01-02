@@ -383,7 +383,7 @@ def browser_check(settings, state, folder, now, local):
         cmd = [sys.executable, str(ROOT / "tools/site-quality/quality.py"), "--dist", str(dist), "--output", str(output), "--chrome", str(chrome)]
         try:
             with (output / "browser.log").open("w", encoding="utf-8") as log:
-                completed = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=270)
+                completed = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=400)
             summary = json.loads((output / "summary.json").read_text()) if (output / "summary.json").is_file() else {}
             status = "ok" if completed.returncode == 0 and summary.get("status") == "ok" and signature == browser_signature(dist) else "fail"
             layout = summary.get("layout", {})

@@ -22,8 +22,7 @@
   "dependencies": {
     "astro": "7.5.2",
     "budoux": "0.11.0",
-    "htmlparser2": "10.1.0",
-    "motion": "15.0.3"
+    "htmlparser2": "10.1.0"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",

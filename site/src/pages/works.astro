@@ -1,6 +1,7 @@
 ---
 import SiteLink from '../components/SiteLink.astro'
 import ChallengeInvitation from '../components/ChallengeInvitation.astro'
+import ConsultationActions from '../components/ConsultationActions.astro'
 import PageFaq from '../components/PageFaq.astro'
 import ActivityPhoto from '../components/ActivityPhoto.astro'
 import PageIntro from '../components/PageIntro.astro'
@@ -24,7 +25,7 @@ const outline = [
 <Base title="活動・発信" searchTitle="AI交流会・勉強会・仕事の実践｜明石・兵庫" description={description} layout="wide">
   <OutlineLayout links={outline} wide>
     <PageIntro slot="intro" title="活動・発信" {description} textMotion="arrive">
-      <nav class="activity-links" aria-label="目的から活動を探す">
+      <nav class="link-row" aria-label="目的から活動を探す">
         <SiteLink class="text-link" href="#current-challenge">交流会を探す ↓</SiteLink>
         <SiteLink class="text-link" href="#claude-code-study">勉強会を探す ↓</SiteLink>
         <SiteLink class="text-link" href="#practice-title">企業への支援・実践例 ↓</SiteLink>
@@ -33,15 +34,15 @@ const outline = [
     <div class="content-column">
 
       <section id="current-challenge" class="content-split activity-entry" aria-labelledby="akashi-ai-meetup">
+        <div class="group-head activity-heading">
+          <h2 id="akashi-ai-meetup">{hyogoAiLabel}</h2>
+          <img class="event-logo" src="/images/hyogo-ai-logo.svg" width="58" height="67" alt="" loading="lazy" />
+        </div>
         <div class="activity-copy">
-          <div class="activity-heading">
-            <h2 id="akashi-ai-meetup">{hyogoAiLabel}</h2>
-            <img class="event-logo" src="/images/hyogo-ai-logo.svg" width="58" height="67" alt="" loading="lazy" />
-          </div>
           <p><PhraseText text={currentChallenge.introduction} /></p>
           <ChallengeInvitation />
-          <div class="activity-links">
-            <SiteLink class="action" href={hyogoAiPath}>{hyogoAiLabel}の活動を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+          <div class="link-row">
+            <SiteLink class="action" href={hyogoAiPath}><PhraseText text={`${hyogoAiLabel}の活動を見る`} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
             <SiteLink class="text-link" href={articlePath(currentChallenge.articleSlug)}>立ち上げた思い <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
             <SiteLink class="text-link" href={currentChallenge.groupUrl}>開催情報・参加案内（Peatix） <span aria-hidden="true">↗</span></SiteLink>
           </div>
@@ -51,8 +52,8 @@ const outline = [
       </section>
 
       <section id="claude-code-study" class="content-split activity-entry" aria-labelledby="akashi-ai-lab-title">
+        <div class="group-head"><h2 id="akashi-ai-lab-title">明石AIラボ</h2></div>
         <div class="activity-copy">
-          <h2 id="akashi-ai-lab-title">明石AIラボ</h2>
           <p><PhraseText text={`明石市内で${akashiAiLab.frequency}、AI活用の質問会や、仕事に使う仕組みを自分で作る実践勉強会を継続して開催しています。親子でゲームを作る回にも取り組みました。`} /></p>
           <SiteLink class="action" href="/works/akashi-ai-lab/">明石AIラボの活動を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           <p class="feedback-link"><SiteLink class="text-link" href={workPath('parent-game-workshop')}>親子でAIゲームを作った勉強会を見る <span aria-hidden="true">→</span></SiteLink></p>
@@ -61,8 +62,8 @@ const outline = [
       </section>
 
       <section class="content-split practice-overview" aria-labelledby="practice-title">
+        <div class="group-head"><h2 id="practice-title">{practiceTitle}</h2></div>
         <div>
-          <h2 id="practice-title">{practiceTitle}</h2>
           <p><PhraseText text="さまざまな業種でのAI導入支援・研修、明石商工会議所でのAI勉強会、地域での登壇、日々のAI活用の実践です。" /></p>
           <SiteLink class="text-link" href="/works/practice/">取り組みの一覧を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         </div>
@@ -80,23 +81,15 @@ const outline = [
         <SiteLink class="text-link" href="/works/publishing/">YouTube・noteの発信を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </section>
       <PageFaq />
-      <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+      <ConsultationActions />
     </div>
   </OutlineLayout>
 </Base>
 
 <style>
-  .activity-entry, .practice-overview {
-    padding-block: var(--space-section);
-    scroll-margin-top: 1rem;
-  }
-  .activity-entry:first-of-type { border-top: 0; padding-block-start: 1rem; }
-  .activity-entry h2, .practice-overview h2 { font-size: var(--type-h2); margin: 0 0 .65rem; }
-  .activity-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; margin-bottom: .6rem; }
-  .activity-heading h2 { margin: 0; }
+  .activity-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; }
   .event-logo { flex: 0 0 auto; width: 2rem; height: auto; }
   .activity-copy p, .practice-overview p { margin: 0 0 .85rem; }
-  .activity-links { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .8rem; }
   .activity-copy .feedback-link { margin: .55rem 0 0; font-size: .9rem; }
   .feedback-link a { display: inline-flex; align-items: center; min-height: 44px; }
   .activity-entry :global(.activity-photo) { width: 100%; max-width: 24rem; }

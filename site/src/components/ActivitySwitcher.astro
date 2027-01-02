@@ -126,16 +126,16 @@ const slides = [
 
 <style>
   activity-switcher { display: block; min-width: 0; }
-  .photo-stage { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); aspect-ratio: 4 / 3; overflow: hidden; border-radius: .35rem; background: var(--surface-alt); }
+  .photo-stage { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--radius-control); background: var(--surface-alt); }
   .photo-stage img { grid-area: 1 / 1; width: 100%; height: 100%; min-height: 0; object-fit: cover; object-position: center 45%; }
-  img[data-display-photo] { opacity: 0; transform: scale(1.025); transition: opacity var(--motion-photo) ease-out, transform var(--motion-photo) var(--motion-ease); }
+  img[data-display-photo] { opacity: 0; transform: scale(1.025); transition: opacity var(--motion-open) ease, transform var(--motion-open) var(--motion-settle); }
   img[data-display-photo]:first-child, .photo-viewer .show-top { object-position: center top; }
   img[data-display-photo][data-active] { opacity: 1; transform: none; }
   .photo-controls-slot { min-height: 44px; margin-top: .5rem; }
   .photo-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .45rem; }
   .photo-controls[hidden] { display: none; }
-  .photo-label { color: var(--muted); margin-inline-end: .4rem; font-size: .78rem; }
-  .photo-controls button { border: 1px solid transparent; border-radius: 2rem; background: transparent; color: var(--muted); cursor: pointer; font: inherit; font-size: .85rem; min-height: 44px; padding: .4rem .8rem; }
+  .photo-label { color: var(--muted); margin-inline-end: .4rem; font-size: .8125rem; }
+  .photo-controls button { border: 1px solid transparent; border-radius: var(--radius-pill); background: transparent; color: var(--muted); cursor: pointer; font: inherit; font-size: .85rem; min-height: 44px; padding: .4rem .8rem; }
   .photo-controls button:hover { border-color: var(--border); }
   .photo-controls button[aria-pressed="true"] { background: var(--surface-alt); border-color: var(--border); color: var(--text); font-weight: 700; }
   .photo-controls button.photo-enlarge { margin-inline-start: auto; text-decoration: underline; text-underline-offset: .22em; }
@@ -143,7 +143,7 @@ const slides = [
   .photo-viewer-body { padding: clamp(.6rem, 2vw, 1.15rem); }
   .photo-viewer header { display: flex; gap: 1rem; align-items: center; justify-content: space-between; margin-bottom: .55rem; }
   .photo-viewer h2 { margin: 0; font-size: var(--type-h4); }
-  .photo-viewer button { min-height: 44px; padding-inline: .75rem; background: var(--surface-alt); color: var(--accent); border: 0; border-radius: .45rem; font: inherit; font-size: .88rem; cursor: pointer; }
+  .photo-viewer button { min-height: 44px; padding-inline: .75rem; background: var(--surface-alt); color: var(--accent); border: 0; border-radius: var(--radius-control); font: inherit; font-size: .88rem; cursor: pointer; }
   .photo-viewer .photo-stage:has(img:not(.show-top)) { aspect-ratio: 4 / 3; }
   @media (max-width: 600px) {
     .photo-viewer { width: 100%; max-width: 100%; border-inline: 0; }

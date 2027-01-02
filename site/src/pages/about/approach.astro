@@ -1,10 +1,10 @@
 ---
 import SiteLink from '../../components/SiteLink.astro'
+import ConsultationActions from '../../components/ConsultationActions.astro'
 import PageFaq from '../../components/PageFaq.astro'
 import { getFaqGroup } from '../../data/faq'
 import EvidenceDisclosure from '../../components/EvidenceDisclosure.astro'
 import PageIntro from '../../components/PageIntro.astro'
-import MotionHeading from '../../components/MotionHeading.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import Base from '../../layouts/Base.astro'
@@ -53,7 +53,7 @@ const outline = [
       </section>
 
       <section aria-labelledby="trial-title">
-        <MotionHeading as="h2" motion="reveal" id="trial-title">実際の仕事で確かめる</MotionHeading>
+        <h2 id="trial-title">実際の仕事で確かめる</h2>
         <p><PhraseText text="独自のシステム・アプリや自動化の仕組みが必要な場合は、機能と完成基準を決めて開発します。普段の資料を使って試し、使った結果をもとに改善します。" /></p>
         <ul>
           <li>精度・必要項目・時間・費用の比較</li>
@@ -67,7 +67,7 @@ const outline = [
       </section>
 
       <section aria-labelledby="continue-title">
-        <MotionHeading as="h2" motion="reveal" id="continue-title">自分たちで続けられることを大切に</MotionHeading>
+        <h2 id="continue-title">自分たちで続けられることを大切に</h2>
         <p><PhraseText text="相談型の研修では、参加する方が自分の仕事を題材にその場で試し、疑問を解決するお手伝いをします。" /></p>
         <p><PhraseText text="AIに任せる作業と人が判断する場面、AIに渡してよい情報の範囲を整理します。使う資料や確認の仕方も残し、担当者が変わっても仕事を進められる形を一緒に考えます。" /></p>
         <SiteLink class="text-link" href={servicePath('training')}>AIの使い方相談・研修を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
@@ -75,21 +75,19 @@ const outline = [
       </section>
 
       <PageFaq />
-      <section aria-labelledby="consultation">
+      <section class="group-card-action" aria-labelledby="consultation">
         <h2 id="consultation">ご相談</h2>
         <p><PhraseText text="見直したい仕事や、普段の流れ、時間や手間がかかる場面をお聞かせください。" /></p>
         <p><PhraseText text="その仕事を担当する方や次の作業を受け取る方にもお話を伺えると、仕事全体をどう進めるか、一緒に考えやすくなります。" /></p>
-        <div class="consultation-links">
-          <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <ConsultationActions>
           <SiteLink class="text-link" href="/services/">3つの支援を比較する <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-        </div>
+        </ConsultationActions>
       </section>
     </div>
   </OutlineLayout>
 </Base>
 
 <style>
-  .consultation-links { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1.1rem; }
   .approach-route ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: .85rem 0 0; padding: 0 0 0 1.35em; gap: .2rem 1.5rem; }
   .approach-route li { margin: 0; padding-inline-start: .15em; font-size: var(--type-small); font-weight: 600; }
   .approach-route a { display: inline-flex; align-items: center; min-height: 44px; }

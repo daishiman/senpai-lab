@@ -27,6 +27,5 @@ const { primary, draftedOn, publishedOn, updatedOn, revisedOn } = Astro.props
 
 <style>
   .article-dates { display: flex; flex-wrap: wrap; gap: 0 1rem; margin: .4rem 0 0; color: var(--muted); font-size: .85rem; }
-  .article-dates span { white-space: nowrap; }
-  time { font-variant-numeric: tabular-nums; }
+  time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 </style>

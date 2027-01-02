@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { phraseSegments, sentenceSegments } from '../src/lib/phrase-text.ts'
+import { phraseSegments, sentenceSegments, splitTitle } from '../src/lib/phrase-text.ts'
+
+test('題名を主題と副題に分け、副題の中の「｜」は残す', () => {
+  assert.deepEqual(splitTitle('主題'), { title: '主題', subtitle: '' })
+  assert.deepEqual(splitTitle('主題｜副題'), { title: '主題', subtitle: '副題' })
+  assert.deepEqual(splitTitle('主題｜副題｜補足'), { title: '主題', subtitle: '副題｜補足' })
+})
 
 test('文章を変更せずに文節の候補を作る', () => {
   const text = 'Claude CodeというAIツールの勉強会で、AIに作業を分担させる方法を紹介しました。'

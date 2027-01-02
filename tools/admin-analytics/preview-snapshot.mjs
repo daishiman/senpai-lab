@@ -1,6 +1,8 @@
 // 管理画面の見た目・期間切り替えを確認する合成データ。実データとは分離する。
 import site from '../../site/src/data/site.json' with { type: 'json' };
+import hyogo from '../growth/hyogo-market-2024.json' with { type: 'json' };
 import { snapshotV2 } from './fixture.mjs';
+import { places, cities, focus } from './hyogo-areas.mjs';
 
 const dateShift = (day, offset) => new Date(Date.parse(`${day}T00:00:00Z`) + offset * 86400000).toISOString().slice(0, 10);
 const add = values => values.reduce((total, value) => total + (value ?? 0), 0);
@@ -9,6 +11,29 @@ const distribute = (value, ratios) => {
   counts[0] += value - add(counts);
   return counts;
 };
+
+// 地域別の検索順位とAI引用。記録がないと区画ごと表示されないため、見本にも必ず入れて見た目を確かめる。
+// 順位・件数はすべて合成値。掲載あり・掲載なし・判定保留・未確認の4通りが1画面にそろうようにする。
+function regionalSamples(day) {
+  const topics = ['AI 業務改善','AI 業務自動化','競合AI','生成AI 研修 企業','AI 相談','AI 自動化','AI 業務効率化','AI 事務 自動化','AI 業務効率化 支援','AI 導入支援'];
+  const spots = [focus.replace(/市$/, ''), '東京'];
+  const entries = places.flatMap((area, a) => topics.map((topic, t) => ({ area, topic, term: `${area} ${topic}`, seed: a * 3 + t })));
+  const rows = [], issues = [];
+  for (const { term, seed } of entries) spots.forEach((city, c) => {
+    const pick = (seed + c) % 7;
+    if (pick === 5) issues.push({ term, day, city, reason: '応答の一部が欠けています', detail: '', timing: '', action: '次の予備回で再確認' });
+    else if (pick !== 6) rows.push({ term, day, city, depth: 10, position: pick < 3 ? 1 + (seed * 2 + c) % 9 : null, page: pick < 3 ? '/' : '', results: [], samples: [] });
+  });
+  const answers = ['cited', 'absent', 'linked', 'named', 'unclear'];
+  return {
+    organic_check: { day, daily: entries.map(entry => entry.term), cities: spots, rows, issues, related: [], backend: 'brightdata', status: 'partial',
+      message: '表示確認用の合成データです。', quota: 200, used: rows.length + issues.length, checked: rows.length, reasons: { '応答の一部が欠けています': issues.length } },
+    watch: entries.map(({ area, topic, term }) => ({ term, area, topic, path: '/', priority: cities[0].startsWith(area), ranking: null, aliases: [] })),
+    regional_ai: { archive_end: day, focus_topics: topics, other: [], prompts: entries.map(({ area, topic, seed }) => ({
+      id: `${area}-${topics.indexOf(topic)}`, region: area, topic, path: '/', question: `${area}で${topic}について相談できる会社はありますか？`,
+      results: seed % 3 ? { 'grok-web': { state: answers[seed % answers.length], date: day, slot: 7 } } : {} })) },
+  };
+}
 
 export function previewSnapshot() {
   const snapshot = structuredClone(snapshotV2);
@@ -59,6 +84,9 @@ export function previewSnapshot() {
   const scope = (end,current,previous) => ({end,current,previous,missing:[],previous_missing:[]});
   snapshot.version = 3; snapshot.demo = true; snapshot.updated_at = new Date().toISOString(); snapshot.trend = trend;
   snapshot.scopes = { ga4:{...scope(gaEnd,ga,prior),destination_status:'available'}, overall:scope(searchEnd,search,searchPrior), generativeAi:scope(searchEnd,searchPeriod(false,true),searchPeriod(true,true)), queries:scope(searchEnd,query(search,'AI 導入支援'),query(searchPrior,'AI 導入支援')) };
+  const { regional_ai, ...regional } = regionalSamples(today);
+  Object.assign(snapshot.scopes.queries, regional, { hyogo });
+  snapshot.regional_ai = regional_ai;
   snapshot.traffic = paths.map(path=>({path,views:ga.pages[path].views,change:ga.pages[path].views-prior.pages[path].views,seconds_per_view:ga.pages[path].seconds_per_view,sources:[],queries:[],sections:[],changes:[]}));
   const searchStats = search['/services/workflows/'];
   const rec = snapshot.insights.recommendations[0];

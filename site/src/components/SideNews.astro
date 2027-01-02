@@ -1,0 +1,85 @@
+---
+import SiteLink from './SiteLink.astro'
+import VideoLink from './VideoLink.astro'
+import PhraseText from './PhraseText.astro'
+import publishing from '../data/publishing.json'
+import { articlePath, articles } from '../data/articles'
+import { newestFirst } from '../lib/article-directory'
+import { splitTitle } from '../lib/phrase-text'
+import { formatSiteDate } from '../lib/site-data'
+import { pickSideNews } from '../lib/side-news'
+
+interface Props {
+  /** 本文のHTML。ここにリンクがある記事・動画は、右の列に重ねて出さない。 */
+  body: string
+}
+
+const news = pickSideNews({
+  body: Astro.props.body,
+  currentPath: Astro.url.pathname,
+  articles: newestFirst(articles).map(article => ({
+    slug: article.slug,
+    path: articlePath(article.slug),
+    title: splitTitle(article.title).title,
+    date: article.publishedOn ?? article.draftedOn,
+  })),
+  videos: publishing.youtube,
+})
+---
+
+{news.articles.length + news.videos.length > 0 && <div class="side-news" data-side-news role="group" aria-labelledby="side-news-title">
+  <p class="side-news-title" id="side-news-title">新着</p>
+  <ul>
+    {news.articles.map(article => <li>
+      <SiteLink class="side-news-article" href={article.path}>
+        <time datetime={article.date}>{formatSiteDate(article.date)}</time>
+        <span><PhraseText text={article.title} /></span>
+      </SiteLink>
+    </li>)}
+    {news.videos.map(video => <li data-side-news-video><VideoLink links={[video]} publishedAt={video.publishedAt} /></li>)}
+  </ul>
+</div>}
+
+<script>
+  // 目次と一緒に画面へ収まる件数だけを見せ、右の列の中でさらに送らせない。
+  const desktop = matchMedia('(min-width: 1024px)')
+  for (const news of document.querySelectorAll<HTMLElement>('[data-side-news]')) {
+    const column = news.parentElement
+    if (!column) continue
+    const items = Array.from(news.querySelectorAll('li'))
+    // 低い画面では2件目以降の記事から外し、最新の記事と動画を1件ずつ残す。まだ入らなければ動画、最後に記事を外す。
+    const [latest, ...older] = items.filter(item => !('sideNewsVideo' in item.dataset))
+    const videos = items.filter(item => 'sideNewsVideo' in item.dataset)
+    const removalOrder = [...older.reverse(), ...videos, ...(latest ? [latest] : [])]
+    const fit = () => {
+      news.hidden = false
+      for (const item of items) item.hidden = false
+      if (!desktop.matches) return
+      for (const item of removalOrder) {
+        if (column.scrollHeight <= column.clientHeight + 1) return
+        item.hidden = true
+      }
+      news.hidden = true
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    column.querySelectorAll('details').forEach(group => group.addEventListener('toggle', fit))
+  }
+</script>
+
+<style>
+  .side-news { display: none; }
+  @media (min-width: 1024px) {
+    .side-news:not([hidden]) { display: block; margin-top: 1rem; padding-top: .65rem; border-top: 1px solid var(--border); }
+  }
+  .side-news-title { margin: 0; color: var(--text); font-size: .85rem; font-weight: 600; line-height: 1.4; }
+  .side-news ul { margin: 0; padding: 0; list-style: none; }
+  .side-news li { margin: 0; }
+  .side-news li + li:not([hidden]) { border-top: 1px solid var(--border); }
+  .side-news .side-news-article { display: grid; gap: .1rem; min-height: 44px; padding: .6rem 0; color: var(--text); font-size: var(--type-small); font-weight: 600; line-height: 1.55; text-decoration: none; }
+  .side-news .side-news-article:hover span { color: var(--accent); text-decoration: underline; }
+  .side-news time { color: var(--muted); font-size: .8125rem; font-weight: 400; font-variant-numeric: tabular-nums; }
+  .side-news :global(.video-link-card) { border: 0; border-radius: 0; }
+  .side-news :global(.video-link) { align-items: start; padding: .7rem 0; }
+  .side-news :global(.video-title) { font-size: var(--type-small); }
+</style>

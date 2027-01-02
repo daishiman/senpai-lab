@@ -127,8 +127,8 @@ test('履歴表示の期間・指標指定、欠測、ゼロ割と長期集約�
   const history = { days, ga_end: days.at(-1), search_end: days.at(-1), sessions: values, active_users: values,
     impressions: days.map(() => 10), clicks: days.map((_, i) => i < 393 ? 1 : 3) };
   const render = (params, view, data = history) => trendPage(data, new URLSearchParams(params), view);
-  assert.match(render('range=7&metric=sessions'), /trend-down/);
-  assert.match(render('range=7&metric=ctr'), /trend-up/);
+  assert.match(render('range=7&metric=sessions'), /増減<\/span><strong class="signal-down"><span class="signal-icon" aria-hidden="true">▼<\/span><span class="visually-hidden">はっきり減っている、<\/span>-14/);
+  assert.match(render('range=7&metric=ctr'), /増減<\/span><strong class="signal-up"><span class="signal-icon" aria-hidden="true">▲<\/span><span class="visually-hidden">増えている、<\/span>\+20/);
   assert.match(render('range=7&metric=ctr'), /ポイント/);
   assert.match(render('range=7&metric=active_users', 'audience'), /1日平均/);
   const daily = trendPage(history, new URLSearchParams('range=7'), 'audience', (_, day) => day === days.at(-1) ? '<button>確認済みにする</button>' : '');
@@ -141,7 +141,7 @@ test('履歴表示の期間・指標指定、欠測、ゼロ割と長期集約�
   assert.match(render('range=7&metric=views'), /未取得/);
   assert.match(render('range=7&metric=ctr', 'trend', { ...history, impressions: days.map(() => 0), clicks: days.map(() => 0) }), /未取得/);
   assert.match(render('range=7&metric=ctr', 'trend', { ...history, clicks: days.map(() => 20) }), /未取得/);
-  assert.match(render('range=7&metric=sessions', 'trend', { ...history, ga_end: '', sessions: days.map((_, i) => i < 393 ? 0 : 2) }), /trend-up/);
+  assert.match(render('range=7&metric=sessions', 'trend', { ...history, ga_end: '', sessions: days.map((_, i) => i < 393 ? 0 : 2) }), /増えている、<\/span>\+14/);
   assert.match(render('range=7&metric=sessions', 'trend', { ...history, sessions: days.map(() => -1) }), /未取得/);
 });
 
@@ -173,7 +173,7 @@ test('公開ページとGA計測はカタログで照合し、未取得・0・�
     ['/new/',null,null,null,null],['/measured/',5,2,3,14],['/zero/',0,null,null,0]
   ]);
   const overview = trafficOverview(scope, catalog);
-  assert.match(overview, /<tr[^>]*><t[hd][^>]*>\/measured\/<\/t[hd]><td[^>]*>5<\/td><td[^>]*>2<\/td><td[^>]*>\+3<\/td>/);
+  assert.match(overview, /<tr[^>]*><t[hd][^>]*>\/measured\/<\/t[hd]><td[^>]*>5<\/td><td[^>]*>2<\/td><td data-sort-value="3"[^>]*><span class="signal signal-up">.*?<\/span>\+3<span class="visually-hidden">、増えている<\/span><\/span><\/td>/);
   assert.doesNotMatch(overview, /<t[hd][^>]*>\/measured<\/t[hd]>/);
   const summary=publishedPagesSummary(rows,scope);
   assert.match(summary,/現在の公開ページ 3件・閲覧データあり 2件/);

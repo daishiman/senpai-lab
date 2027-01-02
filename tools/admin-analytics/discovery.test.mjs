@@ -378,7 +378,7 @@ test('検索とAIの参考情報を各一覧にまとめ、旧集計で取れて
   assert.match(board, /公式サイトが出たのは、Google検索（東京）で35語中9語、Google検索（明石）で12語中2語。Bing検索は、取れた記録がありません。/);
   const cards = board.split('<li class="result-card">').slice(1);
   assert.equal(cards.length, 3);
-  assert.match(cards[0], /前回も調べた30語：▲新しく出た 2・▼出なくなった 1<[\s\S]*12月25日 7:00の回</);
+  assert.match(cards[0], /前回も調べた30語：<span class="signal signal-up">[^]*?新しく出た 2[^]*?<span class="signal signal-down">[^]*?出なくなった 1<[\s\S]*12月25日 7:00の回</);
   assert.match(cards[1], /12月24日 13:00の回・予定35語のうち12語まで確認[\s\S]*この後の回は取得できていません/);
   assert.match(cards[2], /—<small>記録なし<[\s\S]*掲載の有無は未確認です/);
   assert.doesNotMatch(cards[2], />0</);
@@ -521,7 +521,7 @@ test('通常検索とAI引用の再確認を分け、欠測・更新直後・単
   assert.match(archived, /公開ページの登録と閲覧/);
   assert.doesNotMatch(archived, /再確認待ち|検索語&lt;確認&gt;/);
   delete cycle.search_stopped_on;
-  assert.match(search, /3% → 5%/);
+  assert.match(search, /3% → <span class="signal signal-up">.*?<\/span>5%/);
   assert.doesNotMatch(search, /生成AIへの質問|302件/);
   const ai = part(page(input,'aio'), 'aio-verification');
   assert.match(ai, /生成AIへの質問/);

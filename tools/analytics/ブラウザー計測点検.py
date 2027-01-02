@@ -34,6 +34,15 @@ def expect_once(page, name):
     assert events(page).count(name) == 1, (name, events(page))
 
 
+def bar_contact_key(page):
+    """幅530px以下ではヘッダーの無料相談を隠し、画面下の帯の無料相談だけを常に見せる。"""
+    return "dock_contact" if page.viewport_size["width"] <= 530 else "header_contact"
+
+
+def expect_header_contact_unrecorded(page):
+    assert not {"interest_view_header_contact", "interest_click_header_contact"} & set(events(page)), events(page)
+
+
 def check_pageview_configuration(page):
     commands = page.evaluate("""() => (window.dataLayer ?? []).filter(e => e[0] === 'set' || e[0] === 'config').map(e => Array.from(e))""")
     assert [command[0] for command in commands] == ['set', 'config'], commands
@@ -136,6 +145,14 @@ def check_default(browser, url, enabled):
         context.close()
 
 
+def fix_link_in_view(link, top):
+    # 動く面の中では固定位置の基準が変わるため、囲む面の動きを止めてから画面内に置く。
+    link.evaluate("""(link, top) => {
+      for (let box = link.parentElement; box; box = box.parentElement) box.style.animation = 'none'
+      link.style.cssText = 'position:fixed;top:' + top + ';left:40px;z-index:1'
+    }""", top)
+
+
 def check_links(page, url):
     page.goto(url + "/", wait_until="load")
     assert page.locator('[data-analytics]').get_attribute("data-analytics") == "G-LOCALTEST"
@@ -144,12 +161,17 @@ def check_links(page, url):
     assert not events(page)
     # 本文中の未観測リンクを固定バーの下に移動し、見えない範囲を除外できるか確認する。
     hidden_link = page.locator('[data-interest-link="home_reading"]')
-    hidden_link.evaluate("(link) => { link.style.cssText = 'position:fixed;top:0;left:40px;z-index:1' }")
+    fix_link_in_view(hidden_link, "0")
     page.evaluate("scrollTo({ top: 0, behavior: 'instant' })")
     # 同意ボタンはフッターにあるため、クリック処理だけを実行して初期表示の位置を保つ。
     page.locator('[data-analytics-choice="allow"]').evaluate("button => button.click()")
-    expect_once(page, "interest_view_header_contact")
-    assert "interest_click_header_contact" not in events(page)
+    contact_key = bar_contact_key(page)
+    header_hidden = contact_key != "header_contact"
+    expect_once(page, "interest_view_" + contact_key)
+    assert "interest_click_" + contact_key not in events(page)
+    if header_hidden:
+        expect(page.locator('[data-interest-link="header_contact"]')).to_be_hidden()
+        expect_header_contact_unrecorded(page)
     # 通常のフッターは、画面外では表示として記録しない。
     assert "interest_view_footer_contact" not in events(page)
     # 常に見えるSNS欄：下端の帯の相談は見えた時に1回だけ記録し、右端の列では相談を出さないので記録しない。
@@ -179,16 +201,19 @@ def check_links(page, url):
     assert "interest_view_home_reading" not in events(page)
     hidden_link.evaluate("(link) => { link.style.top = '50vh' }")
     expect_once(page, "interest_view_home_reading")
-    hidden_link.evaluate("(link) => link.removeAttribute('style')")
+    hidden_link.evaluate("""(link) => {
+      link.removeAttribute('style')
+      for (let box = link.parentElement; box; box = box.parentElement) box.style.removeProperty('animation')
+    }""")
     # 実際のキーボード・ポインター操作を記録し、ページ遷移だけを抑止する。
     page.evaluate("""() => document.addEventListener('click', event => {
       if (event.target.closest('a[href]')) event.preventDefault()
     })""")
-    header = page.locator('[data-interest-link="header_contact"]')
-    header.focus()
+    bar_contact = page.locator(f'[data-interest-link="{contact_key}"]')
+    bar_contact.focus()
     page.keyboard.press("Enter")
     page.keyboard.press("Enter")
-    assert header.evaluate("(link) => document.activeElement === link")
+    assert bar_contact.evaluate("(link) => document.activeElement === link")
     footer = page.locator('[data-interest-link="footer_contact"]')
     assert "interest_view_footer_contact" not in events(page)
     footer.evaluate("(link) => link.scrollIntoView({block:'center', behavior:'instant'})")
@@ -196,7 +221,7 @@ def check_links(page, url):
     assert "interest_click_footer_contact" not in events(page)
     footer.click()
     footer.click()
-    for key in ("header_contact", "footer_contact"):
+    for key in (contact_key, "footer_contact"):
         expect_once(page, "interest_view_" + key)
         expect_once(page, "interest_click_" + key)
         assert event_parameters(page, "interest_click_" + key).get("link_destination") == "/contact/"
@@ -234,12 +259,22 @@ def check_links(page, url):
         expect(footer_social).to_be_hidden()
         expect(dock_youtube).to_be_visible()
     page.evaluate("scrollTo({top: 0, behavior:'instant'})")
-    # 常に見えるSNS欄のアイコンと相談は、押した時に記録する。
+    # 常に見えるSNS欄のアイコンと相談は、押した時に記録する。狭い帯ではボタンで一覧を開いてから選ぶ。
+    sns_toggle = page.locator('.social-dock .dock-toggle')
+    sns_in_panel = page.viewport_size["width"] < 600
+    if sns_in_panel:
+        sns_toggle.click()
     dock_youtube.click()
     expect_once(page, "youtube_outbound_click")
+    if sns_in_panel:
+        expect(sns_toggle).to_have_attribute("aria-expanded", "false")
+        expect(dock_youtube).to_be_hidden()
     if dock_is_bar:
         assert not {"sns_follow_prompt_view", "sns_follow_prompt_click"} & set(events(page))
+        # 固有の記録は初回だけなので、ポインター操作が届いたことは回数を数える共通の記録で確かめる。
+        guide_clicks = events(page).count("contact_guide_click")
         page.locator('[data-interest-link="dock_contact"]').click()
+        assert events(page).count("contact_guide_click") == guide_clicks + 1
         expect_once(page, "interest_click_dock_contact")
         assert event_parameters(page, "interest_click_dock_contact").get("link_destination") == "/contact/"
     else:
@@ -247,9 +282,11 @@ def check_links(page, url):
         dock_youtube.click()
         expect_once(page, "sns_follow_prompt_view")
         expect_once(page, "sns_follow_prompt_click")
+    if header_hidden:
+        expect_header_contact_unrecorded(page)
     page.locator('[data-analytics-choice="deny"]').click()
     before = events(page)
-    header.focus()
+    bar_contact.focus()
     page.keyboard.press("Enter")
     dock_youtube.evaluate("link => link.click()")
     page.wait_for_timeout(150)
@@ -290,6 +327,7 @@ def check_article(page, url, route):
 def check_dialogs(page, url):
     page.add_init_script("localStorage.setItem('analytics-consent', 'deny')")
     page.clock.install()
+    contact_key = bar_contact_key(page)
     for key, trigger_selector, dialog_id in (
         ("home_intro", ".photo-enlarge", "activity-photo-dialog"),
         ("home_services", "[data-open-guide]", "service-guide-dialog"),
@@ -297,7 +335,7 @@ def check_dialogs(page, url):
         page.goto(url + "/", wait_until="load")
         page.locator('[data-analytics]').evaluate("(settings) => { settings.open = true }")
         # 同意時は未表示にしておき、ダイアログで覆われてから画面内に戻す。
-        barred = page.locator('[data-interest-link="header_contact"], [data-interest-link="footer_contact"]')
+        barred = page.locator(f'[data-interest-link="{contact_key}"], [data-interest-link="footer_contact"]')
         for link in barred.all():
             link.evaluate("(link) => { link.style.display = 'none' }")
         body_link = page.locator('[data-interest-link="home_reading"]')
@@ -314,18 +352,20 @@ def check_dialogs(page, url):
         assert dialog.evaluate("(dialog) => dialog.open")
         for link in barred.all():
             link.evaluate("(link) => link.removeAttribute('style')")
-        body_link.evaluate("(link) => { link.style.cssText = 'position:fixed;top:50vh;left:40px;z-index:1' }")
+        fix_link_in_view(body_link, "50vh")
         page.clock.fast_forward(21_000)
         page.wait_for_timeout(250)
         assert "interest_20s_" + key not in events(page)
-        for link_key in ("header_contact", "footer_contact", "home_reading"):
+        for link_key in (contact_key, "footer_contact", "home_reading"):
             assert "interest_view_" + link_key not in events(page)
 
         page.keyboard.press("Escape")
         assert not dialog.evaluate("(dialog) => dialog.open")
         trigger.evaluate("(trigger) => trigger.scrollIntoView({block:'center', behavior:'instant'})")
-        for link_key in ("header_contact", "home_reading"):
+        for link_key in (contact_key, "home_reading"):
             expect_once(page, "interest_view_" + link_key)
+        if contact_key != "header_contact":
+            expect_header_contact_unrecorded(page)
         assert "interest_view_footer_contact" not in events(page)
         page.wait_for_timeout(250)
         page.clock.fast_forward(10_000)
@@ -374,13 +414,14 @@ def check_form_journey(browser, url, width):
     context.add_init_script("localStorage.setItem('analytics-consent', 'allow')")
     try:
         page = context.new_page()
+        bar_contact = page.locator(f'[data-interest-link="{bar_contact_key(page)}"]')
         page.goto(url + "/", wait_until="load")
         home_form = page.locator('[data-interest-link="home_form"]')
         expect(home_form).to_be_in_viewport()
         home_form.click()
         expect_once(page, "consultation_form_click")
         page.goto(url + "/services/workflows/?test=private", wait_until="load")
-        page.locator('a[href="/contact/"]').first.click()
+        bar_contact.click()
         page.wait_for_url(url + "/contact/")
         assert page.evaluate("dataLayer.find(c => c[0] === 'config')[2].page_referrer") == url + "/services/workflows/"
         form = page.locator('[data-interest-link="contact_form_intro"]')
@@ -389,7 +430,7 @@ def check_form_journey(browser, url, width):
         expect_once(page, "consultation_form_click")
         assert event_parameters(page, "consultation_form_click").get("page_referrer") == url + "/services/workflows/"
         page.goto(url + LONG_PUBLIC_PATH, wait_until="load")
-        page.locator('a[href="/contact/"]').first.click()
+        bar_contact.click()
         page.wait_for_url(url + "/contact/")
         form.click()
         assert event_parameters(page, "consultation_form_click").get("page_referrer") == url + LONG_PUBLIC_PATH

@@ -1,44 +1,121 @@
 /* 本文の開閉項目は、見出しから最後の操作までを一つの範囲にする。目次は独自の固定配置。 */
 main {
   --link-row-gap: .5rem;
-  /* 章の境目、繰り返す行、展開中の範囲を同じ配色から作る。 */
-  --section-rule: 2px solid color-mix(in srgb, var(--accent) 24%, var(--border));
-  --row-rule: 1px solid color-mix(in srgb, var(--accent) 12%, var(--border));
+  /* 1つの話題は1つの面。白い地に、枠と影のある白い面を置く。見出しの行だけを淡い緑1色で塗り、本文は白のままにする。色を途中で変えない（グラデーションを使わない）。面の中の区切りは細い線だけにする。 */
+  --card-line: 1px solid color-mix(in srgb, var(--accent) 16%, var(--border));
+  --head-face: color-mix(in srgb, var(--wash-color) 44%, var(--surface));
+  --card-gap: clamp(.75rem, 1.6vw, 1.25rem);
+  --card-inline: clamp(1.25rem, 2.6vw, 2.25rem);
+  --card-radius: var(--radius-card);
+  --row-rule: 1px solid var(--border);
   --group-line: color-mix(in srgb, var(--accent) 68%, var(--border));
   --group-inset: clamp(.75rem, 2vw, 1.25rem);
-  --group-radius: .7rem;
+  --group-radius: var(--radius-group);
 }
 
-/* 本文は章ごとに区切り、章の見出しは続く段落に寄せる。 */
-main .content-column > section > :is(h2, h3):first-child + :where(p, ul, ol, dl) {
-  margin-top: 0;
+/* 一番外側の章だけを面にする。面の中の章は線で区切り、枠を重ねない。 */
+main section:where(:not(section section, .group-card section, .section-band section, .estimator #result section)),
+main :where(.group-card, .section-band, .content-column > .bottom-actions) {
+  position: relative;
+  isolation: isolate;
+  margin-block: 0 var(--card-gap);
+  padding-block: var(--space-section);
+  padding-inline: var(--card-inline);
+  background: var(--surface);
+  border: var(--card-line);
+  border-radius: var(--card-radius);
+  box-shadow: var(--shadow-rest);
 }
-main :where(.content-column, .contact-guide) > section > h2:first-child {
-  margin-bottom: clamp(.9rem, 1.6vw, 1.35rem);
+/* 最後の相談の面だけは濃い色にする。ボタンと同じ濃い緑を使う。 */
+main :is(.contact-panel, .section-band:has(.contact-panel)) { background: var(--deep); }
+main .section-band .contact-panel { background: none; }
+main :where(section section, .group-card section) {
+  padding-block: var(--space-group);
+  border-top: var(--row-rule);
+}
+/* 見出しの行を面の端まで届かせるために、見出しの手前にある余白の量を章ごとに持つ。 */
+main { --head-pull: var(--space-section); --head-radius: calc(var(--card-radius) - 1px); }
+main .group-card > section:not(:first-child) { --head-pull: var(--space-group); --head-radius: 0px; }
+main :where(.group-card > section:first-child) { padding-block-start: 0; border-top: 0; }
+main :where(.group-card > section:last-child) { padding-block-end: 0; }
+
+/* 左右2列の章も、ほかの面と同じ幅にそろえる。 */
+main .content-column > section.content-split { width: auto; }
+
+/* 章の見出しの位置と大きさは全ページ共通。章の先頭にh2を置くだけでそろう。文字は本文と同じ濃い色にし、緑の文字は押せるものに使う。
+   ロゴ・件数・写真の横の名前など、見出しに何かを添えるときは.group-headで包み、各ページでは見出しの色や余白を書かない。
+   濃い色の面（.contact-panel）は、面そのものが見出しの役目をするので対象にしない。 */
+main section:not(section section, .contact-panel) > h2:first-child,
+main section:not(section section, .contact-panel) > .group-head,
+main .group-card > .group-head {
+  max-width: none;
+  margin: calc(var(--head-pull) * -1) calc(var(--card-inline) * -1) clamp(.75rem, 1.4vw, 1.1rem);
+  padding: clamp(.8rem, 1.4vw, 1.1rem) var(--card-inline);
+  background: var(--head-face);
+  border-radius: var(--head-radius) var(--head-radius) 0 0;
+}
+main section:not(section section, .contact-panel) > h2:first-child,
+main .group-head h2 {
+  font-size: clamp(1.4rem, 1.1rem + 1.1vw, 1.95rem);
+  line-height: 1.4;
+}
+/* 1枚の面に章が続くときは、面の端まで届く細い線で区切り、見出しの行だけを淡い緑にする。 */
+main .group-card > section:not(:first-child):has(> h2:first-child, > .group-head) { border-top: 0; }
+main .group-card > section:not(:first-child) > :is(h2:first-child, .group-head) { border-top: var(--row-rule); }
+main .group-head h2 { margin: 0; max-width: none; }
+/* 添える文は本文と同じ行の長さに収める（上限はBase.astroの段落の決まり）。 */
+main .group-head p { margin: 0; font-size: var(--type-small); }
+/* 左右2列の章では、見出しを2列にまたがせる。行の間隔が見出しの下の余白を兼ねる。 */
+main section.content-split:not(section section):has(> .group-head) { row-gap: clamp(.75rem, 1.4vw, 1.1rem); }
+main section.content-split:not(section section) > .group-head { grid-column: 1 / -1; margin-block-end: 0; }
+
+/* 次に押してほしい相談の面は、濃いめの枠で見分ける。 */
+main :is(.group-card-action, .content-column > .bottom-actions) { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+
+/* 携帯でも囲いを残す。面を画面の端の手前（--card-edge）まで広げ、その分だけ内側の余白を減らして文字の幅を狭めない。 */
+@media (max-width: 719px) {
+  main {
+    --card-edge: .5rem;
+    --card-bleed: calc(var(--card-edge) - var(--frame-gutter));
+    --card-inline: calc(var(--frame-gutter) - var(--card-edge));
+    --card-radius: 1rem;
+  }
+  main :is(.content-column, .reading-directory) > :where(section, .group-card, .contact-guide, .bottom-actions) { margin-inline: var(--card-bleed); }
+}
+/* 色を利用者の設定に合わせる画面では、淡い色を使わず枠だけで区切る。 */
+@media (forced-colors: active) {
+  main { --head-face: Canvas; }
+}
+
+/* 章の見出しは続く段落に寄せる。 */
+main :is(.content-column, .group-card) > section > :is(h2, h3):first-child + :where(p, ul, ol, dl) {
+  margin-top: 0;
 }
 
 /* 同じ章の中に複数の話題が続く場合は、本文の間隔よりも小見出しの手前を広く取る。 */
-main .content-column > section > :where(p, a, ul, ol, dl) + h3 {
+main :is(.content-column, .group-card) > section > :where(p, a, ul, ol, dl) + h3 {
   margin-block-start: var(--space-group);
 }
-main .content-column > section > h3 + p {
+main :is(.content-column, .group-card) > section > h3 + p {
   margin-block-start: .4rem;
 }
 
 /* 行をまたいだリンクのタップ領域が上下で接しないようにする。 */
 main li > .text-link + .text-link { margin-block-start: var(--link-row-gap); }
 
-/* 本文末の案内は、主操作と補足リンクを折り返しても一緒に読める間隔にする。 */
-main .bottom-actions {
+/* 本文の途中でリンクを横に並べるときは.link-row。相談や申し込みへ進む案内は.bottom-actionsで、狭い画面ではボタンを全幅にする。
+   使う側には、上の余白や文字の大きさなど、その場所だけの違いを書く。 */
+main :is(.link-row, .bottom-actions) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: .5rem 1.5rem;
-  padding-block: .65rem;
+  gap: var(--link-row-gap) 1.5rem;
 }
+main .content-column > .bottom-actions { padding-block: var(--space-group); }
+main :is(.group-card, .group-card-action) > .bottom-actions { margin-block-start: 1rem; }
 main .bottom-actions > .action { margin-top: 0; max-width: 100%; }
 main .bottom-actions > .text-link { min-height: 44px; }
-main .bottom-actions > a { text-wrap: pretty; }
+main .bottom-actions > a { text-wrap: var(--tidy-wrap); }
 @media (max-width: 600px) {
   main .bottom-actions { flex-direction: column; align-items: flex-start; gap: .2rem; }
   main .bottom-actions > .action { width: 100%; }
@@ -63,9 +140,16 @@ main details[open]:where(:not(.page-outline details)) > summary {
   color: var(--accent);
 }
 
-/* 長い回答でも先頭と末尾を見分けられるよう、開いた部分の上下に間を取る。 */
-main details[open]:is(.question, .faq-fold) > summary {
-  background: var(--surface-alt);
+/* 条件や出典など、本文の途中で補足を開く見出し。残りの項目を続けて見せるときはMoreFoldを使う。 */
+main :is(.text-fold, .price-conditions, .related-sources) > summary {
+  padding-block: .55rem;
+  color: var(--accent);
+  font-weight: 650;
+}
+
+/* 長い回答でも先頭を見分けられるよう、開いた質問の見出しも淡い緑にする。 */
+main details[open].question > summary {
+  background: var(--head-face);
   border-radius: calc(var(--group-radius) - 1px) calc(var(--group-radius) - 1px) 0 0;
 }
 
@@ -75,6 +159,14 @@ main details[open] :is(details.price-conditions, details.related-sources) {
   margin-block-start: .75rem;
   border-color: var(--border);
 }
+/* 面がまるごと開閉する分野では、押す見出しを面の端まで広げる。色はほかの面の見出しと同じにする。 */
+main section > .faq-fold { margin-inline: calc(var(--card-inline) * -1); }
+main section > details.faq-fold[open] { border: 0; background: none; }
+main section > details.faq-fold > summary {
+  padding-inline: var(--card-inline);
+  background: var(--head-face);
+  border-radius: var(--head-radius);
+}
 main details[open].faq-fold {
   border-color: var(--border);
   padding-bottom: var(--space-group);
@@ -82,7 +174,7 @@ main details[open].faq-fold {
 main details[open].faq-fold > :not(summary) {
   margin-inline: clamp(.45rem, 1.8vw, 1.25rem);
 }
-main details[open].faq-fold > summary {
+main .faq-matches > details[open].faq-fold > summary {
   padding-inline: var(--group-inset);
 }
 

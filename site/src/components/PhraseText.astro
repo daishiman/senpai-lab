@@ -1,12 +1,19 @@
 ---
+import { phraseMotions, type PhraseKind } from '../data/emphasis-motion'
 import { phraseSegments, sentenceSegments } from '../lib/phrase-text'
 
-interface Props { text: string; sentenceBreaks?: boolean }
-const { text, sentenceBreaks = false } = Astro.props
+interface Props {
+  text: string
+  sentenceBreaks?: boolean
+  /** 要点の一文に動きを付ける。種類と使ってよい場所は data/emphasis-motion.ts。 */
+  emphasis?: PhraseKind
+}
+const { text, sentenceBreaks = false, emphasis } = Astro.props
 const sentences = sentenceSegments(text).map(phraseSegments)
+const keyPhrase = emphasis && (phraseMotions[emphasis].entry ? 'entry' : 'scroll')
 ---
 
-<span class:list={['phrase-text', { 'sentence-breaks': sentenceBreaks }]}>{sentences.map((segments, index) => <>{index > 0 && <wbr />}<span class="sentence">{segments.map((phrase, phraseIndex) => <>{phraseIndex > 0 && <wbr />}{phrase}</>)}</span></>)}</span>
+<span class:list={['phrase-text', { 'sentence-breaks': sentenceBreaks }]} data-key-phrase={keyPhrase}>{sentences.map((segments, index) => <>{index > 0 && <wbr />}<span class="sentence">{segments.map((phrase, phraseIndex) => <>{phraseIndex > 0 && <wbr />}{phrase}</>)}</span></>)}</span>
 
 <style>
   .phrase-text { word-break: keep-all; overflow-wrap: anywhere; }

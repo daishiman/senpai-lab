@@ -57,10 +57,10 @@ import PhraseText from './PhraseText.astro'
   .guide-body { padding: clamp(1rem, 4vw, 2rem); }
   header { display: flex; justify-content: space-between; align-items: flex-start; gap: .5rem; margin-bottom: .8rem; }
   header h2 { font-size: var(--type-panel-title); margin: .35rem 0; }
-  header button { min-height: 44px; padding: .35rem .65rem; font: inherit; font-size: .85rem; color: var(--accent); background: var(--surface-alt); border: 0; border-radius: .45rem; white-space: nowrap; cursor: pointer; }
+  header button { min-height: 44px; padding: .35rem .65rem; font: inherit; font-size: .85rem; color: var(--accent); background: var(--surface-alt); border: 0; border-radius: var(--radius-control); white-space: nowrap; cursor: pointer; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .55rem; }
   li { margin: 0; }
-  li a { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .75rem; padding: .76rem .85rem; border: 1px solid var(--border); border-radius: .7rem; color: var(--text); text-decoration: none; transition: background-color var(--motion-quick); }
+  li a { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .75rem; padding: .76rem .85rem; border: 1px solid var(--border); border-radius: var(--radius-group); color: var(--text); text-decoration: none; }
   li a:hover { background: var(--surface-alt); }
   li a:hover strong { text-decoration: underline; }
   li a strong { line-height: 1.55; word-break: auto-phrase; }
@@ -68,7 +68,7 @@ import PhraseText from './PhraseText.astro'
   .guide-arrow { grid-area: 1 / 2 / 3; align-self: center; }
   .guide-contact { margin-top: .55rem; font-size: .9rem; }
   @media (max-width: 600px) {
-    .service-guide { --closed-panel-transform: translateY(1.5rem); inset: auto 0 0; width: 100%; max-width: none; max-height: min(85dvh, 32rem); margin: 0; border-radius: 1rem 1rem 0 0; }
+    .service-guide { --closed-panel-transform: translateY(1.5rem); inset: auto 0 0; width: 100%; max-width: none; max-height: min(85dvh, 32rem); margin: 0; border-radius: var(--radius-card) var(--radius-card) 0 0; }
     .guide-body { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
   }
 </style>

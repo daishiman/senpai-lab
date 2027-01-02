@@ -760,7 +760,7 @@ class InterruptedPublicationTest(unittest.TestCase):
         # 照合に使う場所の目印は、公開する記事のテンプレートにもある。
         site = Path(__file__).resolve().parents[2] / 'site/src'
         template = (site / 'pages/articles/[slug].astro').read_text(encoding='utf-8')
-        for mark in ('<h1><PhraseText text={mainTitle} />', '<p class="reading-lede"><PhraseText text={article.description} /></p>', '</span><PhraseText text={article.coreMessage} /></p>',
+        for mark in ('<h1><PhraseText text={mainTitle} />', '<p class="reading-lede"><PhraseText text={article.description} /></p>', '</span><PhraseText text={article.coreMessage} emphasis="core" /></p>',
                      '<p class="reading-core"><span>', 'data-interest-section={`article_part_${index + 1}`}>\n          <h2 id={`article-section-${index + 1}`}><PhraseText text={section.title} /></h2>\n          {section.paragraphs.map(paragraph => <p><ArticleParagraph text={paragraph}'):
             self.assertIn(mark, template)
         self.assertIn("<span class:list={['phrase-text'", (site / 'components/PhraseText.astro').read_text(encoding='utf-8'))

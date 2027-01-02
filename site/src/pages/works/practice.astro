@@ -1,10 +1,13 @@
 ---
 import SiteLink from '../../components/SiteLink.astro'
+import ConsultationActions from '../../components/ConsultationActions.astro'
 import PageFaq from '../../components/PageFaq.astro'
 import ActivityRecord from '../../components/ActivityRecord.astro'
+import MoreFold from '../../components/MoreFold.astro'
 import PageIntro from '../../components/PageIntro.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
+import { firstViewLimits, splitFirst } from '../../data/first-view'
 import { practiceCapabilities, practiceTitle, workById, workPath, works } from '../../data/works'
 import Base from '../../layouts/Base.astro'
 
@@ -14,68 +17,81 @@ const practice = works.filter(work => work.group === 'practice')
 const companyCases = practice.filter(work => work.practiceKind === 'company')
 const communityCases = practice.filter(work => work.practiceKind === 'community')
 const ownCases = practice.filter(work => work.practiceKind === 'own')
+const [firstCompanyCases, moreCompanyCases] = splitFirst(companyCases, firstViewLimits.items)
+const highlightedCase = firstCompanyCases.find(work => work.details?.outcome)
+const [firstOwnCases, moreOwnCases] = splitFirst(ownCases, firstViewLimits.items)
+const capabilityGroups = splitFirst(practiceCapabilities, firstViewLimits.pairs)
 const toOutline = (items: typeof practice) => items.map(work => ({ href: `#${work.id}`, label: work.title }))
 const outline = [
-  { href: '#company-cases', label: '企業への支援・研修実績', children: toOutline(companyCases) },
-  { href: '#community-cases', label: '地域での勉強会・活動', children: toOutline(communityCases) },
+  { href: '#company-cases', label: '企業への支援・研修実績', children: toOutline(companyCases), unit: '件' },
+  { href: '#community-cases', label: '明石でのAI勉強会と地域活動', children: toOutline(communityCases), unit: '件' },
   { href: '#own-tools', label: '自社で開発・活用している仕組み' },
-  { href: '#own-cases', label: '自社の実践・公開検証', children: toOutline(ownCases) },
+  { href: '#own-cases', label: '自社の実践・公開検証', children: toOutline(ownCases), unit: '件' },
 ]
 ---
 
 <Base {title} searchTitle="AI導入支援・研修実績・実践活動｜明石・兵庫" {description} layout="wide">
   <OutlineLayout links={outline} wide>
     <PageIntro slot="intro" {title} {description} textMotion="arrive" compact>
-      <nav class="practice-index" aria-label="実績を種類から探す">
-        <SiteLink href="#company-cases">企業への支援・研修実績（{companyCases.length}件） ↓</SiteLink>
-        <SiteLink href="#community-cases">地域活動（{communityCases.length}件） ↓</SiteLink>
-        <SiteLink href="#own-cases">自社の実践・公開検証（{ownCases.length}件） ↓</SiteLink>
-        <SiteLink href="#own-tools">自社で活用している仕組み ↓</SiteLink>
+      <nav class="link-row practice-index"aria-label="実績を種類から探す">
+        <SiteLink class="text-link" href="#company-cases">企業への支援・研修実績（{companyCases.length}件） <span aria-hidden="true">↓</span></SiteLink>
+        <SiteLink class="text-link" href="#community-cases">地域活動（{communityCases.length}件） <span aria-hidden="true">↓</span></SiteLink>
+        <SiteLink class="text-link" href="#own-tools">自社で活用している仕組み <span aria-hidden="true">↓</span></SiteLink>
+        <SiteLink class="text-link" href="#own-cases">自社の実践・公開検証（{ownCases.length}件） <span aria-hidden="true">↓</span></SiteLink>
       </nav>
     </PageIntro>
     <div class="content-column">
       <section id="company-cases" class="practice-category" aria-labelledby="company-cases-title">
         <h2 id="company-cases-title">企業への支援・研修実績</h2>
-        {companyCases.map(work => <ActivityRecord {work} heading="h3" />)}
+        {firstCompanyCases.map(work => <ActivityRecord {work} heading="h3" highlight={work === highlightedCase} />)}
+        {moreCompanyCases.length > 0 && <MoreFold label={`ほかの支援・研修実績も見る（${moreCompanyCases.length}件）`}>
+          {moreCompanyCases.map(work => <ActivityRecord {work} heading="h3" />)}
+        </MoreFold>}
       </section>
       <section id="community-cases" class="practice-category" aria-labelledby="community-cases-title">
-        <h2 id="community-cases-title">地域での勉強会・活動</h2>
+        <h2 id="community-cases-title">明石でのAI勉強会と地域活動</h2>
         {communityCases.map(work => <ActivityRecord {work} heading="h3" />)}
+        <SiteLink class="text-link" href="/works/akashi-ai-lab/#next-lab-title">これから参加できる明石AIラボの勉強会を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </section>
       <section id="own-tools" aria-labelledby="own-tools-title">
         <h2 id="own-tools-title">自社で開発・活用している仕組み</h2>
         <p><PhraseText text="自身の仕事で必要になったツールやAIを使った仕組みを、実際に開発・試作・活用しています。" /></p>
         <p><PhraseText text="企業のご相談では、見直したい業務や既存のツールに応じて、必要な方法や開発の範囲を一緒に考えます。" /></p>
-        <div class="practice-capabilities">
-          {practiceCapabilities.map(capability => <section id={capability.id} aria-labelledby={`${capability.id}-title`}>
-            <h3 id={`${capability.id}-title`}><PhraseText text={capability.title} /></h3>
-            <ul>
-              {capability.examples.map(example => <li><PhraseText text={example} /></li>)}
-            </ul>
-            <p class="practice-consultation"><strong>ご相談例</strong> <PhraseText text={capability.consultation} /></p>
-            {capability.related.map(workById).map(work => <p class="related-practice"><SiteLink class="text-link" href={workPath(work)}><PhraseText text={work.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>)}
-          </section>)}
-        </div>
+        {capabilityGroups.map((capabilities, group) => {
+          const list = <div class="practice-capabilities">
+            {capabilities.map(capability => <section id={capability.id} aria-labelledby={`${capability.id}-title`}>
+              <h3 id={`${capability.id}-title`}><PhraseText text={capability.title} /></h3>
+              <ul>
+                {capability.examples.map(example => <li><PhraseText text={example} /></li>)}
+              </ul>
+              <p class="practice-consultation"><strong>ご相談例</strong> <PhraseText text={capability.consultation} /></p>
+              {capability.related.map(workById).map(work => <p class="related-practice"><SiteLink class="text-link" href={workPath(work)}><PhraseText text={work.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>)}
+            </section>)}
+          </div>
+          return group === 0 ? list : capabilities.length > 0 && <MoreFold label={`ほかの仕組みも見る（${capabilities.length}件）`}>{list}</MoreFold>
+        })}
         <SiteLink class="text-link" href="/services/workflows/">AI業務自動化・アプリ開発の相談を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </section>
       <section id="own-cases" class="practice-category" aria-labelledby="own-cases-title">
         <h2 id="own-cases-title">自社の実践・公開検証</h2>
-        {ownCases.map(work => <ActivityRecord {work} heading="h3" />)}
+        {firstOwnCases.map(work => <ActivityRecord {work} heading="h3" />)}
+        {moreOwnCases.length > 0 && <MoreFold label={`ほかの自社の実践も見る（${moreOwnCases.length}件）`}>
+          {moreOwnCases.map(work => <ActivityRecord {work} heading="h3" />)}
+        </MoreFold>}
       </section>
 
       <PageFaq />
-      <div class="bottom-actions">
-        <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+      <ConsultationActions>
         <SiteLink class="text-link" href="/works/">活動の概要に戻る</SiteLink>
-      </div>
+      </ConsultationActions>
     </div>
   </OutlineLayout>
 </Base>
 
 <style>
-  .practice-index { display: flex; flex-wrap: wrap; gap: 0 1.1rem; margin-top: .6rem; }
-  .practice-index a { display: inline-flex; align-items: center; min-height: 44px; font-size: var(--type-small); font-weight: 600; }
+  .practice-index { margin-top: .6rem; }
   .practice-category :global(.activity-record) { padding-block: var(--space-group); }
+  .practice-category > :global(.activity-record:first-of-type) { border-top: 0; }
   .practice-category :global(.activity-record h3.record-title) { font-size: var(--type-h3); }
   .practice-capabilities { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem clamp(1rem, 2vw, 1.8rem); margin-block: 1rem; }
   .practice-capabilities section { min-width: 0; border-block-start: 1px solid var(--border); padding-block-start: .8rem; }
