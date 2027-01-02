@@ -680,6 +680,7 @@ class WeeklyScheduledTest(unittest.TestCase):
             run.assert_not_called()
 
     def test_one_failed_reading_does_not_stop_the_later_ones(self):
+        import search_cycle
         base = Path(self.temp.name)
         history = base / 'knowledge/local/releases'; history.mkdir(parents=True)
         broken, failing, later = (history / f'2026-12-{day}.json' for day in (18, 21, 24))
@@ -696,6 +697,7 @@ class WeeklyScheduledTest(unittest.TestCase):
         with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'PRIVATE', base / 'private'), patch.object(weekly, 'recover_branch'), \
              patch.object(weekly, 'synchronize'), patch.object(weekly, 'prepare_pages'), patch.object(weekly, 'datetime', wraps=datetime) as current, \
              patch.object(weekly, 'merge_article_pr', side_effect=merge), patch.object(weekly.subprocess, 'run') as run, \
+             patch.object(search_cycle, 'sync_dashboard', return_value=({}, False)), \
              patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]), redirect_stderr(StringIO()) as output:
             current.now.return_value = datetime(2026, 12, 27, 8, tzinfo=weekly.JST)
             for count in range(1, weekly.CHECK_LIMIT + 1):

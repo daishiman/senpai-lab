@@ -153,6 +153,20 @@ class CheckReportTest(unittest.TestCase):
             self.assertIn(name, check['detail'])
         self.assertIn('2件すべて実在', cr.check(self.root, self.report())['checks'][2]['detail'])
 
+    def test_sources_in_linked_records_are_accepted_but_not_outside(self):
+        shared = TemporaryDirectory()
+        self.addCleanup(shared.cleanup)
+        place = Path(shared.name).resolve()
+        (place / 'outside.json').write_text('{}', encoding='utf-8')
+        local = self.root / 'knowledge/local'
+        local.rename(place / 'local')
+        local.symlink_to(place / 'local')
+        self.assertIn('2件すべて実在', cr.check(self.root, self.report())['checks'][2]['detail'])
+        for name in ('knowledge/local/none.json', 'knowledge/local/../outside.json', str(place / 'outside.json')):
+            observed = [{'metric': 'm', 'value': 'v', 'period': 'p', 'source': name}]
+            check = cr.check(self.root, self.report(observed=observed))['checks'][2]
+            self.assertEqual((check['status'], repr(name) in check['detail']), ('fail', True), name)
+
     def test_main_prints_json_and_exit_code(self):
         path = self.root / 'report.json'
         path.write_text(json.dumps(self.report(), ensure_ascii=False), encoding='utf-8')

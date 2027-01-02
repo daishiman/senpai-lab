@@ -19,7 +19,7 @@
 - REP-shape: 入れ子の項目までスキーマどおり（型・必須・余計な項目・列挙値・件数）。commands は定期ジョブの処理を含まない
 - REP-actions: next_actions が最新の insights の recommendations を上位から順に写し、id・title・priority・evidence・metric が
   一語一句同じで、owner が automation から決まる担当（auto は定期ジョブ、semi と manual は利用者）で、source がそのファイルを指す
-- REP-sources: observed・ai_views・next_actions の source がリポジトリ内に実在する
+- REP-sources: observed・ai_views・next_actions の source がリポジトリ内（リンク先の記録を含む）に実在する
 """
 
 import argparse
@@ -129,9 +129,11 @@ def check_actions(root, report):
 def check_sources(root, report):
     cited = [item.get('source') for key in ('observed', 'ai_views', 'next_actions') for item in items(report, key)]
     missing = []
+    # knowledge/local は共有の置き場へのリンクのことがある。その実体の中も、リポジトリの記録として認める。
+    allowed = (root, (root / 'knowledge/local').resolve())
     for name in cited:
         path = (root / name).resolve() if isinstance(name, str) and name else None
-        if path is None or not path.is_relative_to(root) or not path.exists():
+        if path is None or not any(path.is_relative_to(place) for place in allowed) or not path.exists():
             missing.append(repr(name))
     return result('REP-sources', 'fail' if missing else 'pass',
                   f"実在しない source: {', '.join(missing)}" if missing else f'{len(cited)}件すべて実在')
