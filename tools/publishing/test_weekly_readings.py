@@ -29,6 +29,62 @@ class WeeklyReadingTest(unittest.TestCase):
         self.assertEqual(record['slug'], 'weekly-workflows-2026-12-21')
         self.assertEqual(record['sections'][0]['sourceIds'], [record['sources'][0]['id']])
 
+    def test_article_can_use_text_short_paragraphs_a_comparison_or_a_sequence(self):
+        section = self.draft['sections'][0]
+        section['paragraph'] = section['paragraph'].replace('。その上', '。\n\nその上')
+        items = [{'label': '作業を聞く', 'text': '作業の流れを確認します。'},
+                 {'label': '成果を決める', 'text': '完成条件を確認します。'}]
+        section['visual'] = None
+        self.assertEqual(weekly.validate(self.draft, weekly.DRAFT_SCHEMA), [])
+        plain = self.validate()['sections'][0]
+        self.assertEqual(plain['paragraphs'], section['paragraph'].split('\n\n'))
+        self.assertEqual(len(plain['paragraphs']), 2)
+        self.assertFalse({'flow', 'table'} & plain.keys())
+        section['visual'] = {'kind': 'table', 'caption': '作業と確認事項', 'headers': ['作業', '確認すること'], 'items': items}
+        self.assertFalse(weekly.validate(self.draft, weekly.DRAFT_SCHEMA))
+        table = self.validate()['sections'][0]
+        self.assertEqual(table['table']['rows'], [[row['label'], row['text']] for row in items])
+        self.assertIn('成果を決める｜完成条件を確認します。', weekly.section_text(table))
+        section['visual'] = {'kind': 'flow', 'caption': '', 'headers': [], 'items': items}
+        self.assertFalse(weekly.validate(self.draft, weekly.DRAFT_SCHEMA))
+        flow = self.validate()['sections'][0]
+        self.assertEqual(flow['flow'], [{'title': row['label'], 'description': row['text']} for row in items])
+        self.assertIn('2. 成果を決める', weekly.section_text(flow))
+        self.assertNotIn('table', flow)
+
+    def test_invalid_or_unpublishable_visual_is_not_passed_to_the_site(self):
+        rows = [{'label': '書く', 'text': '仕事を書き出す'}, {'label': '確認する', 'text': '漏れを調べる'}]
+        base = {'kind': 'table', 'caption': '業務ごとの確認事項', 'headers': ['業務', '確認項目'], 'items': rows}
+        for change in ({'kind': 'image'}, {'kind': 'flow'}, {'caption': ' '}, {'headers': ['作業']},
+                       {'headers': ['仕事', '仕 事']}, {'items': rows[:1]}, {'items': rows * 3},
+                       {'items': rows[:1] * 2}, {'caption': '**作業**'}, {'caption': '\u200b'}, {'items': [*rows, {}]}, {'items': '手順'},
+                       {'caption': '月商1000万円を目指す'}, {'caption': '<script>資料</script>'},
+                       {'items': [rows[0], {'label': '確認する', 'text': 'https://example.com/'}]}):
+            self.draft['sections'][0]['visual'] = {**base, **change}
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.validate()
+        self.draft['sections'][0].update(visual=base, evidence=[])
+        with self.assertRaisesRegex(ValueError, '根拠'):
+            self.validate()
+
+    def test_new_editorial_decisions_are_mandatory_in_the_review(self):
+        rules = weekly.editorial_feedback.load_rules(weekly.ROOT, 'article')
+        fields = weekly.editorial_feedback.review_schema(weekly.REVIEW_SCHEMA, rules)['properties']['feedback_checks']
+        for name in ('article-reader-decision', 'article-reader-structure', 'article-visual-choice'):
+            self.assertIn(name, fields['required'])
+        self.assertIn('reason', weekly.DRAFT_INSTRUCTION)
+        self.assertIn('visual', weekly.DRAFT_INSTRUCTION)
+        settings = weekly.public_context()
+        self.assertIn('発信を読みものに編集する', settings['editorial_guide'])
+        self.assertEqual(rules, settings['feedback_rules'])
+
+    def test_blank_decision_explanation_stops_publication_and_skip(self):
+        for decision in ('publish', 'skip'):
+            for value in ('', None, '　\n'):
+                self.draft.update(decision=decision, reason=value)
+                with self.subTest(decision=decision, value=value), self.assertRaisesRegex(ValueError, '理由'):
+                    self.validate()
+
     def test_direct_article_source_is_already_used(self):
         self.context['articles'] += "\n sources: [{id: 'direct', url: 'https://note.com/ishida_man/n/n6ae300a02a73'}]"
         self.assertIn('note:/ishida_man/n/n6ae300a02a73', weekly.used_keys(self.context))
@@ -45,8 +101,10 @@ class WeeklyReadingTest(unittest.TestCase):
             response.read.return_value = (f'<link rel="canonical" href="{url}"><h1>既存の記事</h1>'
                                           '<nav>本文外</nav><section data-interest-section="article_part_1">'
                                           f'<p>{quote * 6}</p><ul class="reading-related"><li>関連リンク</li></ul>'
+                                          '<figure class="service-flow"><ol><li>前の質問に戻る</li></ol></figure>'
                                           '</section>').encode()
             source = weekly.read_published_article('existing')
+            self.assertIn('前の質問に戻る', source['text'])
             self.assertNotIn('本文外', source['text'])
             self.assertNotIn('関連リンク', source['text'])
             self.assertEqual(weekly.source_key(url), source['key'])
@@ -78,6 +136,9 @@ class WeeklyReadingTest(unittest.TestCase):
             self.assertEqual([urls[key] for key in part['sourceIds']], [self.source['url'] + f'&t={seconds}s', note['url']])
 
     def test_timestamp_and_three_reviewer_gate(self):
+        self.draft['sections'][0]['visual'] = {'kind': 'flow', 'caption': '', 'headers': [], 'items': [
+            {'label': '依頼する', 'text': '必要な成果物を確認します。'},
+            {'label': '照合する', 'text': '完成条件を確認します。'}]}
         self.source['text'] = '1:251 分 25 秒' + self.source['text']
         record = self.validate()
         self.assertTrue(record['sources'][0]['url'].endswith('&t=85s'))
@@ -90,6 +151,7 @@ class WeeklyReadingTest(unittest.TestCase):
                 corpus = json.loads((run / 'source-corpus.json').read_text())
                 self.assertEqual(corpus['claims'][0]['sourceId'], record['sections'][0]['sourceIds'][0])
                 self.assertEqual(corpus['claims'][0]['scope'], 'section')
+                self.assertIn('2. 照合する　完成条件を確認します。', corpus['claims'][0]['context'])
                 self.assertEqual(corpus['sources'][0]['text'], self.source['text'])
                 launch.assert_called_once()
                 wait.assert_called_once()
@@ -153,9 +215,20 @@ class WeeklyReadingTest(unittest.TestCase):
     def test_semantic_evaluation_requires_all_four_checks(self):
         checks = {name: True for name in weekly.CHECK_NAMES}
         rules = weekly.editorial_feedback.load_rules(weekly.ROOT, 'article')
-        feedback = {rule['id']: {'passed': True, 'evidence': '原文を確認した'} for rule in rules}
+        feedback = {rule['id']: {'passed': True, 'evidence': rule['id'] + 'の該当箇所を確認した'} for rule in rules}
         valid = {'passed': True, 'checks': checks, 'feedback_checks': feedback}
         self.assertTrue(weekly.review_passed(valid, rules))
+        for missing in ('article-reader-decision', 'article-reader-structure', 'article-visual-choice'):
+            old_rules = [rule for rule in rules if rule['id'] != missing]
+            incomplete = {key: value for key, value in feedback.items() if key != missing}
+            with self.subTest(missing=missing):
+                self.assertFalse(weekly.review_passed({**valid, 'feedback_checks': incomplete}, old_rules))
+        invisible = {**feedback, 'article-visual-choice': {'passed': True, 'evidence': '\u200b'}}
+        self.assertFalse(weekly.review_passed({**valid, 'feedback_checks': invisible}, rules))
+        repeated = {name: {'passed': True, 'evidence': '確認'} for name in feedback}
+        self.assertFalse(weekly.review_passed({**valid, 'feedback_checks': repeated}, rules))
+        copied = {**feedback, 'article-visual-choice': feedback['article-reader-structure']}
+        self.assertFalse(weekly.review_passed({**valid, 'feedback_checks': copied}, rules))
         self.assertFalse(weekly.review_passed({**valid, 'checks': {**checks, 'source_alignment': False}}, rules))
         self.assertFalse(weekly.review_passed({**valid, 'passed': 'true'}, rules))
         self.assertFalse(weekly.review_passed({**valid, 'checks': []}, rules))

@@ -320,9 +320,48 @@ def published_reading(row, origin):
     def shown(selected):
         return [normalize(node.content()) for node in nodes if selected(node)]
 
+    def visual_matches(part, node):
+        # 表や手順が抜けたり、順序や担当が入れ替わったりした版は公開完了にしない。
+        if table := part.get('table'):
+            tables = [child for child in node.children if getattr(child, 'tag', None) == 'table']
+            if len(tables) != 1:
+                return False
+            def children(parent, tags):
+                return [child for child in parent.children if getattr(child, 'tag', None) in tags]
+
+            # セルの全文が同じでも、列がずれていたら読者には違う組合せが伝わる。
+            groups = children(tables[0], {'caption', 'thead', 'tbody'})
+            if [item.tag for item in groups] != ['caption', 'thead', 'tbody']:
+                return False
+            caption, head, body = groups
+            if normalize(caption.content()) != normalize(table['caption']):
+                return False
+
+            def rows(group):
+                return [[(cell.tag, normalize(cell.content())) for cell in children(row, {'th', 'td'})]
+                        for row in children(group, {'tr'})]
+
+            if rows(head) != [[('th', normalize(name)) for name in table['headers']]]:
+                return False
+            if rows(body) != [[('th', normalize(label)), ('td', normalize(text))] for label, text in table['rows']]:
+                return False
+        if flow := part.get('flow'):
+            diagrams = [child for child in node.children if getattr(child, 'tag', None) == 'figure' and 'service-flow' in child.classes]
+            if len(diagrams) != 1:
+                return False
+            steps = [step for step in diagrams[0].nodes() if step.tag == 'li']
+            if len(steps) != len(flow):
+                return False
+            for step, expected in zip(steps, flow):
+                fields = [(item.tag, normalize(item.content())) for item in step.nodes() if item.tag in ('h3', 'p')]
+                if fields != [('h3', normalize(expected['title'])), ('p', normalize(expected['description']))]:
+                    return False
+        return True
+
     def matches(part, node):
         titles, texts = ([child for child in node.children if getattr(child, 'tag', None) == tag] for tag in ('h2', 'p'))
         return ([normalize(child.content()) for child in titles] == [normalize(part['title'])]
+                and visual_matches(part, node)
                 and [normalize(prose(child)) for child in texts] == [normalize(re.sub(r'\[\[source:[a-zA-Z0-9_-]+\]\]', '', text)) for text in part['paragraphs']])
     sections = iter([node for node in nodes if node.tag == 'section' and node.attrs.get('data-interest-section', '').startswith('article_part_')])
     if not all(any(matches(part, node) for node in sections) for part in row['sections']):

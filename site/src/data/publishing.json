@@ -5,6 +5,26 @@
   },
   "youtube": [
     {
+      "title": "年末に失速した僕が、元日から毎日取り組む4つのこと",
+      "publishedAt": "2027-01-01T09:05:16+00:00",
+      "url": "https://www.youtube.com/watch?v=TgROCTdlWtE"
+    },
+    {
+      "title": "来年の売上目標、逆算したら「いけそう」と思えた理由",
+      "publishedAt": "2026-12-31T09:05:13+00:00",
+      "url": "https://www.youtube.com/watch?v=pN42770bNt8"
+    },
+    {
+      "title": "YouTubeとstand.fm、毎日どう続ける？",
+      "publishedAt": "2026-12-30T09:05:38+00:00",
+      "url": "https://www.youtube.com/watch?v=4gT8UCT6tXQ"
+    },
+    {
+      "title": "AI勉強会を毎月続けた1年の気づきと、来年の挑戦",
+      "publishedAt": "2026-12-29T09:05:38+00:00",
+      "url": "https://www.youtube.com/watch?v=colbOW3lA64"
+    },
+    {
       "title": "AI時代でも、あえて「直接会う」を大事にする理由",
       "publishedAt": "2026-12-28T09:05:20+00:00",
       "url": "https://www.youtube.com/watch?v=0QNaguezqHQ"
@@ -33,29 +53,33 @@
       "title": "AIを入れたのに仕事が減らないのはなぜ？",
       "publishedAt": "2026-12-23T09:05:12+00:00",
       "url": "https://www.youtube.com/watch?v=LM_Sg3509NM"
-    },
-    {
-      "title": "AIの仕組みはすぐ作れるのに、なぜ3ヶ月？",
-      "publishedAt": "2026-12-22T09:06:11+00:00",
-      "url": "https://www.youtube.com/watch?v=NMPWoNndzPw"
-    },
-    {
-      "title": "Geminiの成功例をChatGPTで再現するには",
-      "publishedAt": "2026-12-21T09:05:38+00:00",
-      "url": "https://www.youtube.com/watch?v=YA_m3te33ow"
-    },
-    {
-      "title": "学生がAIを勉強に使うのはあり？なし？",
-      "publishedAt": "2026-12-20T09:05:38+00:00",
-      "url": "https://www.youtube.com/watch?v=NVvuYmSz5qY"
-    },
-    {
-      "title": "AIで仕事の仕組みを作るのが簡単じゃない理由",
-      "publishedAt": "2026-12-19T09:05:33+00:00",
-      "url": "https://www.youtube.com/watch?v=zaVJ0dz01a0"
     }
   ],
   "note": [
+    {
+      "title": "こんなの到底無理だと思っていた来年の目標が、いけそうに思えてきた理由",
+      "publishedAt": "2026-12-31T22:47:23+00:00",
+      "url": "https://note.com/ishida_man/n/n6e09dcbb3ba2",
+      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/358894828/rectangle_large_type_2_574c9443af0ebb2b41d9749d6ac6ae79.png?width=800"
+    },
+    {
+      "title": "新しく始めたことが、どこかでめんどくさくなって続かない。増やすより「ついで」に乗せる",
+      "publishedAt": "2026-12-31T02:00:45+00:00",
+      "url": "https://note.com/ishida_man/n/neca3cb4b0c43",
+      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/358892625/rectangle_large_type_2_5e8bbd0d3909645a3db636dd31612bc4.png?width=800"
+    },
+    {
+      "title": "集客をしないといけないのに、最初は全然人が来なかった。1年続けて、今は5人から10人ぐらい",
+      "publishedAt": "2026-12-30T04:16:24+00:00",
+      "url": "https://note.com/ishida_man/n/n21bd1cbd7192",
+      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/357589668/rectangle_large_type_2_cd691b311516e86e1c1f14a5920aae76.png?width=800"
+    },
+    {
+      "title": "1時間のオンライン打ち合わせが「じゃあまた次回で」で終わる。直接お会いする理由",
+      "publishedAt": "2026-12-29T00:47:17+00:00",
+      "url": "https://note.com/ishida_man/n/n615123f5b31b",
+      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/356948762/rectangle_large_type_2_1bf7121c2f65f9cb24edf663f52cd823.png?width=800"
+    },
     {
       "title": "情報漏洩がちょっと不安で、仕事でAIをなかなか使えない。100%は防げないから決める線引き",
       "publishedAt": "2026-12-27T22:37:23+00:00",
@@ -91,30 +115,6 @@
       "publishedAt": "2026-12-22T22:14:24+00:00",
       "url": "https://note.com/ishida_man/n/nc8251a46a263",
       "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/354082295/rectangle_large_type_2_3e7b01c7a880eb2dbf092f2c2d994f87.png?width=800"
-    },
-    {
-      "title": "AIに頼んでも、一発で求めていたものは、まず出ない。なぜ使えるまで最低3ヶ月かかるのか",
-      "publishedAt": "2026-12-21T23:51:53+00:00",
-      "url": "https://note.com/ishida_man/n/ncc6f82176bb8",
-      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/353008180/rectangle_large_type_2_82c68b6dcef57974886c49db33a5607f.png?width=800"
-    },
-    {
-      "title": "同じ指示を出しても、メインで使っているAIだけうまいこといかない。分析で差をなくすやり方",
-      "publishedAt": "2026-12-20T22:17:56+00:00",
-      "url": "https://note.com/ishida_man/n/n03c0a28d2825",
-      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/353006947/rectangle_large_type_2_20e8c174210e1d5b1fa903829d991a6f.png?width=800"
-    },
-    {
-      "title": "SNSを見ていると、何でもAI化したら自動でできそうに見える。1ヶ月では簡単に作れない理由",
-      "publishedAt": "2026-12-18T23:01:18+00:00",
-      "url": "https://note.com/ishida_man/n/n8bfcf248233d",
-      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/351913379/rectangle_large_type_2_0255f29fd0be0ac510f4a5c37498b2bc.png?width=800"
-    },
-    {
-      "title": "AIに任せているうちに、考えることが明らかに減った。考える力を伸ばすためにしている工夫",
-      "publishedAt": "2026-12-17T20:18:49+00:00",
-      "url": "https://note.com/ishida_man/n/nbd53a7db5e4a",
-      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/351200136/rectangle_large_type_2_6a730d2c2bfa1d0bc81e469bcd72144e.png?width=800"
     }
   ]
 }
