@@ -51,7 +51,8 @@ test('公開フォームの質問IDに対応し、複数選択と未回答を保
   assert.equal(spec('message').required, false);
   assert.equal(spec('recognition_paths').options.length, 17);
   assert.deepEqual(spec('recognition_paths').options, ['Google検索','Google AI検索','ChatGPT検索','ChatGPT','Claude','Gemini','Grok','Bing検索','Microsoft Copilot','Yahoo!検索','その他のWeb検索','その他の生成AI','SNS','知人・取引先からの紹介','イベント・勉強会','その他','覚えていない・不明']);
-  assert.equal(spec('recognition_paths').required, false);
+  assert.equal(spec('recognition_paths').required, true);
+  assert.equal(spec('tasks').required, true);
   assert.equal(spec('recognition_paths').type, 'CHECKBOX');
   assert.equal(spec('recognition_paths').other, false);
   assert.equal(spec('recognition_paths').verifiedId, 1479018867);

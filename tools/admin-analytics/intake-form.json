@@ -18,7 +18,7 @@
       "items": [
         {"key":"services","previousTitles":["相談したいサービス・プラン（複数選択可）"],"verifiedId":676977975,"title":"相談したい支援（複数選択可）","type":"CHECKBOX","required":true,"options":["AIで繰り返す仕事を自動化し、連絡や次の作業までつなげたい","自社の仕事にAIを取り入れ、業務を見直したい","AIの使い方を学びたい・社員向け研修をお願いしたい","何を依頼できるか一緒に相談したい"],"other":true},
         {"key":"intent","previousTitles":["相談したいこと（複数選択可）"],"verifiedId":1772435024,"title":"知りたいこと・確認したいこと（複数選択可）","type":"CHECKBOX","required":true,"options":["どんなことを依頼できるか知りたい","料金・契約期間・続けて相談できるか知りたい","どのAIを選び、どう使い始めるか相談したい","毎回の作業を楽にしたい・同じ手順で進めたい","新しい仕事の方法やアプリを作りたい","社員へのAIの教え方や質問対応を相談したい","今使っている仕組みをより使いやすくしたい","まず話を聞いてみたい"],"other":true},
-        {"key":"tasks","verifiedId":2117293512,"title":"対象の業務・実現したいこと（複数選択可）","type":"CHECKBOX","required":false,"options":["事務・書類づくり・日報・議事録","データ入力・転記・集計","調べもの・情報整理・分析","毎日・毎週繰り返す作業の自動化","営業事務・お客様対応","採用・社員育成","仕事の手順づくり・引き継ぎ","アプリや今使っているシステムをつなぐ","まだ決まっていない"],"other":true},
+        {"key":"tasks","verifiedId":2117293512,"title":"対象の業務・実現したいこと（複数選択可）","type":"CHECKBOX","required":true,"options":["事務・書類づくり・日報・議事録","データ入力・転記・集計","調べもの・情報整理・分析","毎日・毎週繰り返す作業の自動化","営業事務・お客様対応","採用・社員育成","仕事の手順づくり・引き継ぎ","アプリや今使っているシステムをつなぐ","まだ決まっていない"],"other":true},
         {"key":"message","previousTitles":["相談したいこと"],"verifiedId":1360116114,"title":"具体的に相談したいこと（任意）","type":"PARAGRAPH_TEXT","required":false,"existingId":1360116114,"help":"困っていることや試したいことがあれば、分かる範囲でご記入ください。空欄でも送信できます。個人名や機密情報は記載しないでください。"}
       ]
     },
@@ -41,7 +41,7 @@
         {"key":"candidate_4","verifiedId":386020711,"title":"面談候補日時（第4希望）","type":"TEXT","required":false,"validation":"hour-slot"},
         {"key":"candidate_5","verifiedId":273836568,"title":"面談候補日時（第5希望）","type":"TEXT","required":false,"validation":"hour-slot"},
         {"key":"meeting_location","verifiedId":1411229494,"title":"対面の場合のご希望場所（住所・最寄り駅など）","type":"PARAGRAPH_TEXT","required":false},
-        {"key":"recognition_paths","verifiedId":1479018867,"introducedAt":"2026-12-21T06:25:02.886Z","title":"SenpAI Labをどこで知りましたか？（複数選択可・任意）","type":"CHECKBOX","required":false,"options":["Google検索","Google AI検索","ChatGPT検索","ChatGPT","Claude","Gemini","Grok","Bing検索","Microsoft Copilot","Yahoo!検索","その他のWeb検索","その他の生成AI","SNS","知人・取引先からの紹介","イベント・勉強会","その他","覚えていない・不明"],"other":false,"help":"知った経路を分かる範囲で選んでください。複数選択できます。Google AI検索はAIによる概要・AIモード、ChatGPT検索は出典リンク付きのWeb検索、ChatGPTは会話で知った場合や検索か不明な場合、SNSはYouTube・note・Xなどを指します。認知経路は個人を識別しない集計でサイト・情報発信の改善に利用します。"},
+        {"key":"recognition_paths","previousTitles":["SenpAI Labをどこで知りましたか？（複数選択可・任意）"],"verifiedId":1479018867,"introducedAt":"2026-12-21T06:25:02.886Z","title":"SenpAI Labをどこで知りましたか？（複数選択可）","type":"CHECKBOX","required":true,"options":["Google検索","Google AI検索","ChatGPT検索","ChatGPT","Claude","Gemini","Grok","Bing検索","Microsoft Copilot","Yahoo!検索","その他のWeb検索","その他の生成AI","SNS","知人・取引先からの紹介","イベント・勉強会","その他","覚えていない・不明"],"other":false,"help":"知った経路を分かる範囲で選んでください。複数選択できます。Google AI検索はAIによる概要・AIモード、ChatGPT検索は出典リンク付きのWeb検索、ChatGPTは会話で知った場合や検索か不明な場合、SNSはYouTube・note・Xなどを指します。認知経路は個人を識別しない集計でサイト・情報発信の改善に利用します。"},
         {"key":"additional_questions","verifiedId":968896357,"title":"その他のご質問・ご要望（任意）","type":"PARAGRAPH_TEXT","required":false,"help":"ほかに確認したいことやご希望があればご記入ください。個人名や機密情報は記載しないでください。"}
       ]
     }

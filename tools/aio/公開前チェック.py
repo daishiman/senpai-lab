@@ -84,11 +84,14 @@ def compact(text):
 
 
 def recognition_privacy_issues(page):
-    """認知経路を任意に収集するフォームの説明と、公開中の取り扱い方針を照合する。"""
+    """認知経路を必須で尋ねるフォームの説明と、公開中の取り扱い方針を照合する。"""
     visible = compact("".join(page.main_text))
-    required = ("当サイトを知った経路（任意）", "認知経路を個人を識別しない形で集計",
+    required = ("当サイトを知った経路", "認知経路を個人を識別しない形で集計",
                 "サイト・情報発信の改善", "回答原本や個人を識別できる情報を公開しません")
-    return [f"/privacy/ 認知経路の取り扱い説明がありません。{text}" for text in required if text not in visible]
+    issues = [f"/privacy/ 認知経路の取り扱い説明がありません。{text}" for text in required if text not in visible]
+    if "当サイトを知った経路（任意）" in visible:
+        issues.append("/privacy/ 認知経路が任意と書かれています。フォームでは必須です。")
+    return issues
 
 
 class Page(HTMLParser):
