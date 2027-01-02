@@ -35,7 +35,7 @@ REASONS = {
     'timeout': '時間内に回答が届かなかった',
     'error': 'CLIの実行に失敗した',
     'empty': '回答が空だった',
-    'no_search': 'ウェブ検索を行わなかった',
+    'no_search': 'ウェブ検索の実行を確認できなかった',
 }
 MAX_ATTEMPTS = 3
 RUN_SECONDS = 15 * 60
@@ -87,7 +87,14 @@ def codex_search(log):
                 for row in source.get('results') or []:
                     if isinstance(row, dict) and isinstance(row.get('domain'), str) and row['domain']:
                         found = found or row['domain'].lower() in HOSTS
-    return completed and not searched, found
+    return completed and searched, found
+
+
+def claude_search(data):
+    """Claude CodeのWebSearchの回数は modelUsage に入り、usage 側は0のままになる（2027-01-02に実測）。"""
+    counts = [(data.get('usage') or {}).get('server_tool_use', {}).get('web_search_requests')]
+    counts += [row.get('webSearchRequests') for row in (data.get('modelUsage') or {}).values()]
+    return any(type(count) is int and count > 0 for count in counts)
 
 
 def ask(agent, question, timeout, execute):
@@ -100,8 +107,9 @@ def ask(agent, question, timeout, execute):
                        '-c', 'model_reasoning_effort="low"', '-c', 'web_search="live"', '--disable', 'shell_tool',
                        '-o', str(output), '-']
         else:
-            command = ['claude', '-p', '--output-format', 'json', '--no-session-persistence', '--setting-sources',
-                       'project', '--strict-mcp-config', '--disable-slash-commands', '--tools', 'WebSearch',
+            # 毎日20問を通常の利用枠に収めるため、軽いモデルで確かめる。
+            command = ['claude', '-p', '--model', 'sonnet', '--output-format', 'json', '--no-session-persistence',
+                       '--setting-sources', 'project', '--strict-mcp-config', '--disable-slash-commands', '--tools', 'WebSearch',
                        '--allowedTools', 'WebSearch']
         proc = execute(command, cwd=work, env=ai_launch.subscription_env(tmpdir=work), input=question,
                        text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
@@ -109,18 +117,17 @@ def ask(agent, question, timeout, execute):
             return {'reason': 'error'}
         if agent == 'codex':
             answer = output.read_text(encoding='utf-8') if output.is_file() else ''
-            no_search, found = codex_search(proc.stdout)
+            searched, found = codex_search(proc.stdout)
         else:
             data = json.loads(proc.stdout)
             if data.get('is_error'):
                 return {'reason': 'error'}
             answer = data.get('result')
-            usage = (data.get('usage') or {}).get('server_tool_use') or {}
-            requests = usage.get('web_search_requests')
-            no_search, found = type(requests) is int and requests == 0, None
+            searched, found = claude_search(data), None
         if not isinstance(answer, str) or not answer.strip():
             return {'reason': 'empty'}
-        if no_search:
+        # 検索した証拠がない回答は、引用・掲載なしのどちらにも数えない。
+        if not searched:
             return {'reason': 'no_search'}
         return classify(answer, found)
 
@@ -175,6 +182,8 @@ def collect_locked(folder, execute):
                     return False
                 if ai_launch.gate(agent).get('ok') is not True:
                     stopped.add(provider)
+                elif datetime.now(JST).date() != today:
+                    return False
             blocked = provider in stopped
             with writing:
                 trial = attempts[key]
@@ -184,6 +193,11 @@ def collect_locked(folder, execute):
                 trial['count'] += not blocked
                 trial['reason'] = 'blocked' if blocked else 'interrupted'
                 save()
+                if not blocked and datetime.now(JST).date() != today:
+                    # 保存中に日付が変わった分は送っていない。前日の試行にも数えない。
+                    trial.update(count=trial['count'] - 1, reason=previous_reason)
+                    save()
+                    return False
 
         if blocked:
             result = {'reason': 'blocked'}
@@ -199,6 +213,9 @@ def collect_locked(folder, execute):
             record = {'prompt_id': identifier, 'provider': provider, 'checked_on': day, **result}
             if 'reason' in result:
                 trial['reason'] = result['reason']
+                # 残量を確かめられないAIは、失敗した回の残りを送らず、利用枠の上限を超えて試し続けない。
+                if result['reason'] == 'error' and agent == 'claude':
+                    stopped.add(provider)
             else:
                 trial.pop('reason')
                 results[key] = record

@@ -215,7 +215,7 @@ export function regionalAnswers(report, params, review) {
     `<h4>${escape(row.region)}　${escape(row.question)}</h4><ul>${showChecks(row.results)}</ul>`).join(''));
   const reasons = [...new Set((auto?.issues ?? []).map(row => row.reason))].join('、');
   const autoSummary = auto ? `<p>自動確認（CLI参考値）　${escape(auto.day)}に${number(auto.target)}回答中${number(auto.done)}回答を取得${reasons ? `。未取得の理由　${escape(reasons)}` : ''}</p>
-    <p class="muted">契約中の公式ツールのウェブ検索で確かめています。ChatGPTなどの画面で見る回答とは異なる場合があります。</p>` : '';
+    <p class="muted">契約中の公式ツールのウェブ検索で確かめています。ChatGPTなどの画面で見る回答とは異なる場合があります。Claudeは利用枠の残りを自動で確かめられないため、1回失敗した時点でその回の残りを止めます。</p>` : '';
   return block('ai-regions',`${places[0]}を最優先に${county}と重点${cities.length}市のAI引用を比較`, `
     <p>以下は登録した全質問の集計です。手動の引用数はAIごとの回答単位で数えます。</p>
     <p>地域だけを替えた${topics.size}通りの質問を、媒体別に比べられます。地域は質問文に含まれる地名です。</p>

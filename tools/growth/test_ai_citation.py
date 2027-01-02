@@ -15,6 +15,9 @@ import ai_citation as ai
 from admin_analytics import citation_summary
 
 NOW = datetime(2027, 1, 2, 7, 30, tzinfo=ai.JST)
+# 公式CLIの実測: 検索しても usage は0のままで、モデル別の欄にだけ回数が入る。
+SEARCHED = {'usage': {'server_tool_use': {'web_search_requests': 0}},
+            'modelUsage': {'claude-haiku': {'webSearchRequests': 0}, 'claude-sonnet': {'webSearchRequests': 6}}}
 
 
 class CitationTest(unittest.TestCase):
@@ -52,8 +55,9 @@ class CitationTest(unittest.TestCase):
         else:
             self.assertEqual(command[0], 'claude')
             self.assertIn('--no-session-persistence', command)
+            self.assertEqual(command[command.index('--model') + 1], 'sonnet')
             self.assertEqual(command[-4:], ['--tools', 'WebSearch', '--allowedTools', 'WebSearch'])
-            log = json.dumps({'result': '回答原文 SenpAI Lab', 'is_error': False})
+            log = json.dumps({'result': '回答原文 SenpAI Lab', 'is_error': False, **SEARCHED})
         return subprocess.CompletedProcess(command, 0, log)
 
     def test_answers_use_exact_hosts_and_the_existing_brand(self):
@@ -161,7 +165,10 @@ class CitationTest(unittest.TestCase):
             ('claude', '{"result":"   "}', 'empty'),
             ('claude', '{"result":"回答","is_error":true}', 'error'),
             ('claude', '{"result":"回答","usage":{"server_tool_use":{"web_search_requests":0}}}', 'no_search'),
+            ('claude', '{"result":"回答"}', 'no_search'),
+            ('claude', '{"result":"回答","modelUsage":{"m":{"webSearchRequests":0}}}', 'no_search'),
             ('codex', '{"type":"turn.completed"}', 'no_search'),
+            ('codex', '{"item":{"type":"web_search"}}', 'no_search'),
         ):
             def execute(command, **options):
                 if agent == 'codex':
@@ -172,6 +179,48 @@ class CitationTest(unittest.TestCase):
         self.assertEqual(ai.codex_search('{"item":{"type":"web_search","query":"senpai-lab.com"}}'), (False, None))
         self.assertEqual(ai.codex_search('{"item":{"type":"web_search","action":{"results":[{"domain":"www.senpai-lab.com"}]}}}'),
                          (False, True))
+
+    def test_claude_stops_at_the_first_error_while_codex_continues(self):
+        def limited(command, **options):
+            if command[0] == 'claude':
+                self.calls.append(('claude', options['input'], None))
+                return subprocess.CompletedProcess(command, 1, '')
+            return self.reply(command, **options)
+
+        ai.collect(self.history, execute=limited)
+        sent = Counter(agent for agent, _, _ in self.calls)
+        # 残量を確かめられないClaudeは、同時に始めた分を除いて送らない。
+        self.assertEqual(sent['codex'], 20)
+        self.assertLessEqual(sent['claude'], 3)
+        reasons = {row['reason']: row['count'] for row in self.summary()['issues']}
+        self.assertEqual(reasons[ai.REASONS['error']], sent['claude'])
+        self.assertEqual(reasons[ai.REASONS['blocked']], 20 - sent['claude'])
+        ai.collect(self.history, execute=self.reply)
+        self.assertEqual(self.summary()['done'], 40)
+
+    def test_day_change_before_sending_keeps_the_previous_attempts(self):
+        tomorrow = NOW + timedelta(days=1)
+
+        def checked(agent):
+            self.clock.now.return_value = tomorrow
+            return {'ok': True}
+
+        self.gate.side_effect = checked
+        self.assertFalse(ai.collect(self.history, execute=self.reply))
+        real = ai.write_json
+
+        def saved(path, state):
+            real(path, state)
+            if any(row['reason'] == 'interrupted' for row in state['attempts'].values()):
+                self.clock.now.return_value = tomorrow
+
+        self.gate.side_effect = None
+        self.clock.now.return_value = NOW
+        with patch.object(ai, 'write_json', side_effect=saved):
+            self.assertFalse(ai.collect(self.history, execute=self.reply))
+        self.assertFalse(self.calls)
+        attempts = json.loads(self.latest.read_text())['attempts'].values()
+        self.assertEqual({(row['count'], row['reason']) for row in attempts}, {(0, 'pending')})
 
     def test_deadline_leaves_unsent_questions_for_resume(self):
         first = Barrier(3, timeout=5)
@@ -207,7 +256,7 @@ class CitationTest(unittest.TestCase):
         def reply(command, **options):
             if command[0] == 'codex':
                 Path(command[-2]).write_text('別の候補 https://example.org/')
-                log = '{"item":{"type":"web_search","results":[{"domain":"senpai-lab.com"}]}}'
+                log = '{"item":{"type":"web_search","results":[{"domain":"senpai-lab.com"}]}}\n{"type":"turn.completed"}'
             else:
                 log = '{"result":"別の候補","usage":{"server_tool_use":{"web_search_requests":1}}}'
             return subprocess.CompletedProcess(command, 0, log)

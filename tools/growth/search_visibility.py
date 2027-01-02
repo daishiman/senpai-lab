@@ -103,6 +103,14 @@ def inspect_favicon(origin, home, robots):
     return result('ok', '180×180 PNG・Googlebot-ImageのUAでHTTP 200・robots許可。Google検索結果への反映は未確認です。')
 
 
+def blocks_google(value):
+    """X-Robots-Tagのnoindexが、全クローラーかGooglebotに向けたものか。"""
+    agent, colon, rules = value.lower().partition(':')
+    if colon and agent.strip() != 'googlebot':
+        return False
+    return 'noindex' in (rules if colon else agent).replace(',', ' ').split()
+
+
 def inspect_responses(origin):
     """転送先をたどると、最初の応答とトップの200を区別できない。"""
     opener = build_opener(NoRedirect())
@@ -125,16 +133,15 @@ def inspect_responses(origin):
                     row['status'] = 'ok'
                 elif code == 200:
                     row.update(status='fail', detail='HTTP 200（ソフト404）')
-            elif key == 'pages' and any('noindex' in value.lower().replace(',', ' ').split()
-                                        for name, value in headers.items() if name.lower() == 'x-robots-tag'):
+            elif key == 'pages' and any(blocks_google(value) for name, value in headers.items()
+                                        if name.lower() == 'x-robots-tag'):
                 row.update(status='ok', detail=f'HTTP {code}・noindex')
             elif code in (301, 302, 303, 307, 308):
                 target = urlsplit(urljoin(url, headers.get('Location', '')))
-                if key == 'www':
-                    valid = (code in (301, 308) and target.scheme == 'https'
-                             and target.netloc.lower() == urlsplit(origin).netloc.lower())
-                else:
-                    valid = target.scheme in ('http', 'https') and target.hostname and target.geturl() != url
+                # 別のアドレスのトップは、正規のトップへの恒久的な転送だけを正しいとみなす。
+                valid = (code in (301, 308) and target.scheme == 'https'
+                         and target.netloc.lower() == urlsplit(origin).netloc.lower()
+                         and (target.path or '/') == urlsplit(url).path and not target.query)
                 row.update(status='ok' if valid else 'fail', detail=f'HTTP {code}・' + ('転送を確認' if valid else '転送設定に不備'))
             elif code == 200:
                 row.update(status='fail', detail='HTTP 200・転送なし' if key == 'www' else 'HTTP 200・転送もnoindexもなし')
