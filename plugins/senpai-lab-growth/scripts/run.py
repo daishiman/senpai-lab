@@ -220,6 +220,11 @@ def main():
     daily_command.add_argument('--slot', type=int, required=True, help='判断する回の時刻')
     daily_command.add_argument('--prepare-only', action='store_true')
     daily_command.add_argument('--no-sync', action='store_true')
+    prices = sub.add_parser('prices', help='社内の単価表とHPの料金を照合し、シートの金額をHPの原稿へ反映する（公開はしない）')
+    prices.add_argument('action', choices=('connect', 'check', 'apply'), help='connect：単価表を登録／check：照合だけ／apply：HPの原稿へ反映')
+    prices.add_argument('--url', help='connect で登録する単価表のURL')
+    prices.add_argument('--xlsx', type=Path, help='Orcaを使わず、Excel形式で保存した単価表を読む')
+    prices.add_argument('--prefer-sheet', action='store_true', help='本人がシートを正しいと決めたときだけ、HP側の変更もシートの値で置き換える')
     args = parser.parse_args()
     as_of = getattr(args, 'as_of', None)
     if as_of is not None:
@@ -242,6 +247,10 @@ def main():
     started = revision(root)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import cloudflare_updates
+    import price_sync
+
+    if args.command == 'prices':
+        return price_sync.execute(args, root, PRIVATE)
 
     def record():
         # 監視履歴は非公開領域だけを読む。読めない単位は成功と区別し、書けた単位は残す。
@@ -310,6 +319,7 @@ def main():
     if args.command == 'status':
         print('GA4: ' + ('設定済み' if settings.get('ga_property') else '未設定'))
         print('Search Console: ' + ('設定済み' if settings.get('search_property') else '未設定'))
+        print(price_sync.status_line(root, PRIVATE))
         print('AI自動実行: ' + ('有効・実行前に利用枠を確認' if ai_enabled else '停止・追加料金の設定確認待ち'))
         failed = False
         for scope, pattern in (('日次', 'collection/*.json'), ('分析', 'analysis/*.json'), ('読みもの', 'readings/*/status.json'), ('改善', 'improvements/*/status.json')):
