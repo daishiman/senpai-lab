@@ -871,3 +871,16 @@ export function articleLink(slug: string) {
   if (!article) throw new Error(`関連記事が見つかりません: ${slug}`)
   return { href: articlePath(article.slug), label: article.title }
 }
+
+// 読む順は表示だけで変える。後から足した節もデータの末尾に置き、公開済みの目次ID・計測IDは元の番号を保つ。
+const sectionOrders: Record<string, number[]> = {
+  'ai-business-efficiency-examples': [0, 2, 7, 1],
+  'review-an-ai-workflow': [0, 1, 2, 3, 4, 6],
+}
+
+/** 記事ページの目次・本文と、記事一覧の「書いてあること」で使う、読む順に並べた節。 */
+export function sectionsInReadingOrder(article: Article) {
+  const indexed = article.sections.map((section, index) => ({ section, index }))
+  const leading = sectionOrders[article.slug] ?? []
+  return [...leading.map(index => indexed[index]), ...indexed.filter(({ index }) => !leading.includes(index))]
+}

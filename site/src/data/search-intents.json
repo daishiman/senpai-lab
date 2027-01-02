@@ -14,7 +14,7 @@
     {"path": "/articles/ai-harness-design/", "date": "2027-01-02", "fields": ["body"], "reason": "作る前に情報を集める方法への案内を追加。"},
     {"path": "/services/workflows/", "date": "2027-01-02", "fields": ["body"], "reason": "実践例を、困りごと・取り組み・変化の短い表に整理。"},
     {"path": "/services/training/", "date": "2027-01-02", "fields": ["body"], "reason": "実践例を、困りごと・取り組み・変化の短い表に整理。"},
-    {"path": "/services/ai-adoption/", "date": "2027-01-02", "fields": ["body"], "reason": "開けなくなった告知へのリンクと、その説明を削除。 実践例を、困りごと・取り組み・変化の短い表に整理。"},
+    {"path": "/services/ai-adoption/", "date": "2027-01-02", "fields": ["body"], "reason": "開けなくなった告知へのリンクを外し、紹介された事実は文章だけで残した。実践例を、困りごと・取り組み・変化の短い表に整理。"},
     {"path": "/ai-cost/", "date": "2027-01-02", "fields": ["body"], "reason": "試算を保存する欄をなくし、入力と結果の確認だけの画面に整理。"},
     {"path": "/privacy/", "date": "2027-01-02", "fields": ["body"], "reason": "試算の新しい保存を終えたことと、以前に保存した試算の取り扱いを明記。"},
     {"path": "/faq/", "date": "2027-01-02", "fields": ["body"], "reason": "何を任せるか決まっていない相談の回答に、日報で試す例を追加。"},

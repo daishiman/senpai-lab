@@ -3,7 +3,7 @@ import SiteLink from './SiteLink.astro'
 import FindBar from './FindBar.astro'
 import ArticleDates from './ArticleDates.astro'
 import PhraseText from './PhraseText.astro'
-import { articlePath, articles, articleSummary } from '../data/articles'
+import { articlePath, articles, articleSummary, sectionsInReadingOrder } from '../data/articles'
 import { articleSearchEntry, groupReadings, newestFirst } from '../lib/article-directory'
 import { splitTitle } from '../lib/phrase-text'
 import { formatSiteDate } from '../lib/site-data'
@@ -75,7 +75,7 @@ const tabs = [
               <details class="article-chapters" data-article-chapters>
                 <summary>書いてあること（{item.sections.length}項目）</summary>
                 <ul>
-                  {item.sections.map((section, index) => <li><SiteLink href={`${articlePath(item.slug)}#article-section-${index + 1}`} data-chapter-text={entry.chapters[index]}>{section.outlineTitle}</SiteLink></li>)}
+                  {sectionsInReadingOrder(item).map(({ section, index }) => <li><SiteLink href={`${articlePath(item.slug)}#article-section-${index + 1}`} data-chapter-text={entry.chapters[index]}>{section.outlineTitle}</SiteLink></li>)}
                 </ul>
               </details>
             </li>

@@ -1447,7 +1447,7 @@ def check_service_reading(page, origin):
     assert heading.evaluate("h => h.getBoundingClientRect().bottom <= document.querySelector('.site-header').getBoundingClientRect().bottom")
 
     # 見えている実践例の文節が、途中で改行されないこと。1行に入りきらない長い文節だけは除く。
-    phrases = page.locator('.service-case:visible').evaluate_all("""cards => cards.flatMap(card => [...card.querySelectorAll('.sentence')].flatMap(sentence => {
+    phrases = page.locator('.fact-card:visible').evaluate_all("""cards => cards.flatMap(card => [...card.querySelectorAll('.sentence')].flatMap(sentence => {
       const walker = document.createTreeWalker(sentence, NodeFilter.SHOW_TEXT), rows = [];
       let node;
       while ((node = walker.nextNode())) {

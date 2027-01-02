@@ -11,7 +11,7 @@ import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import PublishingEntries from '../../components/PublishingEntries.astro'
 import ServiceFlow from '../../components/ServiceFlow.astro'
-import { articleLink, articlePath, articles, articleSummary, inlineSourcePattern, sectionSources, sectionInlineSources } from '../../data/articles'
+import { articleLink, articlePath, articles, articleSummary, inlineSourcePattern, sectionSources, sectionInlineSources, sectionsInReadingOrder } from '../../data/articles'
 import { nextReadings } from '../../data/content-journey'
 import { articleEvidenceLabel, evidenceTitle, resolveEvidenceSources } from '../../data/evidence'
 import { currentChallenge, hyogoAiEntity, workPath, works } from '../../data/works'
@@ -29,14 +29,7 @@ export function getStaticPaths() {
 type Props = InferGetStaticPropsType<typeof getStaticPaths>
 const { article } = Astro.props
 const { title: mainTitle, subtitle } = splitTitle(article.title)
-const indexedSections = article.sections.map((section, index) => ({ section, index }))
-// 読む順は表示だけで変える。後から足した節もデータの末尾に置き、公開済みの目次ID・計測IDは元の番号を保つ。
-const displayOrders: Record<string, number[]> = {
-  'ai-business-efficiency-examples': [0, 2, 7, 1],
-  'review-an-ai-workflow': [0, 1, 2, 3, 4, 6],
-}
-const leading = displayOrders[article.slug] ?? []
-const displaySections = [...leading.map(index => indexedSections[index]), ...indexedSections.filter(({ index }) => !leading.includes(index))]
+const displaySections = sectionsInReadingOrder(article)
 const relatedService = site.services.find(item => item.slug === article.service)
 if (article.service && !relatedService) throw new Error(`記事に関連するサービスが見つかりません: ${article.slug}`)
 const relatedPath = relatedService && servicePath(relatedService.slug)
@@ -105,7 +98,7 @@ const next = nextReadings(article)
 const nextPaths = new Set(next.map(item => articlePath(item.slug)))
 // 最後の節の関連記事は、すぐ下の「次に読む」と同じなら繰り返さない。途中の節では残す。
 const relatedOf = (section: (typeof article.sections)[number]) => (section.relatedArticles ?? []).map(articleLink)
-  .filter(link => section !== displaySections.at(-1)?.section || !nextPaths.has(link.href))
+  .filter(link => section !== sectionEvidence.at(-1)?.section || !nextPaths.has(link.href))
 const estimateLinks: Record<string, { section: string, label: string }> = {
   'weekly-ai-adoption-2026-12-27': { section: '仕事のどこに、どれだけ時間がかかっていますか', label: '作業ごとの時間を書き出して、月の時間と費用を試算する' },
   'ai-harness-design': { section: '実行結果を記録し、期限前に未完了の仕事を確かめる', label: '「会議の議事録をまとめる」を選んで、作業時間と費用を試算する' },

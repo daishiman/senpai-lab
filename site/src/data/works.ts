@@ -313,10 +313,10 @@ export const works: Work[] = [
     services: ['training'],
     brief: [
       ['会場', '明石商工会議所'],
-      ['回数', '明石市内で毎月2回ほど'],
+      ['回数', `明石市内で${akashiAiLab.frequency}`],
       ['内容', 'プロンプト・議事録・資料・SNS原稿・作業の自動化'],
     ],
-    description: '明石商工会議所でAI勉強会や質問会を開催してきました。明石市内では毎月2回ほど継続し、仕事に合うプロンプトの作成、議事録やプレゼン資料づくり、SNS原稿、日々の作業の自動化などをテーマにしています。個人事業主・会社員などの質問に応じ、その場で一緒に試します。2026年2月から7月にかけて、地域メディアの明石じゃーなるにも複数回、開催案内が掲載されました。',
+    description: `明石商工会議所でAI勉強会や質問会を開催してきました。明石市内では${akashiAiLab.frequency}継続し、仕事に合うプロンプトの作成、議事録やプレゼン資料づくり、SNS原稿、日々の作業の自動化などをテーマにしています。個人事業主・会社員などの質問に応じ、その場で一緒に試します。2026年2月から7月にかけて、地域メディアの明石じゃーなるにも複数回、開催案内が掲載されました。`,
     references: ['akashi-prompt-workshop', 'akashi-workshop-march', 'akashi-workshop-may', 'akashi-workshop', 'akashi-writing-workshop-july'],
     photos: [
       {

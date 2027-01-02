@@ -527,6 +527,7 @@ export function resolveEvidenceSources(references: readonly EvidenceId[] = [], s
   return [...unique.values()]
 }
 
+// ソラトウミ明石のAI交流会の告知（https://akashi.mypl.net/shop/00000379298/news?d=3195055）は開けなくなったため、リンクを載せず文章だけで残す。
 export const serviceEvidence: Record<string, { description: string; references: EvidenceId[] }> = {
   'ai-adoption': {
     description: '業務の流れを聞いて、AIを試す仕事を選ぶ進め方を公開しています。明石での社内AI導入や文章作成の質問会の告知も確認できます。ソラトウミ明石のAI交流会の告知では、AIコンサルタントとして紹介されました。',
