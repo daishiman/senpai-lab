@@ -357,7 +357,10 @@ class BrightDataTest(unittest.TestCase):
             return result
         report=self.daily(fetch=delayed)
         self.assertEqual((report['left'],report['unconfirmed'],report['rechecks']),(rank.RESERVE,1,0))
-        self.assertTrue(self.reserve_round(delayed))
+        # 枠を使い切った日は、送れない再送を予告しない。
+        self.assertIn('配分を使い切った',report['message'])
+        self.assertNotIn('予備回で再送',report['message'])
+        self.assertFalse(self.reserve_round(delayed))
         self.assertEqual(len(self.sent),4)
         self.assertEqual(json.loads(self.path.read_text())['budget']['left'],rank.RESERVE)
 
@@ -465,6 +468,117 @@ class BrightDataTest(unittest.TestCase):
         self.assertFalse(self.reserve_round())
         self.assertEqual((len(self.sent),rank.summary(self.history)['left']),(164,4836))
         self.assertEqual(json.loads(self.path.read_text())['budget'],dict(month='2027-01',left=4836,open=5000))
+
+    def test_late_balance_display_is_not_a_renewal(self):
+        before=dict(month='2026-12',left=2999,open=3000)
+        rank.store_json(self.path,{'budget':before})
+        shown=lambda route,key,body=None: account(3001) if route==rank.CREDITS else self.send(route,key,body)
+        report=self.daily(fetch=shown)
+        self.assertEqual((report['status'],self.sent),('limit',[]))
+        self.assertEqual(json.loads(self.path.read_text())['budget'],before)
+        self.assertTrue(rank.renewed(before,5000,4990))
+        self.assertTrue(rank.renewed(dict(left=8,open=170),5000,4700))
+
+    def test_retries_keep_the_fewest_attempts_first_and_space_the_same_term(self):
+        waits, times = [], []
+        fails = {1,2,5,6,9,10,13,15}
+        def flaky(route,key,body=None):
+            if route==rank.CREDITS:
+                return account(1000-len(self.sent)+len(self.waived))
+            result=self.send(route,key,body)
+            if route==rank.SEARCH:
+                times.append(sum(waits))
+                if len(self.sent) in fails or len(self.sent) > first:
+                    self.waived.add(len(self.sent))
+                    return rank.notes.decode(b'',200,{'x-brd-error-code':'no_peers'})
+            return result
+        first=len(rank.plan(NOW,1000))
+        with patch.object(rank,'datetime',wraps=datetime) as clock:
+            clock.now.return_value=NOW
+            rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=flaky,wait=waits.append)
+            for hour in (12,15,18,21):
+                at=NOW.replace(hour=hour,minute=30)
+                clock.now.return_value=at
+                rank.resume_if_due(self.history,self.private,rank.ORIGIN,at,fetch=flaky,wait=waits.append)
+        tries={}
+        for i,pair in enumerate(self.sent[first:]):
+            waiting=[tries.get(self.sent[n-1],0) for n in fails]
+            # まだ試していない条件を、再送済みの条件が追い越さない。
+            self.assertEqual(tries.get(pair,0),min(waiting))
+            tries[pair]=tries.get(pair,0)+1
+            previous=[times[j] for j in range(first+i) if self.sent[j][0]==pair[0]]
+            self.assertGreaterEqual(times[first+i]-max(previous),rank.RETRY_DELAY)
+        self.assertGreaterEqual(min(tries.values()),1)
+        self.assertEqual(len(tries),len(fails))
+
+    def test_interrupted_retry_does_not_reuse_the_previous_free_notice(self):
+        def unstable(route,key,body=None):
+            if route==rank.CREDITS:
+                return account(200-len(self.sent)+len(self.waived))
+            result=self.send(route,key,body)
+            if route==rank.SEARCH and len(self.sent)==1:
+                self.waived.add(1)
+                return rank.notes.decode(b'',200,{'x-brd-error-code':'no_peers'})
+            if route==rank.SEARCH and len(self.sent)==size+1:
+                self.waived.add(size+1)
+                return rank.notes.decode(b'',200,{'x-brd-error-code':'failed_query_rejected'})
+            if route==rank.SEARCH and len(self.sent)==size+2:
+                raise KeyboardInterrupt
+            return result
+        size=len(rank.plan(NOW,200))
+        with patch.object(rank,'datetime',wraps=datetime) as clock:
+            clock.now.return_value=NOW
+            with patch.object(rank,'store_json',wraps=rank.store_json), self.assertRaises(KeyboardInterrupt):
+                rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=unstable,wait=lambda _:None)
+            raw=json.loads(self.path.read_text())
+            item=next(x for x in raw['current']['issues'] if x['seq']==1)
+            self.assertEqual(item['recheck'],'interrupted')
+            self.assertNotIn('evidence',item)
+            report=rank.summary(self.history)
+            self.assertNotIn('再確認も非課金',report['issues'][0]['action'])
+            at=NOW.replace(hour=12,minute=30)
+            clock.now.return_value=at
+            self.assertTrue(rank.resume_if_due(self.history,self.private,rank.ORIGIN,at,fetch=self.send_from(200),wait=lambda _:None))
+        report=rank.summary(self.history)
+        self.assertEqual((report['unconfirmed'],self.sent[-1]),(0,self.sent[0]))
+
+    def send_from(self, balance):
+        return lambda route,key,body=None: (account(balance-len(self.sent)+len(self.waived))
+                                            if route==rank.CREDITS else self.send(route,key,body))
+
+    def test_old_records_without_conditions_stay_on_hold_today_and_in_history(self):
+        today=NOW.date().isoformat()
+        for extra in ({}, {'unconfirmed':0}, {'unconfirmed':2}, {'sent':[],'unconfirmed':0}):
+            with self.subTest(extra=extra):
+                raw=dict(day=today,provider='brightdata',used=2,checked=0,status='partial',**extra)
+                state={'current':raw,'locations':{}}
+                self.path.parent.mkdir(parents=True,exist_ok=True)
+                self.path.write_text(json.dumps(state))
+                report=rank.summary(self.history)
+                self.assertEqual(report['unconfirmed'],2)
+                self.assertEqual(report['reasons'],{'送信した条件の記録なし':2})
+                self.assertEqual(report['health']['days'][0]['unknown'],2)
+                self.clock.return_value=NOW.date()+timedelta(days=1)
+                rank.refresh(self.history,self.private,rank.ORIGIN,NOW+timedelta(days=1),fetch=self.send,wait=lambda _:None)
+                self.assertEqual({d['day']:d.get('unknown') for d in rank.summary(self.history)['health']['days']}[today],2)
+                self.clock.return_value=NOW.date()
+
+    def test_resolved_first_interruption_stays_in_the_daily_summary(self):
+        def stop(route,key,body=None):
+            if route==rank.SEARCH:
+                self.send(route,key,body)
+                raise KeyboardInterrupt
+            return account(200) if route==rank.CREDITS else self.send(route,key,body)
+        with patch.object(rank,'datetime',wraps=datetime) as clock:
+            clock.now.return_value=NOW
+            with self.assertRaises(KeyboardInterrupt):
+                rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=stop,wait=lambda _:None)
+            at=NOW.replace(hour=12,minute=30)
+            clock.now.return_value=at
+            self.assertTrue(rank.resume_if_due(self.history,self.private,rank.ORIGIN,at,fetch=self.send_from(200),wait=lambda _:None))
+        report=rank.summary(self.history)
+        self.assertEqual(report['unconfirmed'],0)
+        self.assertEqual((report['health']['days'][0]['sent'],report['health']['days'][0]['held']),(report['checked'],0))
 
     def test_second_day_without_a_renewal_keeps_the_previous_ledger(self):
         rank.store_json(self.path,{'budget':dict(month='2026-12',left=900,open=900)})
@@ -1151,7 +1265,7 @@ class BrightDataTest(unittest.TestCase):
             with self.assertRaises(notes.Issue) as caught:
                 notes.decode(b'',200,{'x-brd-error-code':code})
             cur['used']+=1
-            notes.add(cur,'明石 AI','明石',caught.exception)
+            notes.add(cur,f"確認用{cur['used']}",'明石',caught.exception)
         report = notes.report({'current':cur})
         self.assertIn('server_50200',report['issues'][0]['detail'])
         self.assertIn('policy_20000',report['issues'][1]['detail'])

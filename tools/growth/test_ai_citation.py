@@ -169,6 +169,10 @@ class CitationTest(unittest.TestCase):
             ('claude', '{"result":"回答","modelUsage":{"m":{"webSearchRequests":0}}}', 'no_search'),
             ('codex', '{"type":"turn.completed"}', 'no_search'),
             ('codex', '{"item":{"type":"web_search"}}', 'no_search'),
+            # 検索を始めただけ・失敗した検索の後の回答は、掲載なしにしない。
+            ('codex', '{"type":"item.started","item":{"type":"web_search"}}\n{"type":"turn.completed"}', 'no_search'),
+            ('codex', '{"type":"item.completed","item":{"type":"web_search","status":"failed"}}\n{"type":"turn.completed"}', 'no_search'),
+            ('codex', '{"type":"item.completed","item":{"type":"web_search","error":{"message":"x"}}}\n{"type":"turn.completed"}', 'no_search'),
         ):
             def execute(command, **options):
                 if agent == 'codex':
@@ -177,26 +181,33 @@ class CitationTest(unittest.TestCase):
             with self.subTest(agent=agent, reason=reason):
                 self.assertEqual(ai.ask(agent, '質問', 180, execute), {'reason': reason})
         self.assertEqual(ai.codex_search('{"item":{"type":"web_search","query":"senpai-lab.com"}}'), (False, None))
-        self.assertEqual(ai.codex_search('{"item":{"type":"web_search","action":{"results":[{"domain":"www.senpai-lab.com"}]}}}'),
+        self.assertEqual(ai.codex_search('{"type":"item.completed","item":{"type":"web_search","action":{"results":[{"domain":"www.senpai-lab.com"}]}}}'),
                          (False, True))
 
-    def test_claude_stops_at_the_first_error_while_codex_continues(self):
-        def limited(command, **options):
-            if command[0] == 'claude':
-                self.calls.append(('claude', options['input'], None))
-                return subprocess.CompletedProcess(command, 1, '')
-            return self.reply(command, **options)
+    def test_claude_stops_at_the_first_missing_answer_while_codex_continues(self):
+        for index, (reason, log) in enumerate((('error', None), ('timeout', None), ('empty', '{"result":""}'),
+                                               ('no_search', '{"result":"回答"}'))):
+            def limited(command, **options):
+                if command[0] == 'claude':
+                    self.calls.append(('claude', options['input'], None))
+                    if reason == 'timeout':
+                        raise subprocess.TimeoutExpired(command, 180)
+                    return subprocess.CompletedProcess(command, int(log is None), log or '')
+                return self.reply(command, **options)
 
-        ai.collect(self.history, execute=limited)
-        sent = Counter(agent for agent, _, _ in self.calls)
-        # 残量を確かめられないClaudeは、同時に始めた分を除いて送らない。
-        self.assertEqual(sent['codex'], 20)
-        self.assertLessEqual(sent['claude'], 3)
-        reasons = {row['reason']: row['count'] for row in self.summary()['issues']}
-        self.assertEqual(reasons[ai.REASONS['error']], sent['claude'])
-        self.assertEqual(reasons[ai.REASONS['blocked']], 20 - sent['claude'])
-        ai.collect(self.history, execute=self.reply)
-        self.assertEqual(self.summary()['done'], 40)
+            with self.subTest(reason=reason):
+                self.calls.clear()
+                self.clock.now.return_value = NOW + timedelta(days=index)
+                ai.collect(self.history, execute=limited)
+                sent = Counter(agent for agent, _, _ in self.calls)
+                # 残量を確かめられないClaudeは、同時に始めた分を除いて送らない。
+                self.assertEqual(sent['codex'], 20)
+                self.assertLessEqual(sent['claude'], 3)
+                reasons = {row['reason']: row['count'] for row in self.summary()['issues']}
+                self.assertEqual(reasons[ai.REASONS[reason]], sent['claude'])
+                self.assertEqual(reasons[ai.REASONS['blocked']], 20 - sent['claude'])
+                ai.collect(self.history, execute=self.reply)
+                self.assertEqual(self.summary()['done'], 40)
 
     def test_day_change_before_sending_keeps_the_previous_attempts(self):
         tomorrow = NOW + timedelta(days=1)
@@ -256,7 +267,7 @@ class CitationTest(unittest.TestCase):
         def reply(command, **options):
             if command[0] == 'codex':
                 Path(command[-2]).write_text('別の候補 https://example.org/')
-                log = '{"item":{"type":"web_search","results":[{"domain":"senpai-lab.com"}]}}\n{"type":"turn.completed"}'
+                log = '{"type":"item.completed","item":{"type":"web_search","results":[{"domain":"senpai-lab.com"}]}}\n{"type":"turn.completed"}'
             else:
                 log = '{"result":"別の候補","usage":{"server_tool_use":{"web_search_requests":1}}}'
             return subprocess.CompletedProcess(command, 0, log)

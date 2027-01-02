@@ -12,11 +12,12 @@ def outcome(day):
     # 送信数には旧版の再確認も含む。比較は初回の語と地点で一意にする。
     sent = [tuple(p) for p in day.get('sent', [])]
     focus = {tuple(p) for p in day.get('focus', [])}
-    issues = {(x['term'], x['city']):x for x in day.get('issues', []) if x.get('recheck') != 'ok'}
+    noted = {(x['term'], x['city']):x for x in day.get('issues', [])}
+    issues = {pair:x for pair,x in noted.items() if x.get('recheck') != 'ok'}
     # 旧再確認は別の通し番号。送信のたびに保存した結果から待機中だけを除く。
     traces = day.get('timings', {})
     waiting = {tuple(pair) for i,pair in enumerate(sent,1)
-               if traces.get(str(i),{}).get('outcome') == 'pending'} - issues.keys()
+               if traces.get(str(i),{}).get('outcome') == 'pending'} - noted.keys()
     available = set(sent) - waiting
     if not issues.keys() <= available or len(available - issues.keys()) != day.get('checked',0):
         # 旧記録に送信条件がない場合、成功した語の推定はできない。
@@ -26,7 +27,9 @@ def outcome(day):
     times = [item['ms'] for item in traces.values()
              if item.get('outcome') != 'pending' and type(item.get('ms')) is int and item['ms'] >= 0]
     adjacent = sum(a[0] == b[0] for a,b in zip(sent,sent[1:]))
-    row = {'goal':len(focus),'sent':len(core),'decided':len(core-held),'held':len(held),
+    # 送信した条件の記録がない分は、重点の保留と混ぜずに件数だけ残す。
+    unknown = notes.missing_conditions(day, len(issues))
+    row = {**({'unknown':unknown} if unknown else {}), 'goal':len(focus),'sent':len(core),'decided':len(core-held),'held':len(held),
            'notices':sum(bool(issues[p].get('provider_flag')) for p in held),
            'elapsed_ms':round(sum(times)/len(times)) if times else None,
            'adjacent':adjacent,'order':ORDERS.get(day.get('order'), '変更前' if sent else '記録なし')}
