@@ -3,7 +3,7 @@
 import PhraseText from './PhraseText.astro'
 
 interface Props {
-  rows: [label: string, text: string][]
+  rows: readonly (readonly [label: string, text: string])[]
   /** 「変化」の行に動きを付ける。事例が並ぶページでは1件目だけに使う。 */
   highlight?: boolean
 }
