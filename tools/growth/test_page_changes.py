@@ -125,6 +125,21 @@ class PageChangesTest(unittest.TestCase):
                     changes.record(self.history, ORIGIN, NOW + timedelta(days=day - 2), {'/': source(f'{day}日の本文')})
                 self.assertEqual([row['date'] for row in changes.timeline(self.history, ORIGIN, self.root, [])], expected)
 
+    def test_publication_and_manual_change_are_each_counted_once(self):
+        # 前夜か当日の朝に自動公開し、同じ日に手動でも直す。その後の記録のない変化は残す。
+        for verified in ('2027-02-01T21:15:00+09:00', '2027-02-02T06:15:00+09:00', '2027-02-02T07:35:00+09:00'):
+            for field, after in (('description', '公開した説明'), ('body', '公開した本文')):
+                with self.subTest(verified=verified, field=field):
+                    self.path.unlink(missing_ok=True)
+                    store_json(self.manual, {'manualPageUpdates': [{'path': '/', 'date': '2027-02-02', 'fields': [field]}]})
+                    page = lambda text: source(text) if field == 'body' else source(description=text)
+                    for offset, text in enumerate(('前', after, '手動変更', '記録のない再編集'), -1):
+                        changes.record(self.history, ORIGIN, NOW + timedelta(days=offset), {'/': page(text)})
+                    item = {'status': 'updated', 'path': '/', 'after': {field: after}, 'publication': {
+                        'state': 'verified', 'verified_at': verified, 'body_fingerprint': changes.body_fingerprint(page(after)[0])}}
+                    self.assertEqual([row['date'] for row in changes.timeline(self.history, ORIGIN, self.root, [item])],
+                                     sorted({'2027-02-04', '2027-02-02', verified[:10]}, reverse=True))
+
     def test_manual_change_does_not_hide_another_field_or_a_second_edit(self):
         store_json(self.manual, {'manualPageUpdates': [{'path': '/', 'date': '2027-02-02', 'fields': ['body']}]})
         # 2日の朝に見つけた変更が手動の分なので、3日の変化は別の再編集として残す。
