@@ -410,6 +410,8 @@ class PublicCheckEntryTest(PublicCheckFixture):
         self.assertEqual(check.not_found_issues(self.dist, None), [])
         self.assertIn("pages.dev", check.not_found_issues(self.dist, ORIGIN)[0])
         for rules, count in ((ALIAS_RULES, 0), ("/build-info.json\n  X-Robots-Tag: noindex\n" + ALIAS_RULES, 0),
+                             ("/search-index.json\n  X-Robots-Tag: noindex\n/search-choices.json\n  X-Robots-Tag: noindex\n" + ALIAS_RULES, 0),
+                             ("/faq/\n  X-Robots-Tag: noindex\n" + ALIAS_RULES, 1),
                              ("/*\n  X-Robots-Tag: noindex\n" + ALIAS_RULES, 1),
                              (ALIAS_RULES.replace("noindex", "none"), 1)):
             headers.write_text(rules, encoding="utf-8")

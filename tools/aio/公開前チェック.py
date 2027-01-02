@@ -1142,7 +1142,9 @@ def not_found_issues(dist, origin):
     aliases = ("https://:project.pages.dev/*", "https://:version.:project.pages.dev/*")
     if any(rules.get(alias) != "noindex" for alias in aliases):
         issues.append("_headersにpages.devのnoindexがありません。公開ページが別ドメインでも検索対象になります。")
-    if set(rules) - {*aliases, "/content-journey.json", "/build-info.json"}:
+    # ページではなく、画面や点検が読むデータだけを外してよい。
+    data_files = ("/content-journey.json", "/build-info.json", "/search-index.json", "/search-choices.json")
+    if set(rules) - {*aliases, *data_files}:
         issues.append("_headersが公開ページを検索対象から外しています。")
     return issues
 
