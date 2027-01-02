@@ -23,7 +23,8 @@ jobs:
     if: github.event_name != 'schedule' || vars.SENPAI_DEPLOY_ENABLED == 'true'
     # Playwright 1.58の対応OSに固定する。
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # 全体で約17分。混雑時も途中で打ち切られないよう余裕を持たせる。
+    timeout-minutes: 30
     outputs:
       production: ${{ steps.plan.outputs.production }}
     steps:
