@@ -67,6 +67,9 @@ test('公開フォームの質問IDに対応し、複数選択と未回答を保
   assert.match(spec('meeting').help, /兵庫県内と大阪市周辺の方は、対面でもご相談いただけます/);
   assert.match(spec('meeting').help, /ほかの地域で対面をご希望の場合/);
   assert.doesNotMatch(spec('meeting').help, /伺います/);
+  // 相談は対面かオンラインで受ける。メールだけの相談は選択肢でも補足でも案内しない。
+  assert.ok(spec('meeting').options.every(option => !option.includes('メール')));
+  assert.doesNotMatch(spec('meeting_location').help, /メール/);
   assert.match(spec('meeting').help, /オンラインでのご相談は全国から/);
   assert.ok(spec('meeting').help.includes(site.contact.initialConsultation));
   assert.ok(spec('meeting').help.includes(site.contact.meeting));
