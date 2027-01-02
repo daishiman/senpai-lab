@@ -47,7 +47,7 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
             {brief && work.description && <><dt>取り組みの内容</dt><dd><PhraseText text={work.description} /></dd></>}
             {work.details && (brief || work.description) && <><dt>紹介した背景</dt><dd><PhraseText text={work.details.context} /></dd></>}
             {work.details && <><dt>紹介した進め方</dt><dd><PhraseText text={work.details.approach} /></dd></>}
-            {brief && work.details?.outcome && <><dt>確認した変化</dt><dd><PhraseText text={work.details.outcome} />{work.details.outcomeNote && <PhraseText text={work.details.outcomeNote} />}</dd></>}
+            {brief && work.details?.outcome && <><dt>確認した変化</dt><dd><PhraseText text={work.details.outcome} /></dd>{work.details.outcomeNote && <dd><PhraseText text={work.details.outcomeNote} /></dd>}</>}
           </dl>
         </details>
       )}
