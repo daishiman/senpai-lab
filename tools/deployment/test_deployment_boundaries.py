@@ -105,7 +105,9 @@ class CloudflareBoundaryTest(LocalFixtureTest):
                 'kv_namespaces': {'ADMIN_ANALYTICS': {'namespace_id': ENV['ANALYTICS_KV_ID']}},
             }}},
         ]
-        cf.deployment_config(ENV, client, self.output)
+        with patch('builtins.print') as shown:
+            cf.deployment_config(ENV, client, self.output)
+        self.assertIn('サイト内検索のAI：接続なし', shown.call_args.args[0])
         self.assertTrue(self.output.is_file())
         self.assertEqual([entry.args[0] for entry in client.request.call_args_list], ['GET'] * 4)
         client.reset_mock()

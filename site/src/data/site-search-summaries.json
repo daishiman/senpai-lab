@@ -1,0 +1,192 @@
+{
+  "/": {
+    "text": "サービス全体の入口。できること、地域、相談の案内",
+    "hash": "962d5ed618629ce2",
+    "checked": "2027-01-02"
+  },
+  "/about/": {
+    "text": "事業の内容、所在地、対応地域などの基本情報",
+    "hash": "b36b140a2599b304",
+    "checked": "2027-01-02"
+  },
+  "/about/approach/": {
+    "text": "負担を減らす仕組みをどう考え、担当者が続けて改善できるようにするか",
+    "hash": "6a7424bdc50e8c6a",
+    "checked": "2027-01-02"
+  },
+  "/about/profile/": {
+    "text": "代表の経歴、人柄、活動の紹介",
+    "hash": "60915d3ea440574f",
+    "checked": "2027-01-02"
+  },
+  "/ai-cost/": {
+    "text": "件数・時間・時給から、月に浮く時間と費用、費用に見合うかを計算する",
+    "hash": "9e941e49a4793439",
+    "checked": "2027-01-02"
+  },
+  "/ai-policy/": {
+    "text": "AIに入れた情報の扱い、学習への利用、間違いを誰が確かめるか",
+    "hash": "8ea5ba73505ad84d",
+    "checked": "2027-01-02"
+  },
+  "/anti-social-forces-policy/": {
+    "text": "反社会的勢力とは取引しないという方針",
+    "hash": "618a2d0dc366baef",
+    "checked": "2027-01-02"
+  },
+  "/articles/": {
+    "text": "AI活用の記事の一覧",
+    "hash": "1ac9af095b7e6415",
+    "checked": "2027-01-02"
+  },
+  "/articles/ai-business-efficiency-examples/": {
+    "text": "議事録、手書きの配車表、見積書など、会社でのAIの使い道と実例",
+    "hash": "f5f63fd2c5ede744",
+    "checked": "2027-01-02"
+  },
+  "/articles/ai-harness-design/": {
+    "text": "会議の文字起こしから議事録、メール、予定、期限の通知まで自動にする例",
+    "hash": "4ee7b51eefc72455",
+    "checked": "2027-01-02"
+  },
+  "/articles/akashi-ai-consultation/": {
+    "text": "明石でAIを学ぶ・相談する方法。勉強会、法人研修、業務改善の選び方",
+    "hash": "7d49dc63b0e753e6",
+    "checked": "2027-01-02"
+  },
+  "/articles/compare-ai-research-results/": {
+    "text": "複数のAIで答えが違うとき、どれが正しいか確かめる方法",
+    "hash": "a966024defb08dde",
+    "checked": "2027-01-02"
+  },
+  "/articles/fax-order-ai-workflow/": {
+    "text": "FAXや手書きの注文を読み取り、Excelへの打ち直しをなくす例",
+    "hash": "ffa501ee6045c49e",
+    "checked": "2027-01-02"
+  },
+  "/articles/find-the-first-task/": {
+    "text": "何から始めるか迷う人へ。最初に頼む仕事と、見積もりや支援先の比べ方",
+    "hash": "d100d44a5351b63d",
+    "checked": "2027-01-02"
+  },
+  "/articles/hyogo-ai-community/": {
+    "text": "兵庫AIの交流会を立ち上げた理由と、初回で得た気づき",
+    "hash": "6aaf2d3af8ad4191",
+    "checked": "2027-01-02"
+  },
+  "/articles/parent-child-ai-game-workshop/": {
+    "text": "明石で子どもと保護者がAIでゲームを作った体験の様子",
+    "hash": "5f55922d1ad674c1",
+    "checked": "2027-01-02"
+  },
+  "/articles/review-an-ai-workflow/": {
+    "text": "AIの間違いやうそ、答えのばらつきを減らし、精度を上げる方法",
+    "hash": "88d331302f38f36a",
+    "checked": "2027-01-02"
+  },
+  "/articles/set-a-finish-line/": {
+    "text": "開発の前に小さな試作品を現場で試し、使えるか確かめる方法",
+    "hash": "4a30b1637eefd0cd",
+    "checked": "2027-01-02"
+  },
+  "/articles/training-by-individual-questions/": {
+    "text": "経験や仕事が違う社員が一緒に受けられる、質問形式のAI研修",
+    "hash": "44b727c8b1352cbc",
+    "checked": "2027-01-02"
+  },
+  "/articles/weekly-ai-adoption-2026-12-27/": {
+    "text": "ChatGPT、Gemini、Claudeのどれを仕事で使うか迷ったとき",
+    "hash": "fcc4439ed24f6bcd",
+    "checked": "2027-01-02"
+  },
+  "/articles/weekly-training-2026-12-30/": {
+    "text": "AI研修をオンラインではなく対面で行う理由",
+    "hash": "ff57a7e03dcff457",
+    "checked": "2027-01-02"
+  },
+  "/articles/weekly-workflows-2026-12-21/": {
+    "text": "仕組みを作る前に、情報を集めて考えを整理する進め方",
+    "hash": "5c22e3d3763c289b",
+    "checked": "2027-01-02"
+  },
+  "/contact/": {
+    "text": "無料相談の申し込みと問い合わせ。何を頼むか決まっていなくてもよい",
+    "hash": "c9fba1b0e1207e38",
+    "checked": "2027-01-02"
+  },
+  "/customer-harassment-policy/": {
+    "text": "カスタマーハラスメントへの対応の方針",
+    "hash": "a5e9db83ef50c962",
+    "checked": "2027-01-02"
+  },
+  "/faq/": {
+    "text": "料金、契約、研修、相談の準備、情報管理などの質問と短い答え",
+    "hash": "b1c8d30d38bf07fe",
+    "checked": "2027-01-02"
+  },
+  "/news/": {
+    "text": "イベントや勉強会の開催記録と更新のお知らせ",
+    "hash": "4d596f8c5b7b7ac3",
+    "checked": "2027-01-02"
+  },
+  "/privacy/": {
+    "text": "問い合わせで送った個人情報の使い道、外部への提供、Cookie",
+    "hash": "11fff9b0bf4cf32c",
+    "checked": "2027-01-02"
+  },
+  "/security-policy/": {
+    "text": "預けた資料やデータの保管、漏えいを防ぐ管理と、起きたときの対応",
+    "hash": "19876a4e45275b5a",
+    "checked": "2027-01-02"
+  },
+  "/services/": {
+    "text": "3つの支援の違いと料金の比較。開発が必要かどうか",
+    "hash": "715074d2e82160f4",
+    "checked": "2027-01-02"
+  },
+  "/services/ai-adoption/": {
+    "text": "入れたAIが使われないとき、今の道具のまま見直す支援と料金",
+    "hash": "725acbf37dbfbb1b",
+    "checked": "2027-01-02"
+  },
+  "/services/training/": {
+    "text": "社員向けAI研修の内容、人数別の料金、出張費、受け方",
+    "hash": "0508d864f81898a7",
+    "checked": "2027-01-02"
+  },
+  "/services/workflows/": {
+    "text": "転記・集計・日報などを自動化する開発の内容、月額、契約期間",
+    "hash": "19f13446b9533b28",
+    "checked": "2027-01-02"
+  },
+  "/terms/": {
+    "text": "サイトの利用条件と免責",
+    "hash": "b3515c89690c8958",
+    "checked": "2027-01-02"
+  },
+  "/works/": {
+    "text": "実績と地域活動の一覧",
+    "hash": "8bce226eac1a0090",
+    "checked": "2027-01-02"
+  },
+  "/works/akashi-ai-lab/": {
+    "text": "明石のAI勉強会の内容、日程、参加方法。初心者や親子も参加",
+    "hash": "164c7978a5f1fb34",
+    "checked": "2027-01-02"
+  },
+  "/works/hyogo-ai/": {
+    "text": "兵庫AIの交流会の日程、参加方法、開催記録",
+    "hash": "01cf6e76de12878b",
+    "checked": "2027-01-02"
+  },
+  "/works/practice/": {
+    "text": "他社への支援や研修の実績と、自社で作って使っている仕組み",
+    "hash": "e2aadb7f8de80a44",
+    "checked": "2027-01-02"
+  },
+  "/works/publishing/": {
+    "text": "YouTubeとnoteで発信している動画と記事",
+    "hash": "02f0fae43d406b58",
+    "checked": "2027-01-02"
+  }
+}

@@ -23,16 +23,19 @@ const wordGroups = [
   ['導入', 'どうにゅう'],
   ['自動化', 'じどうか'],
   ['日報', '業務日誌', '作業日報'],
-  ['議事録', '会議録', '会議メモ'],
+  ['議事録', '会議録', '会議メモ', 'ぎじろく'],
   ['作成', '作りたい'],
   ['ai', 'えーあい', '人工知能'],
   ['chatgpt', 'チャットgpt', 'チャットジーピーティー', 'chat gpt'],
 ]
 
+export function toHiragana(text: string) {
+  return text.toLowerCase().replace(/[ァ-ヶ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60))
+}
+
 // 全半角、英字の大小、仮名の違いをそろえる。表示する本文は変更しない。
 function normalize(text: string) {
-  return text.normalize('NFKC').toLowerCase()
-    .replace(/[ァ-ヶ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60))
+  return toHiragana(text.normalize('NFKC'))
     .replace(/相談料(?!金)/g, '相談料金')
     .replace(/(\d),(?=\d)/g, '$1')
     .replace(/(\d+)[かけ箇]月/g, '$1か月')

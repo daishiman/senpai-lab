@@ -1,0 +1,95 @@
+{
+  "examples": [
+    "サービスの違い",
+    "料金",
+    "支援実績",
+    "研修",
+    "相談の流れ",
+    "対応エリア"
+  ],
+  "pins": [
+    {
+      "words": ["料金", "費用", "値段", "価格"],
+      "path": "/services/",
+      "id": "service-workflows",
+      "label": "3つの支援の料金（税抜）",
+      "prices": true
+    },
+    {
+      "words": ["研修"],
+      "path": "/services/training/"
+    },
+    {
+      "words": ["自動化"],
+      "path": "/services/workflows/"
+    },
+    {
+      "words": ["相談", "問い合わせ"],
+      "path": "/contact/"
+    },
+    {
+      "words": ["サービスの違い", "サービス比較"],
+      "path": "/services/",
+      "id": "service-difference"
+    },
+    {
+      "words": ["支援実績", "導入事例"],
+      "path": "/works/practice/",
+      "id": "company-cases-title"
+    },
+    {
+      "words": ["相談の流れ"],
+      "path": "/contact/",
+      "id": "consultation-flow"
+    },
+    {
+      "words": ["対応エリア"],
+      "path": "/services/",
+      "id": "service-area"
+    }
+  ],
+  "weakPaths": [
+    "/anti-social-forces-policy/",
+    "/customer-harassment-policy/"
+  ],
+  "alias": {
+    "/": "トップ ホーム",
+    "/about/": "会社概要 会社情報 所在地 住所 どこにある 事業内容 運営会社 対応地域 大阪",
+    "/about/approach/": "考え方 進め方 こだわり 方針 理念 大切にしていること",
+    "/about/profile/": "代表者 誰がやっている 経歴 プロフィール 社長 講師 人柄 どんな人",
+    "/ai-cost/": "費用対効果 削減時間 計算 シミュレーション 試算 効果 いくら浮く 電卓 人件費",
+    "/ai-policy/": "AIの利用方針 学習に使われる 入力した情報 データの扱い AIルール 生成AIの規約",
+    "/anti-social-forces-policy/": "反社 暴力団 コンプライアンス",
+    "/articles/": "ブログ 記事 コラム お役立ち 読み物",
+    "/articles/ai-business-efficiency-examples/": "事例 活用例 使い道 何ができる 経理 営業 事務 建設 見積書 請求書 メール 残業 人手不足 楽にしたい 時短",
+    "/articles/ai-harness-design/": "議事録 会議 文字起こし ミーティング 打ち合わせ 録音 カレンダー タスク Gmail",
+    "/articles/akashi-ai-consultation/": "明石 神戸 近く 地元 相談先 どこに相談",
+    "/articles/compare-ai-research-results/": "ChatGPT Claude Gemini Grok 比較 違い 間違い 嘘 ハルシネーション 正確 調べもの",
+    "/articles/fax-order-ai-workflow/": "FAX ファックス 受注 注文書 発注 紙 手書き 読み取り OCR 転記 手入力 エクセル Excel",
+    "/articles/find-the-first-task/": "何から始める 始め方 最初 わからない 選び方 会社選び 導入手順",
+    "/articles/hyogo-ai-community/": "交流会 コミュニティ 仲間 イベント 兵庫",
+    "/articles/parent-child-ai-game-workshop/": "親子 子ども 子供 小学生 ゲーム 教室 体験 ワークショップ プログラミング",
+    "/articles/review-an-ai-workflow/": "精度 間違える うまくいかない 見直し 改善 確認 チェック ミス",
+    "/articles/set-a-finish-line/": "目標 ゴール 完成基準 成果 どこまで",
+    "/articles/training-by-individual-questions/": "研修 質問 個別 集合研修 ついていけない 人によって差 レベル",
+    "/articles/weekly-ai-adoption-2026-12-27/": "使われない 定着しない 社内に広める 導入 失敗",
+    "/articles/weekly-training-2026-12-30/": "研修 社員教育 勉強 教え方",
+    "/articles/weekly-workflows-2026-12-21/": "自動化 業務の流れ 手順",
+    "/contact/": "問い合わせ 連絡先 申し込み 電話 メール 予約 無料相談 話を聞きたい 見積もり 頼みたい",
+    "/customer-harassment-policy/": "カスハラ 迷惑行為 クレーム",
+    "/faq/": "質問 疑問 困った わからない よくある質問",
+    "/news/": "お知らせ 新着 最新情報 更新",
+    "/privacy/": "個人情報 プライバシーポリシー クッキー Cookie 情報の取り扱い",
+    "/security-policy/": "情報漏えい セキュリティ 安全 機密 漏れる 危険",
+    "/services/": "サービス一覧 メニュー できること 料金表 プラン 値段 比較",
+    "/services/ai-adoption/": "導入支援 顧問 伴走 コンサル 使われない 定着 契約期間 月額 毎月 業務改善 DX",
+    "/services/training/": "研修 講座 セミナー 教育 初心者 使い方 ChatGPT プロンプト 教えて 社内勉強会 パソコン苦手 リテラシー",
+    "/services/workflows/": "自動化 開発 システム アプリ 作ってほしい ツール 転記 入力 二重入力 手作業 エクセル 連携 RPA 日報 見積書 請求書 納期 いくら",
+    "/terms/": "利用規約 ルール 免責",
+    "/works/": "実績 事例 活動 一覧 導入事例",
+    "/works/akashi-ai-lab/": "勉強会 明石 参加 初心者 無料 日程 開催日 申し込み もくもく会",
+    "/works/hyogo-ai/": "交流会 兵庫 参加 日程 イベント 神戸",
+    "/works/practice/": "実績 導入事例 お客様 運送 配車 成果 事例",
+    "/works/publishing/": "YouTube SNS 動画 X 発信 登壇 チャンネル"
+  }
+}
