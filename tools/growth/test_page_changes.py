@@ -107,6 +107,24 @@ class PageChangesTest(unittest.TestCase):
             changes.record(self.history, ORIGIN, NOW + timedelta(days=offset), {'/': source(text)})
             self.assertEqual(days(), [['2027-02-02'], ['2027-02-02'], ['2027-02-04', '2027-02-02']][offset])
 
+    def test_each_detected_change_explains_only_one_manual_change(self):
+        for edits, checks, expected in (
+                # 2日続けて手動で直し、それぞれ翌朝に見つける。
+                ((2, 3), (2, 3, 4), ['2027-02-03', '2027-02-02']),
+                # 3日分を見つけた後の変化は、別の再編集として残す。
+                ((2, 3), (2, 3, 4, 5), ['2027-02-05', '2027-02-03', '2027-02-02']),
+                # 確認が空いた間の2回は、1度にまとめて見つかる。
+                ((2, 3), (2, 6), ['2027-02-03', '2027-02-02']),
+                ((2, 3), (2, 6, 7), ['2027-02-07', '2027-02-03', '2027-02-02']),
+                # 1回目はその日のうちに、2回目は翌朝に見つける。
+                ((2, 3), (1, 2, 4), ['2027-02-03', '2027-02-02'])):
+            with self.subTest(edits=edits, checks=checks):
+                self.path.unlink(missing_ok=True)
+                store_json(self.manual, {'manualPageUpdates': [{'path': '/', 'date': f'2027-02-0{day}', 'fields': ['body']} for day in edits]})
+                for day in checks:
+                    changes.record(self.history, ORIGIN, NOW + timedelta(days=day - 2), {'/': source(f'{day}日の本文')})
+                self.assertEqual([row['date'] for row in changes.timeline(self.history, ORIGIN, self.root, [])], expected)
+
     def test_manual_change_does_not_hide_another_field_or_a_second_edit(self):
         store_json(self.manual, {'manualPageUpdates': [{'path': '/', 'date': '2027-02-02', 'fields': ['body']}]})
         # 2日の朝に見つけた変更が手動の分なので、3日の変化は別の再編集として残す。

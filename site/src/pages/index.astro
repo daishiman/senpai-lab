@@ -332,6 +332,11 @@ const entity = {
   .service-title { margin: 0; font-size: var(--type-small); font-weight: 650; color: var(--muted); }
   .service-rate { margin-block: .4rem; }
   .service-links :global(.fact-list) { row-gap: .25rem; }
+  /* 文字を大きくして1行が短くなったら、項目名を文の上に置く。 */
+  @container (max-width: 17rem) {
+    .service-links :global(.fact-list) { grid-template-columns: minmax(0, 1fr); row-gap: .6rem; }
+    .service-links :global(.fact-list > div) { display: block; }
+  }
   /* 画面の幅ではなく、文字の大きさに対して余裕があるときだけ料金を右に並べる。 */
   @container (min-width: 34rem) {
     .service-links a { grid-template-columns: minmax(0, 1fr) 15rem; column-gap: 1rem; }

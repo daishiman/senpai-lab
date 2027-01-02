@@ -92,17 +92,17 @@ const entity = {
         <h2 id="areas-title">企業向けの支援内容と料金の目安</h2>
         <ul class="areas">
           <li>
-            <h3><SiteLink class="text-link" href={servicePath(workflows.slug)}>{workflows.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
+            <h3><SiteLink class="text-link title-link" href={servicePath(workflows.slug)}><PhraseText text={workflows.title} arrow="→" /></SiteLink></h3>
             <ServicePriceBrief service={workflows} />
             <p><PhraseText text="独自のアプリや業務自動化の仕組みが必要な場合は、設計・開発まで担当します。運送会社で配車表を撮影画像からデータ化するツールを開発しました。自身の業務では議事録作成から共有までの自動化や、SNS原稿づくりの仕組みを構築・改善しています。" /></p>
           </li>
           <li>
-            <h3><SiteLink class="text-link" href={servicePath(adoption.slug)}>{adoption.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
+            <h3><SiteLink class="text-link title-link" href={servicePath(adoption.slug)}><PhraseText text={adoption.title} arrow="→" /></SiteLink></h3>
             <ServicePriceBrief service={adoption} />
             <p><PhraseText text="既存のAIやアプリの標準機能を試し、業務手順の見直しだけで改善できるかも確かめます。企業での議事録作成支援では、AI未経験の担当者も使える作成手順を整えました。" /></p>
           </li>
           <li>
-            <h3><SiteLink class="text-link" href={servicePath(training.slug)}>{training.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
+            <h3><SiteLink class="text-link title-link" href={servicePath(training.slug)}><PhraseText text={training.title} arrow="→" /></SiteLink></h3>
             <ServicePriceBrief service={training} />
             <p><PhraseText text="上場企業でのプロンプト研修などを経験し、参加者によってAIの理解度や知りたいことが異なると学びました。法人研修では、社員が2時間、自分の担当業務に取り組みます。作業中に質問を受け、必要に応じてその場で操作を実演します。" /></p>
           </li>

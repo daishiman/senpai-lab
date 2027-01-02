@@ -1,7 +1,7 @@
 ---
 // 全文は詳細ページか「取り組みの詳細を見る」の中に置く。
 import PhraseText from './PhraseText.astro'
-import { storyLabels } from '../data/works'
+import { changeLabel, storyLabels } from '../data/works'
 
 export type Step = string | { text: string; human: true }
 
@@ -27,5 +27,5 @@ const story = rows.every(([label]) => (storyLabels as readonly string[]).include
     {sequence.map(({ text, human }) => <li class:list={{ 'human-step': human }}><p><PhraseText {text} /></p></li>)}
   </ol>
   : <dl class:list={['fact-list', { 'fact-story': story }]}>
-    {rows.map(([label, text]) => <div class:list={{ 'fact-change': label === '変化' }}><dt>{label}</dt><dd><PhraseText {text} emphasis={highlight && label === '変化' ? 'change' : undefined} /></dd></div>)}
+    {rows.map(([label, text]) => <div class:list={{ 'fact-change': label === changeLabel }}><dt>{label}</dt><dd><PhraseText {text} emphasis={highlight && label === changeLabel ? 'change' : undefined} /></dd></div>)}
   </dl>}

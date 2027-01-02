@@ -240,7 +240,7 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
       {faq && <FaqSection group={faq} title="よくある質問" serviceLayout />}
       <ServiceSection id="related" title="関連するサービス">
         <ul class="related-services">
-          {relatedServices.map(item => <li><h3><SiteLink class="text-link" href={servicePath(item.slug)}><PhraseText text={item.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3><p><PhraseText text={item.guideDescription} /></p></li>)}
+          {relatedServices.map(item => <li><h3><SiteLink class="text-link title-link" href={servicePath(item.slug)}><PhraseText text={item.title} arrow="→" /></SiteLink></h3><p><PhraseText text={item.guideDescription} /></p></li>)}
         </ul>
         {reading.length > 0 && <details class="related-sources" data-motion-disclosure>
           <summary>関連する読みもの</summary>

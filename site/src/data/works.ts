@@ -13,7 +13,8 @@ export interface WorkPhoto {
 type WorkGroup = 'hyogo-ai' | 'akashi-ai-lab' | 'practice'
 
 /** 事例を続けて読む話として見せる項目名。この名前だけで書いた要点は、項目名を文の上に置く。 */
-export const storyLabels = ['困りごと', '取り組み', '変化', '学び'] as const
+export const changeLabel = '変化'
+export const storyLabels = ['困りごと', '取り組み', changeLabel, '学び'] as const
 type BriefLabel = typeof storyLabels[number] | '会場' | '回数' | '内容'
 
 interface WorkFields {

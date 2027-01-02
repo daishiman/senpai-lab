@@ -69,7 +69,7 @@ const entity = {
         <ul class="service-links">
           {servicesInDisplayOrder.map(service => (
             <li>
-              <h3><SiteLink class="text-link" href={servicePath(service.slug)}>{service.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
+              <h3><SiteLink class="text-link title-link" href={servicePath(service.slug)}><PhraseText text={service.title} arrow="→" /></SiteLink></h3>
               <p><PhraseText text={service.guideDescription} /></p>
             </li>
           ))}

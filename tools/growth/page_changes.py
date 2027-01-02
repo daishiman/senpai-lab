@@ -168,12 +168,22 @@ def timeline(history, origin, root, improvements, state=None):
                 state['incomplete'] = True
                 continue
             observed.append((row, at))
-        seen = {(row['path'], field, at.astimezone(JST).date().isoformat()) for row, at in observed for field in row['fields']}
+        windows, explained = {}, {}
+        for row, at in observed:
+            previous = moment(row.get('previous_at'))
+            day, since = (value and value.astimezone(JST).date().isoformat() for value in (at, previous))
+            for field in row['fields']:
+                windows.setdefault((row['path'], field), []).append((at, since or day, day))
+        # 手動変更は日付だけなので、古い順に、その日を含む最初の未使用の観測を1つずつ対応させる。
+        for key, days in manual_days.items():
+            for edited in sorted(days):
+                if found := next((at for at, since, day in sorted(windows.get(key, ()))
+                                  if since <= edited <= day and (*key, at) not in explained), None):
+                    explained[*key, found] = edited
         for row, at in observed:
             # 日次観測が先のときも、同じ項目の次の変更をまたいで照合しない。
             previous, path = moment(row.get('previous_at')), row['path']
-            day, since = (value and value.astimezone(JST).date().isoformat() for value in (at, previous))
-            fields = []
+            day, fields = at.astimezone(JST).date().isoformat(), []
             for field in row['fields']:
                 key = path, field
                 candidates = published.get(key, ())
@@ -181,14 +191,14 @@ def timeline(history, origin, root, improvements, state=None):
                 following = min((pair for pair in candidates if at < pair[0] and
                                  (key not in next_change or pair[0] < next_change[key])), default=None)
                 next_change[key] = at
-                # 手動変更は日付だけなので、その日の後で最初に見つけた変化を同じ変更とみなす。
-                if since and any(since <= edited < day and (path, field, edited) not in seen for edited in manual_days.get(key, ())):
+                # 後日に見つけた手動変更は、変更した日の1件だけに数える。
+                if explained.get((*key, at), day) < day:
                     continue
                 value = row.get('observed', {}).get(field)
                 if not value or not any(pair and pair[1] == value for pair in (latest, following)):
                     fields.append(field)
             if fields:
-                add(path, at.astimezone(JST).date().isoformat(), fields, row['checked_at'])
+                add(path, day, fields, row['checked_at'])
     for key, found in times.items():
         rows[key].setdefault('verified_at', max(found).isoformat())
         # 同じ項目の再編集と、検索の集計日をまたぐ変更は時刻を残す。
