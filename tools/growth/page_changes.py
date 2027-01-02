@@ -9,7 +9,7 @@ import sys
 from zoneinfo import ZoneInfo
 
 from knowledge import save
-from monitor_common import JST, read_json
+from monitor_common import JST, moment, read_json
 from release import publication
 import site_consistency
 
@@ -49,12 +49,16 @@ class MainText(HTMLParser):
             self.parts.append(data)
 
 
+def fingerprint(value):
+    return sha256(''.join(value.split()).encode()).hexdigest()
+
+
 def fingerprints(html, titles, descriptions):
     parser = MainText()
     parser.feed(html)
     body = DATE.sub('', ''.join(parser.parts))
     values = (''.join(titles), ''.join(descriptions), body)
-    return {field: sha256(''.join(value.split()).encode()).hexdigest() for field, value in zip(FIELDS, values)}
+    return {field: fingerprint(value) for field, value in zip(FIELDS, values)}
 
 
 def history_file(history):
@@ -79,6 +83,7 @@ def record(history, origin, now, sources):
             unread = [route for route in missing if route not in sources]
         if not sources:
             return
+    last = state['checked_at']
     state['checked_at'] = now.isoformat()
     state['unconfirmed'] = unread if sources or unread else None
     for route, source in sources.items():
@@ -86,8 +91,10 @@ def record(history, origin, now, sources):
         previous = state['fingerprints'].get(route, current)
         fields = [key for key in FIELDS if previous[key] != current[key]]
         if fields:
-            state['changes'].append({'path': route, 'fields': fields, 'checked_at': now.isoformat()})
-        state['fingerprints'][route] = current
+            state['changes'].append({'path': route, 'fields': fields, 'checked_at': now.isoformat(),
+                                     'previous_at': previous.get('checked_at', last),
+                                     'observed': {key: current[key] for key in fields}})
+        state['fingerprints'][route] = {**current, 'checked_at': now.isoformat()}
     save(path, state)
 
 
@@ -103,9 +110,11 @@ def capture(history, origin, now):
             print(f'ページの変更は未確認です（{type(error).__name__}）', file=sys.stderr, flush=True)
 
 
-def timeline(history, origin, root, improvements):
+def timeline(history, origin, root, improvements, state=None):
     """同じページ・日本日付の項目をまとめる。公開確認日時があれば検索の集計日にも使う。"""
     rows, times = {}, {}
+    if state is None:
+        state = read_json(history_file(history), {})
 
     def add(path, day, fields, verified_at=None):
         date.fromisoformat(day)
@@ -113,17 +122,15 @@ def timeline(history, origin, root, improvements):
         row = rows.setdefault(key, {'path': path, 'date': day, 'fields': set()})
         row['fields'].update(field if field in FIELDS else 'body' for field in fields)
         if verified_at:
-            row['verified_at'] = verified_at
-            times.setdefault(key, set()).add(datetime.fromisoformat(verified_at))
+            times.setdefault(key, {}).setdefault(moment(verified_at), set()).update(fields)
+        return row
 
-    # 壊れた記録を「変更なし」と扱わない。
-    path = history_file(history)
-    state = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
-    if state.get('origin') == origin:
-        for row in state.get('changes', []):
-            add(row['path'], row['checked_at'][:10], row['fields'], row['checked_at'])
+    published = {}
     for row in read_json(root / 'site/src/data/search-intents.json', {}).get('manualPageUpdates', []):
-        add(row['path'], row['date'], row.get('fields', []))
+        try:
+            add(row['path'], row['date'], row.get('fields', []))
+        except (KeyError, TypeError, ValueError):
+            state['incomplete'] = True
     for item in improvements:
         if item.get('status') != 'updated' or not item.get('path') or item.get('origin', origin) != origin:
             continue
@@ -133,11 +140,34 @@ def timeline(history, origin, root, improvements):
         at = proof['verified_at']
         before = {**(item.get('before_display') or {}), **(item.get('before') or {})}
         fields = [key for key, value in (item.get('after') or {}).items() if before.get(key) != value]
-        add(item['path'], datetime.fromisoformat(at).astimezone(JST).date().isoformat(), fields, at)
+        row = add(item['path'], datetime.fromisoformat(at).astimezone(JST).date().isoformat(), fields, at)
+        row.setdefault('verified_at', at)
+        for field in fields:
+            if field in FIELDS and isinstance(item['after'][field], str):
+                published.setdefault((item['path'], field), []).append((moment(at), fingerprint(item['after'][field])))
+
+    if state.get('origin') == origin:
+        for row in state.get('changes', []):
+            if (not isinstance(row, dict) or not isinstance(row.get('path'), str) or not row['path']
+                    or not (at := moment(row.get('checked_at'))) or not isinstance(row.get('fields'), list)
+                    or not all(field in FIELDS for field in row['fields']) or not isinstance(row.get('observed', {}), dict)):
+                state['incomplete'] = True
+                continue
+            # 前回確認以降の最後の公開値と一致した項目だけ、観測分を除く。
+            previous, path = moment(row.get('previous_at')), row['path']
+            fields = []
+            for field in row['fields']:
+                candidates = published.get((path, field), ())
+                latest = max((pair for pair in candidates if previous and previous < pair[0] <= at), default=None)
+                if not latest or latest[1] != row.get('observed', {}).get(field):
+                    fields.append(field)
+            if fields:
+                add(path, at.astimezone(JST).date().isoformat(), fields, row['checked_at'])
     for key, found in times.items():
-        # 検索の集計日をまたぐ変更は、どの日に何度変えたかを比較へ渡す。
-        if len({at.astimezone(PACIFIC).date() for at in found}) > 1:
-            ats = [at.isoformat() for at in sorted(found)]
-            rows[key].update(verified_at=ats[-1], verified_ats=ats)
+        rows[key].setdefault('verified_at', max(found).isoformat())
+        # 同じ項目の再編集と、検索の集計日をまたぐ変更は時刻を残す。
+        repeated = sum(map(len, found.values())) > len(set().union(*found.values()))
+        if repeated or len({at.astimezone(PACIFIC).date() for at in found}) > 1:
+            rows[key]['verified_ats'] = [at.isoformat() for at in sorted(found)]
     return [{**rows[key], 'fields': [field for field in FIELDS if field in rows[key]['fields']]}
             for key in sorted(rows, reverse=True)]

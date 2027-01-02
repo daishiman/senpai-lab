@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import free_rank
 from hyogo_areas import NAMES as REGION_NAMES, PLACES as REGIONS, remove_prefecture
-from official_signals import normalized, regional_key, regional_targets, clusters
+from official_signals import normalized, position_rows, regional_key, regional_targets, clusters
 from knowledge import ROOT, daily_report
 from operating_schedule import SCREEN_SEARCH_STOP
 from search_rounds import (BROWSER_PROVIDERS, FOCUSED_WEB_IDS, RANKING_GOALS, TROUBLE_WEB_IDS,
@@ -107,19 +107,14 @@ def average_positions(history, origin, scope):
             record = daily_report(history, day, origin, 'overall')
         except (OSError, TypeError, KeyError, ValueError):
             return {}
-        block = next((x for x in record.get('extended', []) if x.get('dimensions') == ['page', 'query']
-                      and x.get('searchType') == 'web' and x.get('scope') == 'overall' and x.get('property') == 'website'), None)
-        if not block or block.get('limited') or block.get('status') not in ('ok', 'no_rows'):
+        rows = position_rows(record)
+        if rows is None:
             return {}
-        for row in block.get('rows', []):
-            keys = row.get('keys', [])
-            if len(keys) != 2 or not official(keys[0], origin):
-                continue
-            n, rank = row.get('impressions'), row.get('position')
-            if type(n) in (int, float) and n > 0 and type(rank) in (int, float) and rank >= 1:
-                total = totals[normalized(keys[1])]
-                total[0] += n
-                total[1] += n * rank
+        for url, query, views, rank in rows:
+            if official(url, origin):
+                total = totals[normalized(query)]
+                total[0] += views
+                total[1] += views * rank
     return {key: {'impressions': count, 'position': weighted / count} for key, (count, weighted) in totals.items()}
 
 

@@ -104,6 +104,10 @@ class RegionalTest(unittest.TestCase):
         with patch.object(reg,'daily_report',return_value={'extended':[block]}) as read:
             self.assertEqual(reg.average_positions(Path('.'),origin,scope), {'明石 ai':{'impressions':4,'position':4}})
             read.assert_called_once_with(Path('.'),date(2026,12,27),origin,'overall')
+            for broken in ([None], [{**block, 'rows': [None]}], [{**block, 'rows': [{'keys': None}]}]):
+                read.return_value = {'extended': broken}
+                self.assertEqual(reg.average_positions(Path('.'), origin, scope), {})
+            read.return_value = {'extended': [block]}
             block['limited'] = True
             self.assertEqual(reg.average_positions(Path('.'), origin, scope),{})
             read.side_effect = OSError()

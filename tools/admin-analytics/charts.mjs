@@ -26,6 +26,13 @@ export function escape(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 }
 
+export const conclusion = text => `<p class="conclusion">${escape(text)}</p>`;
+export const fold = (summary, html) => `<details class="more"><summary>${escape(summary)}</summary>${html}</details>`;
+
+export function block(id, title, body) {
+  return { id, title, body };
+}
+
 export function externalLink(value) {
   try {
     const url = new URL(value);

@@ -47,11 +47,26 @@ class RankDropsTest(unittest.TestCase):
         mixed['samples'][-1]['device'] = 'desktop'
         self.assertEqual(rank_drops.summary({'rows': [mixed]}), {'checked': 0, 'total': 1, 'items': []})
 
+    def saved(self, samples):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        history = Path(folder.name)
+        record = {'day': '2027-02-02', 'links': [{'host':'example.org','page':'/','title':'他社'}]*10, 'samples':samples}
+        state = {'current': {'day':'2027-02-09','status':'partial','used':2,'sent':[[TERM,'明石'],['欠損','明石']],
+                             'issues':[dict(seq=1,term=TERM,city='明石',cause='timeout')]},
+                 'last': {TERM:record, '欠損':None, '読めない語':dict(record,links=[None])},
+                 'diagnostics': {'2027-02-01': {'issues':[dict(seq=1,term=TERM,city='明石',cause='不明')]}}}
+        free_rank.store_json(history / 'organic-ranks/latest.json', state)
+        with patch.object(free_rank,'schedule',return_value=[TERM]):
+            return free_rank.summary(history)
+
     def test_lost_skips_shallow_and_unconfirmed_days(self):
         first = row(3, None)
         first['samples'] += [sample(3, None, 4), sample(4, 2, 3), sample(5, 0), sample(6, 12),
                              {'day': '2027-02-07', 'depth': 8}]
-        report = {'rows': [first], 'day': '2027-02-09', 'issues': [{'term':TERM, 'city':'北町'}]}
+        # 壊れた標本は、各判定に渡す前に保存記録の入口で除く。
+        report = self.saved(first['samples'])
+        first, = report['rows']
         item, = rank_drops.summary(report)['items']
         self.assertEqual(item['latest'], sample(2, None))
         self.assertFalse(item['investigate'])
@@ -86,9 +101,11 @@ class RankDropsTest(unittest.TestCase):
     def test_unreadable_samples_do_not_hide_the_other_days(self):
         first = row(2, None)
         first['samples'] += [None, '不正', dict(sample(3, None), day='unknown'), dict(sample(4, None), day=20270204), dict(sample(5, 1), day=None)]
-        item, = rank_drops.summary({'rows': [first]})['items']
+        report = self.saved(first['samples'] + [dict(sample(6, 3), device=[])])
+        self.assertEqual(report['rows'][0]['samples'], [sample(1, 2), sample(2, None)])
+        item, = rank_drops.summary(report)['items']
         self.assertEqual((item['kind'], item['latest']), ('lost', sample(2, None)))
-        self.assertEqual(rank_drops.summary({'rows': [dict(row(2), samples=None)]}), {'checked': 0, 'total': 1, 'items': []})
+        self.assertEqual(rank_drops.summary(self.saved(None)), {'checked': 0, 'total': 1, 'items': []})
 
     def test_two_drops_share_the_previous_seven_checks(self):
         base = [10, 10, 10, 10, 2, 2, 2, 2]

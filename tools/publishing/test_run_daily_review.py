@@ -92,6 +92,18 @@ class RunDailyReviewTest(unittest.TestCase):
             self.assertEqual(self.citations.call_count, 1 + len(daily.RETRY_TIMES))
             dashboard.assert_called_once()
 
+    def test_retry_syncs_saved_citations_once_after_interruption(self):
+        path = self.history / 'ai-citation/latest.json'
+        path.parent.mkdir(parents=True)
+        write_json(path, {'updated_at': DAY.replace(hour=8).isoformat()})
+        previous = {'status': '成功', 'date': DAY.isoformat()}
+        with patch.object(daily, 'latest_sync', return_value=previous), patch.object(daily, 'resume_if_due', return_value=False), \
+                patch.object(daily, 'sync_dashboard', return_value=({}, True)) as dashboard:
+            self.assertEqual(self.main(*daily.RETRY_TIMES[0]), 0)
+            previous['date'] = DAY.replace(hour=13).isoformat()
+            self.assertEqual(self.main(*daily.RETRY_TIMES[1]), 0)
+            dashboard.assert_called_once()
+
     def test_failed_citations_or_sync_do_not_stop_publication(self):
         self.citations.side_effect = [ValueError('非公開'), True, True]
         with patch.object(daily, 'resume_if_due', return_value=False) as ranks, \

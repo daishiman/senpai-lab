@@ -327,17 +327,21 @@ def _changed_copy(status):
     return before, after
 
 
-def improvement_history(history, limit=None):
+def improvement_history(history, limit=None, records=None):
     result = []
-    for file in sorted((file for file in (history / 'improvements').glob('*/status.json')
-                        if re.fullmatch(r'\d{4}-\d{2}-\d{2}(?:-\d{2})?', file.parent.name)), reverse=True)[:limit]:
-        status = read_json(file, {}) or {}
-        effects = sorted((history / 'effects' / file.parent.name).glob('*.json'))
-        effect = read_json(effects[-1], None) if effects else None
-        proposal = read_json(file.parent / 'draft' / 'result.json', {}) or {}
-        review = read_json(file.parent / 'review' / 'result.json', {}) or {}
+    if records is None:
+        records = open_items.improvement_records(history)
+    for name, status in reversed(records.items()):
+        if not status or not re.fullmatch(r'\d{4}-\d{2}-\d{2}(?:-\d{2})?', name):
+            continue
+        if len(result) == limit:
+            break
+        folder = history / 'improvements' / name
+        effect = page_comparisons.saved_effect(history, name)
+        proposal = read_json(folder / 'draft' / 'result.json', {})
+        review = read_json(folder / 'review' / 'result.json', {})
         before, after = _changed_copy(status)
-        row = {'period_end': file.parent.name[:10], **({'cycle_id': file.parent.name, 'slot': int(file.parent.name[-2:])} if len(file.parent.name) > 10 else {}), 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''),
+        row = {'period_end': name[:10], **({'cycle_id': name, 'slot': int(name[-2:])} if len(name) > 10 else {}), 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''),
                'path': status.get('path'), 'next_evaluation': status.get('next_evaluation'),
                **({'owner_wait': True} if status.get('status') == 'pending'
                   and status.get('pending_reason') == owner_interview.OWNER_CONFIRMATION else {}),
@@ -353,7 +357,7 @@ def improvement_history(history, limit=None):
             row['before'] = before
         if isinstance(row.get('baseline'), dict):
             row['baseline'] = _baseline_record(row['baseline'])
-        if state := publication(history, file.parent.name, status):
+        if state := publication(history, name, status):
             row['publication'] = state
         result.append(row)
     return result
@@ -1235,8 +1239,9 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     interviews = [{key: row.get(key) for key in ('id', 'kind', 'target', 'purpose', 'questions', 'status', 'created_at')}
                   for row in list_requests(history) if row.get('status') == 'pending']
     readings = reading_history(history, root)
-    improvements = improvement_history(history)
-    changes = page_comparisons.build(history, origin, root, improvements, end, day)
+    records = open_items.improvement_records(history)
+    improvements = improvement_history(history, records=records)
+    changes = page_comparisons.build(history, origin, root, improvements, end, day, records=records)
     status = system_status(history, private, configured, analysis, today=day)
     monitoring = monitor_timeline(history)
     cloudflare = cloudflare_observation(history)

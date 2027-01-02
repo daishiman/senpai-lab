@@ -49,7 +49,7 @@ test('Bright Dataの未接続・接続後の表示で重点語と追加枠を分
     rows:[], used:16,checked:16,quota:164,cap:5000,left:4984,message:'Bright Data'};
   const body = rankProgress({organic_check:report}).body;
   assert.match(body,/Bright Data[^]*本日の送信予定 164回[^]*4,984 \/ 5,000回[^]*毎朝優先[^]*追加枠/);
-  assert.match(body,/未送信分を先に[^]*15秒以上[^]*最大2巡[^]*非課金の通知が届いた分だけ戻します[^]*1条件3回まで[^]*次の予備回[^]*毎月1日[^]*更新を確かめて[^]*再確認を含めて1日最大320回/);
+  assert.match(body,/spread-5[^]*未送信分を先に[^]*15秒以上[^]*最大2巡[^]*非課金の通知が届いた分だけ戻します[^]*1条件3回まで[^]*次の予備回[^]*毎月1日[^]*更新を確かめて[^]*再確認を含めて1日最大320回/);
   assert.doesNotMatch(body, /次回更新日|undefined|原則隔日/);
 });
 
@@ -169,4 +169,18 @@ test('未接続の説明と、追加の対象語がない日の空の操作を�
   const report = rankProgress({organic_check:input});
   assert.doesNotMatch(report.body,/追加枠の検索語（0語）/);
   assert.match(report.body,/毎朝優先/);
+});
+
+test('読めない順位履歴を除き、深度のない旧順位と確認できた掲載なしは残す', () => {
+  const row={term:'兵庫 AI',day:'2027-01-02',results:[],depth:8};
+  const samples=[null,{day:'2026-02-30',position:4},row,{day:'2026-12-29',position:7},{day:'2026-12-31',position:null,depth:5}];
+  const html=rankProgress({organic_check:{rows:[{...row,samples}]}}).body;
+  assert.match(html,/順位は未確定[^]*5件に掲載なし[^]*7位/);
+  assert.doesNotMatch(html,/8件に掲載なし|2026-02-30/);
+});
+
+test('取得中は応答待ちを送信数から保留に足さない', () => {
+  const report={status:'running',used:1,checked:0,quota:5,rows:[]};
+  assert.match(rankProgress({organic_check:report}).body,/判定保留 未確認/);
+  assert.match(rankProgress({organic_check:{...report,used:2,rechecks:1,unconfirmed:1}}).body,/判定保留 1件/);
 });

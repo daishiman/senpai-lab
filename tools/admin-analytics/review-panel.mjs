@@ -1,4 +1,4 @@
-import { escape } from './charts.mjs';
+import { escape, fold } from './charts.mjs';
 import { shortDateTime } from './contact-display.mjs';
 
 const reviewDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : shortDateTime(value);
@@ -27,7 +27,7 @@ export function renderReviews(reviews, view, params = new URLSearchParams(), inl
   const items = (reviews.groups[view] ?? []).filter(item => (!selected || item.key === selected) && !inline.has(reviewKey(item.kind, item.key)));
   const unavailable = reviews.unavailable.includes(view);
   const completed = (reviews.completed?.[view] ?? []).slice().sort((a, b) => b.resolution.verified_at.localeCompare(a.resolution.verified_at));
-  const resolved = completed.length ? `<section class="review-panel" aria-label="根拠を確認した完了記録"><h2>根拠を確認した完了記録</h2><details class="more"><summary>完了した項目 ${completed.length}件の根拠を見る</summary><p class="muted">取得・点検・公開等の結果から対応を完了した項目です。</p><ul>${completed.map(item => `<li><div><strong>${escape(item.title)}</strong><small>${escape(reviewDate(item.resolution.verified_at))}・対応済み</small><p>${escape(item.resolution.evidence)}</p></div></li>`).join('')}</ul></details></section>` : '';
+  const resolved = completed.length ? `<section class="review-panel" aria-label="根拠を確認した完了記録"><h2>根拠を確認した完了記録</h2>${fold(`完了した項目 ${completed.length}件の根拠を見る`, `<p class="muted">取得・点検・公開等の結果から対応を完了した項目です。</p><ul>${completed.map(item => `<li><div><strong>${escape(item.title)}</strong><small>${escape(reviewDate(item.resolution.verified_at))}・対応済み</small><p>${escape(item.resolution.evidence)}</p></div></li>`).join('')}</ul>`)}</section>` : '';
   if (!items.length && !unavailable) return resolved;
   const rows = items.map(item => {
     const href = ['contacts','people'].includes(view) ? '/admin/analytics/?' + new URLSearchParams({view,id:item.key}) : null;

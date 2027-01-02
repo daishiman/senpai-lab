@@ -199,7 +199,10 @@ test('Bingの4つの件数を先に示し、今回と前回の結果は閉じた
       '/<img>/': { status: 'unavailable', last: { day: '2026-12-31', status: 'unseen' } },
     },
   };
+  const summary = part(main(page(input, 'search')), 'search-summary');
+  assert.match(summary,/Bingの発見状況が未取得のページが 1件/);
   const body = section(), first = closedRemoved(body);
+  assert.doesNotMatch(body,/発見状況の取得だけが失敗/);
   assert.match(first, /公開ページ 4件・最終確認日 2027-01-02/);
   for (const label of ['見つけて読みに来た', '見つけたが、まだ読みに来ていない', 'まだ見つかっていない', '取得できず']) {
     assert.ok(first.includes(label + '</th><td class="num">1</td>'));
@@ -232,7 +235,11 @@ test('AI Performanceの次回は日本の日付で7日後。集計がなくて�
   report.status = 'observed';
   report.citations = 0;
   report.checked_at = '2027-01-03T10:00:00+09:00';
-  assert.match(section(), /AI引用数 0/);
+  assert.match(section(), /AI引用数<\/th><td class="num">0/);
+  assert.equal(section().split('AI引用数').length,2);
+  report.citations = null;
+  report.pages = [{label:'/',citations:1}];
+  assert.match(part(main(page(input,'aio')),'aio-summary'),/BingなどのAI回答での引用数は未取得/);
   assert.doesNotMatch(section(), /公式画面での確認が必要/);
 });
 
@@ -737,4 +744,39 @@ test('照合先が明示的に空なら重点語から外した順位と空の�
   const input = full();
   input.scopes.queries.watch = [];
   assert.doesNotMatch(page(input, 'search'), /id="search-last"|印両方の語/);
+});
+
+test('公開の応答だけの失敗をGoogleの登録不足にしない',()=>{
+  const input=full();
+  Object.assign(input.insights.aio.visibility.index,{judged_count:1,total:1,checks:[{verdict:'PASS'}],
+    public_checks:[{path:'/',status:'ok',response_checks:[{path:'www',status:'fail'}]}]});
+  const html=main(page(input,'search'));
+  assert.match(part(html,'search-availability'),/公開に要対応/);
+  assert.match(part(html,'search-summary'),/公開検査で要対応 1件/);
+  assert.doesNotMatch(html,/検索への登録に要対応/);
+  Object.assign(input.insights.aio.visibility.index,{public_checks:[],indexed_count:0,registration_waiting:true});
+  assert.doesNotMatch(part(main(page(input,'search')),'search-summary'),/登録に要対応/);
+});
+
+test('表示の欠損を概要、検索、検索語との比較、施策で0回や減少にしない',()=>{
+  const input=full();
+  for(const current of [{'/':[null,2]},{'/':[1,2],'/a/':[-1,0]}]){
+    input.scopes.overall.current=current;
+    assert.match(main(page(input,'overview')), /検索表示<\/span><strong class="tile-value">—/);
+    const html=main(page(input,'search'));
+    assert.match(part(html,'search-summary'),/まだ数字がないもの：Google検索の表示回数/);
+    assert.match(part(html,'search-queries'),/同じ7日間の表示回数は集計待ち/);
+    assert.match(main(page(input,'actions')), /表示未取得/);
+  }
+  input.scopes.overall.current={'/':[0,0]};
+  assert.match(main(page(input,'search')),/検索全体の表示 <strong>0回/);
+});
+
+test('相談ページへのクリックに欠損や負数があれば合計を出さない',()=>{
+  const input=full();
+  for(const count of [null,-1]){
+    input.scopes.ga4.current.events={'/ / contact_guide_click':count,'/a/ / contact_guide_click':2};
+    assert.match(part(main(page(input,'destinations')),'form-journey'),/相談ページへのクリック<\/span><strong class="tile-value">—/);
+    assert.match(main(page(input,'actions')), /相談ページへ 未取得/);
+  }
 });

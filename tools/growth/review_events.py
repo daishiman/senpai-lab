@@ -363,7 +363,9 @@ def evidence_resolution(history, insights, event):
     if not ((insights.get('aio') or {}).get('visibility') or {}).get('findings', {}).get('items'):
         return None
     record = latest(history, insights.get('origin'), date.today())
-    matched = [item for item in record.get('items', []) if item['status'] == 'matched']
+    if not record.get('complete') or any(item['status'] == 'unconfirmed' for item in record['items']):
+        return None
+    matched = [item for item in record['items'] if item['status'] == 'matched']
     if not matched or problems(record) or record['date'] < event['observed_on']:
         return None
     return {'verified_at': record['checked_at'],

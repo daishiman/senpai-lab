@@ -1,6 +1,5 @@
 """公開サイトの検索・回答時取得の前提を実配信で検査する。掲載・引用の観測は別途行う。"""
 from http.client import HTTPException
-from xml.etree import ElementTree
 
 from monitor_common import read_json, store_json
 from public_checks import MAX_ROUTES
@@ -45,7 +44,7 @@ def inspect(origin, day, fetcher=fetch, *, retry_articles=()):
         return {'issues': issues + unavailable, 'unavailable': bool(unavailable)}
     try:
         routes = public_sitemap_routes(sitemap_urls(sitemap.encode()), origin)
-    except (ValueError, ElementTree.ParseError):
+    except ValueError:
         return {'issues': [*issues, '/sitemap.xml 公開URLとXML形式を確認してください']}
     articles = sorted(route for route in routes if route.startswith('/articles/') and route != '/articles/')
     if not articles or not 0 < len(routes) <= MAX_ROUTES:
@@ -117,7 +116,7 @@ def refresh(history, origin, now, *, fetcher=fetch):
         result['status'] = 'fail' if result['issues'] else 'ok'
         if result.pop('unavailable', False):
             result['status'] = 'unknown'
-    except (OSError, ValueError, ElementTree.ParseError, HTTPException) as error:
+    except (OSError, ValueError, HTTPException) as error:
         # 外部の応答本文・URL・例外メッセージを台帳へ転送しない。
         result.update(status='unknown', issues=[f'公開配信を確認できません（{type(error).__name__}）'])
     if result['status'] != 'ok':

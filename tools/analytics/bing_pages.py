@@ -1,12 +1,11 @@
 """Bingが公開ページを見つけた日と、最後に読みに来た日を確かめる。"""
 
-from datetime import date
+from datetime import date, datetime
 import re
 from time import sleep
-from xml.etree.ElementTree import ParseError
 
-from monitor_common import JST, read_json, store_json
-from public_checks import fetch, public_sitemap_routes, sitemap_urls, MAX_ROUTES
+from monitor_common import JST, moment, read_json, store_json
+from public_checks import fetch, published_paths
 
 LIMIT = 60
 STATES = ('crawled', 'discovered', 'unseen', 'unavailable')
@@ -28,10 +27,17 @@ def saved_attempts(value):
     return value if type(value) is int and value >= 0 else LIMIT
 
 
+def page_status(discovered, crawled):
+    if not discovered:
+        return None if crawled else 'unseen'
+    return 'crawled' if crawled else 'discovered'
+
+
 def saved_last(last):
-    valid = (isinstance(last, dict) and saved_day(last.get('day')) and last.get('status') in STATES[:3]
-             and all(last.get(key) is None or saved_day(last[key]) for key in ('discovered', 'crawled')))
-    return last if valid else None
+    if (isinstance(last, dict) and saved_day(last.get('day')) and last.get('status') in STATES[:3]
+            and all(key in last and (last[key] is None or saved_day(last[key])) for key in ('discovered', 'crawled'))
+            and last['status'] == page_status(last['discovered'], last['crawled'])):
+        return last
 
 
 def summarize(pages, **state):
@@ -44,22 +50,27 @@ def saved_report(report):
     """保存済みの確認結果。読めないページだけを未確認へ戻し、残りは続きに使う。"""
     if not isinstance(report, dict) or not report:
         return {}
+    day = saved_day(report.get('day'))
     pages, rows = {}, report.get('pages')
     for path, row in rows.items() if isinstance(rows, dict) else ():
         row = row if isinstance(row, dict) else {}
         last = saved_last(row.get('last'))
-        pages[path] = {'status': last['status'] if last and row.get('status') == last['status'] else 'unavailable', 'last': last}
+        current = last and last['day'] == day and row.get('status') == last['status']
+        pages[path] = {'status': last['status'] if current else 'unavailable', 'last': last}
     resume = report.get('resume')
-    return summarize(pages, day=saved_day(report.get('day')), attempts=saved_attempts(report.get('attempts')),
+    return summarize(pages, day=day, attempts=saved_attempts(report.get('attempts')),
                      resume=resume if isinstance(resume, str) else None, sitemap_current=report.get('sitemap_current') is True)
 
 
-def published_paths(origin):
-    body, mime, _ = fetch(origin + '/sitemap.xml')
-    paths = public_sitemap_routes(sitemap_urls(body), origin)
-    if mime not in {'application/xml', 'text/xml'} or '/' not in paths or len(paths) > MAX_ROUTES:
-        raise ValueError('公開サイトマップを確認できません')
-    return sorted(paths)
+def refresh_due(prior, now):
+    connection, pages = prior['api_connection'], prior.get('url_info', {})
+    checked = moment(connection.get('checked_at'))
+    if not checked or checked.astimezone(JST).date() != now.astimezone(JST).date() or connection['status'] == 'error':
+        return True
+    # サイトマップの取得失敗や、1ページだけ読めなかった場合も補う。
+    pending = not pages.get('sitemap_current') or not pages.get('counts') or pages['counts']['unavailable'] > 0
+    return (connection['status'] == 'observed' and prior.get('registration', {}).get('status') == 'verified'
+            and pages.get('attempts', 0) < LIMIT and pending)
 
 
 def page_day(value, api_day):
@@ -73,10 +84,10 @@ def page_day(value, api_day):
 def observation(row, url, day, api_day):
     discovered = page_day(row['DiscoveryDate'], api_day)
     crawled = page_day(row['LastCrawledDate'], api_day)
-    if row.get('Url', url) != url or (crawled and not discovered):
+    status = page_status(discovered, crawled)
+    if row.get('Url', url) != url or not status:
         raise ValueError('ページの確認結果が一致しません')
     # 正常なページでもHttpStatusやDocumentSizeが0になる。
-    status = 'crawled' if crawled else 'discovered' if discovered else 'unseen'
     return {'day': day, 'status': status, 'discovered': discovered, 'crawled': crawled}
 
 
@@ -84,8 +95,8 @@ def refresh_pages(previous, origin, now, api_day, get_info, quota):
     day = now.astimezone(JST).date().isoformat()
     prior = previous.get('pages', {})
     try:
-        paths = published_paths(origin) if get_info else None
-    except (OSError, ValueError, LookupError, ParseError):
+        paths = sorted(published_paths(origin, fetch)) if get_info else None
+    except (OSError, ValueError):
         paths = None
 
     # 日をまたいでも中断したページから再開する。前回の成功は今回の件数に混ぜない。
@@ -100,17 +111,27 @@ def refresh_pages(previous, origin, now, api_day, get_info, quota):
         start = pending.index(resume)
         pending = pending[start:] + pending[:start]
     # 結果の保存に失敗した回も数えるため、送った回数は結果と別に残す。
-    used = read_json(quota, {})
-    attempts = max(saved_attempts(row.get('attempts')) if row.get('day') == day else 0 for row in (previous, used))
+    attempts = previous['attempts'] if previous.get('day') == day else 0
+    if quota.exists():
+        used = read_json(quota, {})
+        recorded = saved_day(used.get('day'))
+        if not recorded or recorded > day:
+            attempts = LIMIT
+        elif recorded == day:
+            attempts = max(attempts, saved_attempts(used.get('attempts')))
     for resume in pending:
         if not paths or attempts >= LIMIT:
             break
         if attempts:
             sleep(1)
+        if datetime.now(JST).date().isoformat() != day:
+            break
         attempts += 1
         url = origin + resume
         try:
             store_json(quota, {'day': day, 'attempts': attempts})
+            if datetime.now(JST).date().isoformat() != day:
+                break
             row = get_info(url)
         except PageDataError:
             continue

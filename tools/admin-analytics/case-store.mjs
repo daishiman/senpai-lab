@@ -50,17 +50,9 @@ export function judgeVerdict(region, service, next) {
   return 'pending';
 }
 
-export function tokyoDate(value) {
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.valueOf())) return null;
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(date);
-  const pick = type => parts.find(part => part.type === type)?.value;
-  const year = pick('year');
-  const month = pick('month');
-  const day = pick('day');
-  return year && month && day ? `${year}-${month}-${day}` : null;
+export function tokyoDate(value = new Date()) {
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf()) ? null : date.toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
 }
 
 export function caseWindows(now = new Date()) {
@@ -80,7 +72,10 @@ function asDate(now) {
   return Number.isNaN(date.valueOf()) ? new Date() : date;
 }
 
-function addDays(isoDate, days) {
+export const validDay = day => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)
+  && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0,10) === day;
+
+export function addDays(isoDate, days) {
   const [year, month, day] = isoDate.split('-').map(Number);
   return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
 }

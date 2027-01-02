@@ -10,10 +10,9 @@ import sys
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
-from xml.etree.ElementTree import ParseError
 
 from hourly_remote import ORIGIN, ERRORS, JST, DATABASE, Cloudflare, query, required, verify_storage
-from public_checks import fetch, public_page, public_sitemap_routes, sitemap_urls, MAX_ROUTES
+from public_checks import fetch, public_page, published_paths
 from verify_deployed import NoRedirect
 
 KIND = 'indexnow'
@@ -33,12 +32,9 @@ def current_pages(key, reader=fetch, inspect=public_page):
             or not any('noindex' in header.lower().replace(',', ' ').split() for header in robots)):
         raise ValueError('IndexNow所有確認ファイルが不一致')
     build = reader(ORIGIN + '/build-info.json')[0]
-    sitemap, mime, _ = reader(ORIGIN + '/sitemap.xml')
-    routes = public_sitemap_routes(sitemap_urls(sitemap), ORIGIN)
-    if mime not in {'application/xml', 'text/xml'} or '/' not in routes or len(routes) > MAX_ROUTES:
-        raise ValueError('公開サイトマップが不正')
+    routes = sorted(published_paths(ORIGIN, reader))
     with ThreadPoolExecutor(max_workers=8) as pool:
-        pages = dict(zip(sorted(routes), pool.map(lambda path: signature(inspect(ORIGIN, path)), sorted(routes))))
+        pages = dict(zip(routes, pool.map(lambda path: signature(inspect(ORIGIN, path)), routes)))
     if reader(ORIGIN + '/build-info.json')[0] != build:
         raise ValueError('確認中に配信版が変更された')
     return pages
@@ -83,7 +79,7 @@ def notify(client, database, key, now, inspect=current_pages, sender=submit):
         query(client, database, '''INSERT INTO monitor_snapshots(kind,record_key,payload_json,updated_at) VALUES(?,?,?,?)
             ON CONFLICT(kind,record_key) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at''',
               KIND, 'accepted', json.dumps(accepted), now.isoformat())
-    except (*ERRORS, ParseError):
+    except ERRORS:
         result['status'] = 'unavailable'
     return result
 

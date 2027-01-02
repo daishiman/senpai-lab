@@ -1,10 +1,8 @@
-import { caseWindows } from './case-store.mjs';
+import { caseWindows, validDay } from './case-store.mjs';
 
 // 画面を開いた日ではなく、GA4の集計最終日までの7日間にそろえる。
 export function contactPeriod(end) {
-  if (typeof end !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(end)) return null;
-  const period = caseWindows(end).current;
-  return period.end === end ? period : null;
+  return validDay(end) ? caseWindows(end).current : null;
 }
 
 export async function receivedForPeriod(d1, end) {

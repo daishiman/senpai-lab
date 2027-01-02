@@ -4,6 +4,7 @@
 import { getReplyContext, getPersonReplies } from './contact-replies.mjs';
 import { sourceExpression } from './contact-source.mjs';
 import { parsedMetadata } from './contact-http.mjs';
+import { addDays, caseWindows, tokyoDate } from './case-store.mjs';
 import { receivedForPeriod } from './contact-journey.mjs';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -118,34 +119,16 @@ async function contactSummary(d1, view, end) {
     `SELECT status, COUNT(*) as count FROM contacts GROUP BY status`
   ).all();
   const byStatus = Object.fromEntries((statusCounts.results ?? []).map(row => [row.status, row.count]));
-  const totalPeople = await d1.prepare('SELECT COUNT(*) as total FROM people').first();
-  if (view === 'actions') {
-    return { byStatus, totalPeople: totalPeople?.total, received: await receivedForPeriod(d1, end), receivedEnd: end };
+  if (view === 'contacts') {
+    const { current, previous } = caseWindows(addDays(tokyoDate(), -1));
+    const midnight = day => new Date(day + 'T00:00:00+09:00').toISOString();
+    const receivedIn = async period => (await d1.prepare('SELECT COUNT(*) AS count FROM contacts WHERE received_at>=? AND received_at<?')
+      .bind(midnight(period.start), midnight(addDays(period.end, 1))).first())?.count ?? 0;
+    return { byStatus, received: await receivedIn(current), receivedPrevious: await receivedIn(previous) };
   }
-  const sourceCounts = await d1.prepare(
-    `SELECT ${sourceExpression('c')} AS source, COUNT(*) as count FROM contacts c GROUP BY ${sourceExpression('c')}`
-  ).all();
-  const recentContacts = await d1.prepare(
-    `SELECT c.id, ${sourceExpression('c')} AS source, c.name, c.subject, c.status, c.received_at FROM contacts c ORDER BY c.received_at DESC LIMIT 5`
-  ).all();
-
-  const bySource = Object.fromEntries((sourceCounts.results ?? []).map(row => [row.source, row.count]));
-  const totalContacts = Object.values(byStatus).reduce((sum, count) => sum + count, 0);
-  const localToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' }).format(new Date());
-  const midnight = Date.parse(`${localToday}T00:00:00+09:00`);
-  const iso = offset => new Date(midnight - offset * 86400000).toISOString();
-  const receivedIn = async (start, end) => (await d1.prepare('SELECT COUNT(*) AS count FROM contacts WHERE received_at>=? AND received_at<?').bind(start, end).first())?.count ?? 0;
-  const received = await receivedIn(iso(7), iso(0));
-  const receivedPrevious = await receivedIn(iso(14), iso(7));
-
-
-  return {
-    totalContacts, received, receivedPrevious,
-    totalPeople: totalPeople?.total ?? 0,
-    byStatus,
-    bySource,
-    recent: recentContacts.results ?? [],
-  };
+  const people = await d1.prepare('SELECT COUNT(*) as total FROM people').first();
+  return { byStatus, totalPeople: people?.total,
+    ...(view === 'actions' ? { received: await receivedForPeriod(d1, end), receivedEnd: end } : {}) };
 }
 
 // ---- 受信の書き込み（Google Form / LINE Webhook から呼ばれる） ----
@@ -288,7 +271,7 @@ export async function getContactContext(env, params, view, end) {
   try {
     if (view === 'overview' || view === 'actions') {
       const summary = await contactSummary(d1, view, end);
-      return { connected: true, view, ...summary, sourceSettings: { google_form: Boolean(env.CONTACT_FORM_SECRET), line: Boolean(env.LINE_CHANNEL_SECRET),gmail:Boolean(env.CONTACT_GMAIL_INBOUND_SECRET && env.CONTACT_GMAIL_INBOUND_LABEL_ID) } };
+      return { connected: true, view, ...summary };
     }
     if (view === 'contacts') {
       if (params.get('mode') === 'new') return { connected:true, view:'contact_new', nonce:uuid() };
@@ -297,7 +280,7 @@ export async function getContactContext(env, params, view, end) {
         const contact = await getContact(d1, id);
         return { connected: true, view: 'contact_detail', contact, replies: await getReplyContext(env, contact, params) };
       }
-      return { connected: true, view, params, summary: await contactSummary(d1), sourceSettings:{google_form:Boolean(env.CONTACT_FORM_SECRET),line:Boolean(env.LINE_CHANNEL_SECRET),gmail:Boolean(env.CONTACT_GMAIL_INBOUND_SECRET&&env.CONTACT_GMAIL_INBOUND_LABEL_ID)}, ...await listContacts(d1, params) };
+      return { connected: true, view, params, summary: await contactSummary(d1, view), sourceSettings:{google_form:Boolean(env.CONTACT_FORM_SECRET),line:Boolean(env.LINE_CHANNEL_SECRET),gmail:Boolean(env.CONTACT_GMAIL_INBOUND_SECRET&&env.CONTACT_GMAIL_INBOUND_LABEL_ID)}, ...await listContacts(d1, params) };
     }
     if (view === 'people') {
       const id = params.get('id');

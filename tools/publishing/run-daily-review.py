@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/growth'))
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
-from monitor_common import PRIVATE, JST, notify, read_json, write_json
+from monitor_common import PRIVATE, JST, moment, notify, read_json, write_json
 from open_items import DONE, latest_sync, notify_owner
 from operating_schedule import RETRY_TIMES, REVIEW_TIME, cycle_folder, lock_wait_seconds, due_review_hours
 from owner_interview import list_requests
@@ -103,7 +103,11 @@ def main():
                     # 残高確認で停止した時も停止理由の保存を同期対象に含める。
                     updated = path.is_file() and before != path.stat().st_mtime_ns
                     previous = latest_sync(HISTORY)
-                    if ran or updated or (previous.get('status') == '失敗' and previous.get('reason') != 'unset'):
+                    # 引用を保存した直後に中断した回も、順位とまとめて同期する。
+                    cited = moment(read_json(HISTORY / 'ai-citation/latest.json', {}).get('updated_at'))
+                    synced_at = moment(previous.get('date')) if previous.get('status') == '成功' else None
+                    pending = previous.get('status') == '失敗' or cited and (not synced_at or cited > synced_at)
+                    if ran or updated or (pending and previous.get('reason') != 'unset'):
                         _, synced = sync_dashboard(ROOT, HISTORY, PRIVATE, ORIGIN, datetime.now(JST))
                         codes.append(int(not synced))
                 codes.append(review(datetime.now(JST)))

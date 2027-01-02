@@ -3,7 +3,6 @@
 import json
 from collections import Counter
 from copy import deepcopy
-from datetime import date, datetime
 import re
 import sqlite3
 from pathlib import Path
@@ -35,45 +34,27 @@ def search_summary(memory):
 
 def citation_summary(history, prompts):
     """CLIの参考値だけを組み立てる。壊れた記録があっても従来の表示を保つ。"""
-    from ai_citation import PAGE, PROVIDERS, REASONS
-    from monitor_common import JST, read_json
-    try:
-        state = read_json(history / 'ai-citation/latest.json', {})
-        if not state:
-            return None
-        day = date.fromisoformat(state['day'])
-        updated = datetime.fromisoformat(state['updated_at'])
-        if updated.tzinfo is None:
-            return None
-        known = {prompt['id'] for prompt in prompts}
-        results, completed = [], set()
-        for key, row in state['results'].items():
-            identifier, provider = key.split(':')
-            if identifier not in known or provider not in PROVIDERS:
-                continue
-            checked = date.fromisoformat(row['checked_on'])
-            outcome, found = row['outcome'], row['found']
-            if checked > day or outcome not in ('cited', 'named', 'absent') or (found is not None and type(found) is not bool):
-                return None
-            result = {'prompt_id': identifier, 'provider': provider, 'checked_on': checked.isoformat(),
-                      'outcome': outcome, 'found': found}
-            if outcome == 'cited' and PAGE.fullmatch(row.get('cited_path', '')):
-                result['cited_path'] = row['cited_path']
-            results.append(result)
-            if checked == day:
-                completed.add(key)
-        issues = Counter()
-        for key, trial in state['attempts'].items():
-            identifier, provider = key.split(':')
-            if identifier in known and provider in PROVIDERS and key not in completed:
-                issues[provider, REASONS[trial['reason']]] += 1
-        return {'day': day.isoformat(), 'updated_at': updated.astimezone(JST).isoformat(timespec='seconds'),
-                'providers': [{'key': key, 'name': name} for key, name in PROVIDERS.items()],
-                'target': len(completed) + issues.total(), 'done': len(completed),
-                'issues': [{'provider': key, 'reason': reason, 'count': count} for (key, reason), count in issues.items()],
-                'results': results}
-    except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+    from ai_citation import PAGE, PROVIDERS, REASONS, load_state, unfinished
+    state, held = load_state(history / 'ai-citation/latest.json')
+    if not state or not state['day']:
         return None
+    known = {f"{prompt['id']}:{provider}" for prompt in prompts for provider in PROVIDERS}
+    results = []
+    for key, row in state['results'].items():
+        if key not in known or key in held:
+            continue
+        result = {name: row[name] for name in ('prompt_id', 'provider', 'checked_on', 'outcome', 'found')}
+        path = row.get('cited_path')
+        if row['outcome'] == 'cited' and isinstance(path, str) and PAGE.fullmatch(path):
+            result['cited_path'] = path
+        results.append(result)
+    issues = Counter((key.split(':')[1], REASONS[reason]) for key, reason in unfinished(state, held).items() if key in known)
+    done = sum(row['checked_on'] == state['day'] for row in results)
+    return {'day': state['day'], 'updated_at': state['updated_at'],
+            'providers': [{'key': key, 'name': name} for key, name in PROVIDERS.items()],
+            'target': done + issues.total(), 'done': done,
+            'issues': [{'provider': key, 'reason': reason, 'count': count} for (key, reason), count in issues.items()],
+            'results': results}
 
 
 def load_sync_credentials(config_path, root, origin):

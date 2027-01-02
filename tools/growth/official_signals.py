@@ -11,8 +11,8 @@ from pathlib import Path
 import unicodedata
 from zoneinfo import ZoneInfo
 
-from knowledge import ROOT, daily_report, save
-from measurement_policy import search_comparison_start
+from knowledge import ROOT, daily_report, save, settled_search
+from measurement_policy import SETTLING_DAYS, search_comparison_start
 from monitor_common import read_json
 from hyogo_areas import FIRST, NAMES as REGION_NAMES, PLACES as REGIONS, PREFECTURE_KEY, remove_prefecture
 from operating_schedule import SCREEN_SEARCH_STOP
@@ -21,8 +21,6 @@ from owner_interview import OWNER_CONFIRMATION
 SCOPE = 'official'
 PACIFIC = ZoneInfo('America/Los_Angeles')  # Search Consoleの日付。
 WINDOW = 28
-# 検索の集計が空だった直近の日を、確定した0件とみなすまでに確かめ直す日数。
-SETTLING_DAYS = 3
 # 1日だけ・数回だけの表示は偶然を含むため、改善の根拠にしない。
 QUERY_DAYS, QUERY_VIEWS, QUERY_POSITION = 2, 3, 20
 PAGE_VIEWS = 50
@@ -72,21 +70,35 @@ def reports(history, origin, days, scope):
     return result
 
 
+def position_rows(report):
+    """ページと検索語の明細。読めない順位があっても通常の集計は使う。"""
+    extended = report.get('extended')
+    if not isinstance(extended, list):
+        return None
+    block = next((row for row in extended if isinstance(row, dict) and row.get('dimensions') == ['page', 'query']
+                  and row.get('searchType') == 'web' and row.get('scope') == 'overall' and row.get('property') == 'website'), None)
+    if not block or block.get('limited') or block.get('status') not in ('ok', 'no_rows') or not isinstance(block.get('rows'), list):
+        return None
+    found = []
+    for row in block['rows']:
+        keys = row.get('keys') if isinstance(row, dict) else None
+        if not isinstance(keys, list) or len(keys) != 2 or not all(isinstance(key, str) for key in keys):
+            continue
+        views, rank = row.get('impressions'), row.get('position')
+        if type(views) in (int, float) and views > 0 and type(rank) in (int, float) and rank >= 1:
+            found.append((*keys, views, rank))
+    return found if found or block['status'] == 'no_rows' else None
+
+
 def positions(report, origin):
     """検索語別の平均順位（表示回数で加重）。分からない語は含めない。"""
     totals = {}
-    extended = report.get('extended')
-    for block in extended if isinstance(extended, list) else []:
-        if not isinstance(block, dict) or (block.get('scope'), block.get('dimensions')) != ('overall', ['page', 'query']) or block.get('searchType') != 'web':
-            continue
-        for row in block.get('rows') or []:
-            url, query = row['keys']
-            views, position = row.get('impressions') or 0, row.get('position')
-            if views and position and url.startswith(origin.rstrip('/') + '/'):
-                path = '/' + url.partition('://')[2].partition('/')[2].partition('?')[0].partition('#')[0]
-                total = totals.setdefault((path, query), [0, 0])
-                total[0] += views
-                total[1] += views * position
+    for url, query, views, position in position_rows(report) or []:
+        if url.startswith(origin.rstrip('/') + '/'):
+            path = '/' + url.partition('://')[2].partition('/')[2].partition('?')[0].partition('#')[0]
+            total = totals.setdefault((path, query), [0, 0])
+            total[0] += views
+            total[1] += views * position
     return {key: weighted / views for key, (views, weighted) in totals.items()}
 
 
@@ -402,24 +414,18 @@ def focus(source):
     return {'aim': aim, 'intents': source.get('intents', [])}
 
 
-def totals(history, origin, path, days, read=reports):
-    """(表示, クリック, 取得できた日数)。集計にそのページの行がない日は0回、集計自体がない日は数えない。"""
-    found = [report['rows'].get(path, (0, 0)) for report in read(history, origin, days, 'overall').values()]
+def comparison_days(history, origin, changed, read, exclude=()):
+    def period(first, last):
+        return [reports for day in usable_days(history, origin, first, last)
+                if day not in exclude and (reports := read(day))]
+
+    return (period(changed - timedelta(days=WINDOW), changed - timedelta(days=1)),
+            period(changed + timedelta(days=1), changed + timedelta(days=WINDOW)))
+
+
+def totals(path, days):
+    found = [reports['overall']['rows'].get(path, (0, 0)) for reports in days]
     return sum(row[0] for row in found), sum(row[1] for row in found), len(found)
-
-
-def unsettled(history, origin, day, end, read=reports):
-    """確定したばかりの日の空の応答。後から件数が入ることがあるため、確定した0件と分ける。"""
-    if day <= end - timedelta(days=SETTLING_DAYS):
-        return False
-    found = [read(history, origin, [day], scope).get(day) for scope in ('overall', 'generativeAi', 'queries')]
-    return all(report is not None and not report['rows'] for report in found)
-
-
-def comparison_days(history, origin, changed, end, read=reports):
-    after = usable_days(history, origin, changed + timedelta(days=1), changed + timedelta(days=WINDOW))
-    return (usable_days(history, origin, changed - timedelta(days=WINDOW), changed - timedelta(days=1)),
-            [day for day in after if not unsettled(history, origin, day, end, read)])
 
 
 def change_day(verified_at, zone=PACIFIC):
@@ -429,13 +435,15 @@ def change_day(verified_at, zone=PACIFIC):
     return datetime.fromisoformat(verified_at).astimezone(zone).date()
 
 
-def compare(history, origin, path, verified_at, end, *, read=reports):
+def compare(history, origin, path, verified_at, end, *, periods=None):
     """公開を確かめた日の前後28日を、同じページの検索の表示とクリックで比べる。28日後までの集計が確定する前は None。"""
     changed = change_day(verified_at)
     last = changed + timedelta(days=WINDOW)
     if end < last:
         return None
-    before, after = (totals(history, origin, path, days, read) for days in comparison_days(history, origin, changed, end, read))
+    if periods is None:
+        periods = comparison_days(history, origin, changed, settled_search(history, origin, end))
+    before, after = (totals(path, days) for days in periods)
     result = {'observation_end': last.isoformat(), 'views': after[0] if after[2] else None, 'baseline_views': before[0] if before[2] else None,
               'baseline_days': before[2], 'observed_days': after[2]}
     if min(before[2], after[2]) < EFFECT_DAYS or min(before[0], after[0]) < EFFECT_VIEWS:

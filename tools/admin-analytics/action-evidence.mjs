@@ -1,26 +1,20 @@
-import { escape, number, rate } from './charts.mjs';
-import { formClickMetric } from './analytics-pages.mjs';
+import { escape, fold, number, rate } from './charts.mjs';
+import { formClickMetric, guideClickMetric, received as measured, searchTotal } from './analytics-pages.mjs';
+import { tokyoDate, validDay } from './case-store.mjs';
 import { contactPeriod } from './contact-journey.mjs';
 
-const measured = scope => Array.isArray(scope?.missing) && scope.missing.length < 7;
-const total = (rows, field) => rows.every(row => Number.isFinite(row?.[field]) && row[field] >= 0)
-  ? rows.reduce((value,row) => value + row[field], 0) : null;
 const count = (value,unit) => Number.isFinite(value) && value >= 0 ? number(value) + unit : '未取得';
 const clicks = (value,days) => Number.isFinite(value) && value >= 0 ? `${number(value)}クリック（計測${count(days,'日')}）` : '未取得';
 const detail = (view,label) => `<a href="/admin/analytics/?view=${view}">${label} →</a>`;
 
-const YYYYMMDD = /^\d{4}-\d\d-\d\d$/;
-
 function dailyProgress(snapshot) {
   const { system, improvements, aio } = snapshot.insights ?? {};
   const collection = system?.collection;
-  const today = typeof snapshot.updated_at === 'string' ? snapshot.updated_at.slice(0,10) : '';
-  if (!Array.isArray(improvements) || !YYYYMMDD.test(today)) return '';
-  const start = new Date(today);
-  if (!Number.isFinite(start.getTime()) || start.toISOString().slice(0,10) !== today) return '';
-  start.setUTCDate(start.getUTCDate() - 6);
-  const first = start.toISOString().slice(0,10);
-  const rows = improvements.filter(row => YYYYMMDD.test(row?.period_end) && row.period_end >= first && row.period_end <= today);
+  if (!Array.isArray(improvements) || typeof snapshot.updated_at !== 'string') return '';
+  const period = contactPeriod(tokyoDate(snapshot.updated_at));
+  if (!period) return '';
+  const { start: first, end: today } = period;
+  const rows = improvements.filter(row => validDay(row?.period_end) && row.period_end >= first && row.period_end <= today);
   const days = new Set(rows.map(row => row.period_end)).size;
   const verified = rows.filter(row => row.status === 'updated' && row.publication?.state === 'verified');
   const owner = rows.filter(row => row.status === 'pending' && row.owner_wait === true).length;
@@ -60,10 +54,9 @@ function searchEvidence(scope, ai = false) {
     }
     return '比較できる確定データを待っています。';
   }
-  const pages = Object.values(scope.current);
-  const impressions = total(pages, 0);
+  const impressions = searchTotal(scope.current, 0);
   if (ai) return `${escape(scope.end)}までの${7-scope.missing.length}日で表示${count(impressions,'回')}。`;
-  const clicks = total(pages, 1);
+  const clicks = searchTotal(scope.current, 1);
   const ctr = impressions > 0 && clicks !== null ? '（クリック率'+rate(clicks / impressions)+'）' : '';
   return `${escape(scope.end)}までの${7-scope.missing.length}日で表示${count(impressions,'回')}、クリック${count(clicks,'回')}${ctr}。`;
 }
@@ -83,13 +76,7 @@ export function actionEvidence(snapshot, contacts, cases) {
     return count(value,unit) + '（実測' + count(days,'日') + '）';
   }
   const period = contactPeriod(scopes.ga4?.end);
-  const contactLinks = current?.click_destinations;
-  // 誘導元の集計と同じイベントを使い、イベント内訳がない記録は遷移先で確認する。
-  const guides = current?.events && Object.entries(current.events).filter(([key]) => key.endsWith(' / contact_guide_click'));
-  const guideDays = guides ? 7 - ga.missing.length : current?.click_destination_days;
-  const toContact = guides ? total(guides, 1)
-    : current?.click_destination_days > 0 && Array.isArray(contactLinks) && contactLinks.every(row => typeof row?.destination === 'string' && typeof row?.source === 'string')
-    ? total(contactLinks.filter(row => row.destination === '/contact/' && row.source !== '/contact/'), 'clicks') : null;
+  const { value: toContact, days: guideDays } = guideClickMetric(ga);
   const form = current ? formClickMetric(ga).value : null;
   const inbox = contacts?.connected && !contacts.error ? contacts : null;
   const received = period && inbox?.receivedEnd === period.end && Number.isInteger(inbox.received) && inbox.received >= 0 ? inbox.received : null;
@@ -137,6 +124,6 @@ export function actionEvidence(snapshot, contacts, cases) {
       <div><dt>${detail('search','通常検索・SEO')}</dt><dd>${status}${search ? searchEvidence(seo) : 'Search Console 未接続。'}</dd></div>
       <div><dt>${detail('aio','AI検索・引用')}</dt><dd>Googleの生成AI面：${search ? searchEvidence(scopes.generativeAi,true) : '未接続。'} BingのAI回答での引用は${count(citations,'件')}。</dd></div>
     </dl>
-    <details class="more"><summary>クリックと受信の数え方</summary><p class="muted">GA4のクリックは送信前の操作です。計測できた日だけを数えます。受信はメールやSNSを含め、テスト用の案件に紐づく連絡を除きます。同じ人の行動とは限りません。</p></details>
+    ${fold('クリックと受信の数え方', '<p class="muted">GA4のクリックは送信前の操作です。計測できた日だけを数えます。受信はメールやSNSを含め、テスト用の案件に紐づく連絡を除きます。同じ人の行動とは限りません。</p>')}
     <h3>次に確かめること｜${priority}</h3><ol class="fact-points">${steps.map(line=>'<li>'+line+'</li>').join('')}</ol></section>${dailyProgress(snapshot)}`;
 }

@@ -1,16 +1,9 @@
 """非公開の順位履歴で、同じ条件のまま変わった検索語を探す。"""
 from collections import defaultdict
-from datetime import date
 from statistics import median
 
+import free_rank
 import rank_review
-
-
-def recorded(day):
-    try:
-        return date.fromisoformat(day).isoformat() == day
-    except (TypeError, ValueError):
-        return False
 
 
 def histories(report, terms):
@@ -19,20 +12,16 @@ def histories(report, terms):
     for row in report['rows']:
         if row['term'] not in terms:
             continue
-        # 読めない記録と日付の分からない回だけを除き、残りの回は比べる。
-        samples = [s for s in row.get('samples') or [] if isinstance(s, dict)]
+        samples = row['samples']
         # 最新行に端末がなくても、同日の記録にある端末を引き継ぐ。
         latest = next((s for s in reversed(samples) if s.get('day') == row.get('day')), {})
         for sample in [*samples, {**latest, **row}]:
-            depth, position = sample.get('depth'), sample.get('position')
-            if not recorded(sample.get('day')) or type(depth) is not int or depth < 5 or 'position' not in sample:
-                continue
-            if position is not None and (type(position) is not int or not 1 <= position <= depth):
+            if sample['depth'] < free_rank.MIN_DEPTH:
                 continue
             device = sample.get('device', row.get('device', 'mobile'))
             key = row['term'], row['city'], device
             # 同日の再確認と最新行を別々の回にしない。
-            groups[key][sample['day']] = {'day': sample['day'], 'position': position, 'depth': depth}
+            groups[key][sample['day']] = {k:sample[k] for k in ('day','position','depth')}
     return groups
 
 

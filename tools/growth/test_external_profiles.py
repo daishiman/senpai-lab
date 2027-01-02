@@ -63,7 +63,7 @@ class ExternalProfilesTest(unittest.TestCase):
                 '<a href="https://example.org/?url=https://senpai-lab.com/">転送</a>'
                 '<script>const link = \'<a href="https://senpai-lab.com/">\'</script>'
                 '<a href="https://[">不正</a><a href="ftp://senpai-lab.com/">別の形式</a>')
-        self.assertFalse(self.inspect(LISTING, reply(html))['presence']['link'])
+        self.assertIsNone(self.inspect(LISTING, reply(html))['presence']['link'])
         linked = html + '<a href="https://senpai-lab.com/?a=1&amp;b=2">公式</a>'
         self.assertTrue(self.inspect(LISTING, reply(linked))['presence']['link'])
 
@@ -88,6 +88,16 @@ class ExternalProfilesTest(unittest.TestCase):
                 item = self.inspect(PROFILE, reply(html))
                 self.assertEqual((item['status'], item.get('missing')), (status, missing))
         self.assertEqual(self.inspect(PROFILE, reply(cases[5][0]))['detail'], '代表者名の記載を確認できない')
+
+    def test_hidden_mentions_are_unknown_and_visible_text_uses_the_page_encoding(self):
+        for attr in ('hidden', 'style="display:none"', 'class="hidden"'):
+            text = f'<style>.hidden{{display:none}}</style>紹介<div {attr}>見本太郎 SenpAI Lab<a href="//senpai-lab.com">公式</a></div>'
+            with self.subTest(attr=attr):
+                item = self.inspect(PROFILE, reply(text))
+                self.assertEqual(item['status'], 'unconfirmed')
+                self.assertEqual(item['presence'], dict.fromkeys(('name', 'brand', 'link')))
+        body = '<meta charset="Shift_JIS">見本太郎 senpai-lab.com'.encode('shift_jis')
+        self.assertEqual(self.inspect(PROFILE, lambda *_: ('', 200, {}, body))['status'], 'matched')
 
     def test_broken_saved_rows_are_dropped_and_checked_again(self):
         with TemporaryDirectory() as folder:
@@ -125,20 +135,20 @@ class ExternalProfilesTest(unittest.TestCase):
                 raise SourceRetry('接続できない', reached=False)
             run(offline)
             self.assertFalse(list((history / e.FOLDER).glob('*.json')))
-            self.assertEqual(e.attention(history, ORIGIN, NOW.date()), [])
+            self.assertEqual(e.problems(e.latest(history, ORIGIN, NOW.date())), [])
 
             name = e.targets(ROOT)[0]
             checked = run(lambda url, permitted: (url, 404 if 'harimap' in url else 200, {}, f'{name} senpai-lab.com'.encode()))
             for item in checked['items']:
                 if item['status'] == 'matched':
                     self.assertEqual(item['presence'], {'name': True, 'brand': False, 'link': False})
-            found = e.attention(history, ORIGIN, NOW.date())
+            found = e.problems(e.latest(history, ORIGIN, NOW.date()))
             self.assertEqual(len(found), 1)
             self.assertIn('はりまっぷ', found[0]['title'])
             self.assertEqual(run(offline)['items'], json.loads((history / e.FOLDER / '2026-12-24.json').read_text())['items'])
-            self.assertEqual(e.attention(history, 'https://other.example', NOW.date()), [])
-            self.assertEqual(e.attention(history, ORIGIN, date(2026, 12, 27)), [])
-            self.assertEqual(e.attention(history, ORIGIN, date(2026, 12, 23)), [])
+            self.assertEqual(e.problems(e.latest(history, 'https://other.example', NOW.date())), [])
+            self.assertEqual(e.problems(e.latest(history, ORIGIN, date(2026, 12, 27))), [])
+            self.assertEqual(e.problems(e.latest(history, ORIGIN, date(2026, 12, 23))), [])
 
     def test_a_confirmed_problem_stays_until_the_same_page_is_confirmed(self):
         with TemporaryDirectory() as folder:
@@ -148,11 +158,15 @@ class ExternalProfilesTest(unittest.TestCase):
                 now = NOW + timedelta(days=offset)
                 e.check(ROOT, history, ORIGIN, now, permitted=permitted,
                         get=lambda url, permitted: (url, status if 'harimap' in url else 200, {}, f'{name} senpai-lab.com'.encode()))
-                return e.attention(history, ORIGIN, now.date())
+                return e.problems(e.latest(history, ORIGIN, now.date()))
             found = day(0, 404)
             self.assertEqual(len(found), 1)
-            # 読めない回が続いても、最初に確認した問題を残す。
+            # 途中の記録の1件が壊れても、そのURLの前回の問題は残す。
+            path = history / e.FOLDER / '2026-12-25.json'
             self.assertEqual(day(1, 503), found)
+            row = json.loads(path.read_text())
+            row['items'] = [None if 'harimap' in item['url'] else item for item in row['items']]
+            path.write_text(json.dumps(row))
             self.assertEqual(day(2, 403), found)
             self.assertEqual(day(3, 200, lambda url: 'harimap' not in url), found)
             self.assertEqual(day(4, 200), [])

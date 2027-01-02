@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "monitoring"))
 
-from public_checks import MAX_ROUTES, Page, fetch, public_sitemap_routes, required_routes, sitemap_urls
+from public_checks import Page, fetch, published_paths, required_routes
 
 INSTRUCTION = (
     'site_pagesの全ページを候補と意味で照合する。各URLについて候補の主張・条件と既存の該当記述、'
@@ -57,11 +57,8 @@ class TextPage(Page):
 
 
 def routes(origin, reader=fetch):
-    body, mime, _ = reader(origin + '/sitemap.xml')
-    if mime not in {'application/xml', 'text/xml'}:
-        raise ValueError('整合性検証用のサイトマップを取得できません')
-    paths = public_sitemap_routes(sitemap_urls(body), origin)
-    if len(paths) > MAX_ROUTES or not required_routes() <= paths:
+    paths = published_paths(origin, reader)
+    if not required_routes() <= paths:
         raise ValueError('整合性検証の公開ページに不足があります')
     return sorted(paths)
 

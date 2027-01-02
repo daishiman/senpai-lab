@@ -6,13 +6,13 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, MagicMock, patch
 from urllib.error import HTTPError
-from xml.etree.ElementTree import ParseError
 import json
 import os
 import re
 
 import indexnow
 from test_hourly_remote import Store, DB
+from 公開前チェック import sitemap_entries
 
 KEY = 'a' * 32
 NOW = datetime(2026, 12, 22, tzinfo=timezone.utc)
@@ -81,7 +81,7 @@ class IndexNowTests(TestCase):
         inspect.side_effect = OSError('unavailable')
         self.assertEqual(indexnow.notify(self.store, DB, KEY, NOW, inspect, send)['status'], 'unavailable')
         self.assertEqual(indexnow.notify(self.store, DB, 'invalid', NOW, inspect, send)['status'], 'unavailable')
-        inspect.side_effect = ParseError('invalid sitemap XML')
+        inspect.side_effect = lambda _: sitemap_entries(b'<')
         self.assertEqual(indexnow.notify(self.store, DB, KEY, NOW, inspect, send)['status'], 'unavailable')
 
     def test_pending_receipt_survives_unchanged_days_until_next_notification(self):

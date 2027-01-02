@@ -262,6 +262,16 @@ class SearchVisibilityTest(unittest.TestCase):
         self.assertEqual(result['findings']['date'],TODAY.isoformat())
         self.assertEqual(visibility.summary(self.history,'https://other.com',TODAY)['index'],{})
 
+    def test_unreadable_checks_leave_the_target_count_intact(self):
+        home = ORIGIN+'/'
+        passed = {'url':home,'verdict':'PASS','google_canonical':home}
+        put(self.history/'search-visibility/today.json', dict(origin=ORIGIN,date=TODAY.isoformat(),status='ok',
+            public_checks=public_ok(home,ORIGIN+'/new/'),total=2,checks=[passed,None],detail='Google登録 2/2件'))
+        index=visibility.summary(self.history,ORIGIN,TODAY)['index']
+        self.assertEqual((index['checks'],index['indexed_count'],index['judged_count'],index['total']),([passed],1,1,2))
+        self.assertEqual(index['status'],'unknown')
+        self.assertNotIn('2/2',index['detail'])
+
     def test_already_indexed_page_stays_ready_when_other_pages_are_pending(self):
         url = ORIGIN+'/services/training/'
         folder = self.history/'search-visibility'

@@ -51,6 +51,8 @@ class InsightsTest(unittest.TestCase):
                 'pages': [[['/'], [visits, visits]]], 'entry': [], 'sources': [], 'events': [[['/', 'google_form_click'], [visits]]],
                 'visitor_profile': {'hours': {'status': 'ok', 'rows': [[['12'], [visits]]]}}, 'timezones': ['Asia/Tokyo']})
             write(self.history / 'daily' / label / 'overall.json', {'origin': ORIGIN, 'date': label, 'limited': False, 'rows': {'/': [visits, 1]}})
+            for scope in ('generativeAi', 'queries'):
+                write(self.history / 'daily' / label / f'{scope}.json', {'origin': ORIGIN, 'date': label, 'limited': False, 'rows': {}})
         with patch.object(knowledge, 'HISTORY', self.history):
             analysis = knowledge.analyze(ORIGIN, clean, clean)
         self.assertEqual(analysis['scopes']['ga4']['current']['sessions'], 3)
@@ -265,21 +267,21 @@ class InsightsTest(unittest.TestCase):
                                                                             'observed_rate': 0.03, 'difference': -0.02, 'views': 300})
         write(self.history / 'improvements' / '2026-11-22' / 'status.json', 'broken')
         improvements = insights.improvement_history(self.history)
-        self.assertEqual(improvements[0]['status'], 'pending')
-        self.assertIsNone(improvements[0]['effect'])
-        self.assertEqual(improvements[1]['after'], {'title': '新しい題'})
+        # 読めない記録は公開待ちの1件に数えない。
+        improvement, = improvements
+        self.assertEqual(improvement['after'], {'title': '新しい題'})
         # よくある質問の補足は、今回変えた質問の文だけを、画面にそのまま出せる文で渡す。
         write(self.history / 'improvements' / '2026-11-08' / 'status.json', {
             'status': 'updated', 'path': '/faq/', 'period_end': '2026-11-08', 'before': {'intro': '冒頭', 'faq': {'a': '元の補足', 'b': '前の補足。'}},
             'after': {'intro': '冒頭', 'faq': {'a': '元の補足', 'b': '前の補足。今回の補足。'}}})
-        supplement = insights.improvement_history(self.history)[2]
+        supplement = insights.improvement_history(self.history)[1]
         self.assertEqual((supplement['before'], supplement['after']),
                          ({'intro': '冒頭', 'faq': '前の補足。'}, {'intro': '冒頭', 'faq': '前の補足。今回の補足。'}))
         # 補足だけを足したページは、説明文など変えていない項目の改善を待たせない。
         for record in (supplement, insights.read_json(self.history / 'improvements/2026-11-08/status.json', {})):
             self.assertEqual(insights.recent_update_dates([record], date(2026, 11, 8)).get('/faq/'), {'faq': '2026-11-08'})
-        self.assertEqual(improvements[1]['ai']['checks'], {'evidence': True})
-        self.assertEqual(improvements[1]['effect']['difference'], -0.02)
+        self.assertEqual(improvement['ai']['checks'], {'evidence': True})
+        self.assertEqual(improvement['effect']['difference'], -0.02)
 
         core = insights.essence(self.root, readings)
         self.assertEqual(core['main_service'], 'AIハーネス構築')
@@ -1228,6 +1230,14 @@ process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'imp
         # 本人の答えか編集での反映を待つ文は、観測の時期にかかわらず作り直さない。
         waiting = target({}, asked={'editorial-' + END.isoformat()})
         self.assertEqual((waiting['blocked'], waiting['recommendation']['automation']), ('asked', 'semi'))
+
+    def test_ai_adoption_waits_for_the_question_edited_on_january_second(self):
+        signal = {'scope': insights.EDITORIAL, 'path': '/services/ai-adoption/', 'question_id': None,
+                  'editorial_observed_on': '2027-01-02', 'question': '何から試す？', 'gap': '例を補う'}
+        for day in (2, 3):
+            targets = insights.improvement_targets([], [dict(signal, faq_id=key) for key in ('before-choosing', 'other')],
+                                                   [], date(2027, 1, day))
+            self.assertEqual([row['blocked'] for row in targets], ['recent', None])
 
     def test_manual_home_update_uses_existing_observation_window(self):
         end = date(2026, 12, 22)

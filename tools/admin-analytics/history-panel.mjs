@@ -1,3 +1,4 @@
+import { addDays, validDay } from './case-store.mjs';
 import { change, dataTable, escape, finite, lineChart, number, rate, signalIcon, tableFrame } from './charts.mjs';
 import { describe, judge } from './signals.mjs';
 import { reviewBadge } from './review-panel.mjs';
@@ -14,8 +15,6 @@ const METRICS = {
   ai_clicks: { label: '生成AI面のクリック', source: 'search', unit: '回' },
 };
 const RANGES = [['7', '7日'], ['28', '28日'], ['90', '90日'], ['365', '1年'], ['all', '全期間']];
-const validDay = day => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(`${day}T00:00:00Z`));
-const moveDay = (day, offset) => new Date(Date.parse(`${day}T00:00:00Z`) + offset * 86400000).toISOString().slice(0, 10);
 const numberDays = (start, end) => Math.round((Date.parse(end) - Date.parse(start)) / 86400000) + 1;
 const sum = values => values.reduce((result, value) => result + value, 0);
 const formatValue = (value, metric) => metric.ratio ? rate(value) : finite(value) ? `${number(value)}${metric.unit}` : '未取得';
@@ -38,7 +37,7 @@ function read(trend, indices, key, day) {
 }
 
 function collect(trend, indices, start, end, metricKey, metric) {
-  const days = Array.from({ length: Math.max(0, numberDays(start, end)) }, (_, index) => moveDay(start, index));
+  const days = Array.from({ length: Math.max(0, numberDays(start, end)) }, (_, index) => addDays(start, index));
   return days.map(day => {
     if (metric.ratio) {
       const impressions = read(trend, indices, 'impressions', day);
@@ -88,10 +87,10 @@ export function trendPage(trend, params = new URLSearchParams(), view = 'trend',
   const first = available[0];
   if (end < first) return '<section><p class="notice">この指標の取得期間がありません。</p></section>';
   const length = range === 'all' ? numberDays(first, end) : Number(range);
-  const start = moveDay(end, 1 - length);
+  const start = addDays(end, 1 - length);
   const indices = new Map(trend.days.map((day, index) => [day, index]));
   const current = collect(trend, indices, start, end, metricKey, metric);
-  const previous = range === 'all' ? [] : collect(trend, indices, moveDay(start, -length), moveDay(start, -1), metricKey, metric);
+  const previous = range === 'all' ? [] : collect(trend, indices, addDays(start, -length), addDays(start, -1), metricKey, metric);
   const now = summary(current, metric), before = summary(previous, metric);
   const comparable = now.count === now.total && before.total > 0 && before.count === before.total && finite(now.value) && finite(before.value);
   const difference = comparable ? now.value - before.value : null;

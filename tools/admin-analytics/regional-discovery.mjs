@@ -1,5 +1,4 @@
-import { dataTable, escape, number } from './charts.mjs';
-import { block, fold } from './discovery-summary.mjs';
+import { block, dataTable, escape, fold, number } from './charts.mjs';
 import { autoChecks, autoProviders, citationCounts, outcomes, providers, todayInJapan } from './regional-checks.mjs';
 import { places, cities, focus, county } from './hyogo-areas.mjs';
 

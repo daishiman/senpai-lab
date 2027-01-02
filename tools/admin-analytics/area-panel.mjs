@@ -1,29 +1,32 @@
 import { escape } from './charts.mjs';
-import { searchObservations, searchThemes, rank } from './rank-observations.mjs';
+import { searchObservations, searchThemes } from './rank-observations.mjs';
 import { autoChecks, autoProviders, citationCounts, providers, outcomes } from './regional-checks.mjs';
 import { focus, places, regions } from './hyogo-areas.mjs';
 import { aiOverview } from './ai-overview.mjs';
 
-function verdict(entries, names) {
+function verdict(entries, names, day) {
   const { known, cited } = citationCounts(entries);
-  const label = cited.length ? cited.map(r=>names.get(r.provider)).join('、') + 'で引用'
+  const dates = entries.map(row => row.checked_on).sort();
+  const label = dates[0] < day ? entries.map(row => names.get(row.provider) +
+    (row.outcome === 'cited' ? 'で引用' : '：' + outcomes.get(row.outcome)) + '（' + row.checked_on + '）').join('、')
+    : cited.length ? cited.map(r=>names.get(r.provider)).join('、') + 'で引用'
     : !known.length ? (entries.length ? '判定保留' : '未記録')
     : known.map(r=>outcomes.get(r.outcome)).filter((name,i,all)=>all.indexOf(name)===i).join('、');
-  return { label, known:known.length, cited:cited.length, held:entries.length > 0 && !known.length, last:entries.map(r=>r.checked_on).sort().at(-1) };
+  return { label, known:known.length, cited:cited.length, held:entries.length > 0 && !known.length, first:dates[0], last:dates.at(-1) };
 }
 
 function aiResult(item, ai) {
   if (!item) return { label:'質問未登録' };
-  const auto = verdict(autoChecks(ai, item.id), autoProviders);
+  const auto = verdict(autoChecks(ai, item.id), autoProviders, ai.auto?.day);
   const manual = ai.ready ? verdict(Object.values(ai.saved.get(item.id) ?? {}), providers) : { label:'読込不可' };
   // 手動の記録を優先し、無いときだけ自動確認の結果を、そうと分かる言葉で出す。
   const label = manual.known || manual.held || !auto.known ? manual.label : '自動確認：' + auto.label;
   return { ...manual, label, auto };
 }
 
-function searchCell({row, held}) {
-  if (!row) return held ? '<span class="area-warn">判定保留</span>' : '未確認';
-  return row.position ? `<strong>${rank(row)}</strong>` : rank(row);
+function searchCell({text, listed, held}) {
+  if (!text) return held ? '<span class="area-warn">判定保留</span>' : '未確認';
+  return listed ? '<strong>' + text + '</strong>' : text;
 }
 
 // 質問の登録が先行した場合も、検索が欠測した場合も、手動記録を表示する。
@@ -39,9 +42,9 @@ function citationRegions(ai, report) {
       return { topic, prompt, result: aiResult(prompt, ai) };
     });
     const count = pick => topics.filter(t => pick(t.result)).length;
-    const latest = pick => topics.map(t => pick(t.result)).filter(Boolean).sort().at(-1);
+    const dates = pick => topics.map(t => pick(t.result)).filter(Boolean).sort();
     return { name: regions[index], area, topics, known: count(r => r.known), cited: count(r => r.cited), pending: count(r => r.held),
-      last: latest(r => r.last), auto: { known: count(r => r.auto?.known), cited: count(r => r.auto?.cited), last: latest(r => r.auto?.last) },
+      last: dates(r => r.last).at(-1), auto: { known: count(r => r.auto?.known), cited: count(r => r.auto?.cited), first: dates(r => r.auto?.first)[0], last: dates(r => r.auto?.last).at(-1) },
       registered: topics.some(t => t.prompt), hasSearch: search.has(area) };
   }).filter(group => group.topics.length);
 }
@@ -85,7 +88,7 @@ export function areaPanel(report, params, ai=null, searchGroups) {
     ai.ready && registered && !known && !pending && !auto.known && '未判定です。テーマを開いて回答を記録してください。',
     pending && `判定保留 ${pending}問`,
     last && '最終記録 '+escape(last),
-    auto.known && `自動確認 ${auto.known}問（${escape(auto.last)}まで）`,
+    auto.known && `自動確認 ${auto.known}問（${auto.first !== auto.last ? escape(auto.first) + '〜' : ''}${escape(auto.last)}まで）`,
   ] : [
     pending && `判定保留 ${pending}件`,
     missing && `未確認 ${missing}件`,
@@ -106,10 +109,10 @@ export function areaPanel(report, params, ai=null, searchGroups) {
     <div class="area-spot"><strong>${name}</strong>${otherLink}</div>
     ${ai && name === focus ? aiOverview(report) : ''}
     ${summary ? `<p>${ai ? '' : '検索地点別　'}${summary}</p>` : ''}
-    <details class="area-topics"${!ai || params.has('area')?' open':''}><summary>${name}の${selection}${topics.length}テーマを確認</summary>
+    <details class="area-topics"><summary>${name}の${selection}${topics.length}テーマを確認</summary>
       <table aria-label="${name}の${ai ? title : '自社サイトのGoogle検索順位'}"><thead><tr><th scope="col">テーマ</th>${headings.map(t=>'<th scope="col">'+escape(t)+'</th>').join('')}</tr></thead>
       <tbody>${lines.join('')}</tbody></table>
-      ${ai ? '<p class="muted">質問とAIごとの最新の手動記録を使います。リンクのみ・社名のみの回答は引用に数えません。「自動確認」は契約中の公式ツールで毎日調べた参考値で、手動記録の引用数には足しません。</p>' : ''}
+      ${ai ? '<p class="muted">質問とAIごとの最新の手動記録を使います。リンクのみ・社名のみの回答は引用に数えません。「自動確認」は媒体ごとの最新の参考値で、手動記録の引用数には足しません。</p>' : ''}
     </details>
   </div>`;
 }

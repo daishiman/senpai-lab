@@ -1,7 +1,7 @@
 """公式CLIのウェブ検索で地域の質問を確認する。画面の回答とは別の参考値。"""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import date, datetime
 import fcntl
 import json
 from pathlib import Path
@@ -20,15 +20,15 @@ from knowledge import HISTORY
 import free_rank
 import regional_discovery
 from ai_review import launcher as ai_launch
-from aio_quality import BRAND
-from monitor_common import JST, atomic_write, read_json, write_json
+from aio_quality import BRAND, URL, is_official, official_hosts
+from monitor_common import JST, atomic_write, write_json
 
 PROVIDERS = {'codex-cli': 'Codex（ウェブ検索）', 'claude-cli': 'Claude Code（ウェブ検索）'}
 SUFFIX = '最新の情報をウェブで調べ、根拠にしたページのURLを本文に付けてください。'
-HOSTS = ('senpai-lab.com', 'www.senpai-lab.com')
-URL = re.compile(r"""(?<![a-z0-9+.-])https?://[^\s<>"'\x60\[\]()「」、。（）】』]+""", re.I)
+HOSTS = official_hosts(free_rank.ORIGIN)
 PAGE = re.compile(r'/(?:[a-z0-9-]+/)*[a-z0-9-]*')
 REASONS = {
+    'invalid': '保存した記録を確認できない',
     'pending': '次の実行で確認予定',
     'interrupted': '回答の取得が終わっていない',
     'blocked': '利用枠の確認で停止した',
@@ -51,13 +51,21 @@ def questions(day):
             for row in prompts if row['region'] == area and row['topic'] in free_rank.TOPICS}
 
 
+def web_link(value):
+    if isinstance(value, str) and not re.search(r'\s', value):
+        try:
+            parts = urlsplit(value)
+            if (parts.scheme in ('http', 'https') and parts.hostname and parts.username is None
+                    and (':' not in parts.netloc or parts.port)):
+                return parts
+        except ValueError:
+            pass
+
+
 def classify(answer, found):
     for link in URL.findall(answer):
-        try:
-            parts = urlsplit(link.rstrip('.,;：*'))
-            if parts.hostname not in HOSTS or parts.username is not None or (':' in parts.netloc and not parts.port):
-                continue
-        except ValueError:
+        link = link.rstrip(".,;：）*)]'")
+        if not is_official(link, free_rank.ORIGIN) or not (parts := web_link(link)):
             continue
         path = parts.path or '/'
         result = {'outcome': 'cited', 'found': found}
@@ -89,7 +97,7 @@ def codex_search(log):
         searched = searched or finished
         rows = item.get('results')
         hosts = [row.get('domain') if isinstance(row, dict) else None for row in rows] if isinstance(rows, list) else [None]
-        if any(isinstance(host, str) and host.lower() in HOSTS for host in hosts):
+        if finished and any(isinstance(host, str) and host.lower() in HOSTS for host in hosts):
             found = True
         elif not finished or not all(isinstance(host, str) and host for host in hosts):
             # 一覧の一部でも読めなければ、自社が見つかった場合を除いて不明にする。
@@ -107,9 +115,9 @@ def claude_answer(log):
         if event.get('type') == 'result':
             final = event
         output = event.get('tool_use_result')
-        if event.get('type') == 'user' and isinstance(output, dict):
-            searched = searched or any(isinstance(link, dict) and link.get('url')
-                                       for row in output.get('results') or [] if isinstance(row, dict)
+        if event.get('type') == 'user' and isinstance(output, dict) and isinstance(output.get('results'), list):
+            searched = searched or any(isinstance(link, dict) and web_link(link.get('url'))
+                                       for row in output['results'] if isinstance(row, dict)
                                        for link in (row['content'] if isinstance(row.get('content'), list) else []))
     return final, searched
 
@@ -151,6 +159,51 @@ def ask(agent, question, timeout, execute):
         return classify(answer, found)
 
 
+def load_state(path, today=None):
+    """壊れた組は原本に残し、再送と集計から外す。"""
+    try:
+        state = json.loads(path.read_text(encoding='utf-8'))
+        day = date.fromisoformat(state['day'])
+        updated = datetime.fromisoformat(state['updated_at'])
+        if updated.tzinfo is None or not all(isinstance(state[key], dict) for key in ('attempts', 'results')):
+            raise ValueError
+        state['updated_at'] = updated.astimezone(JST).isoformat(timespec='seconds')
+    except FileNotFoundError:
+        return {'day': today, 'attempts': {}, 'results': {}}, {}
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        return None, {}
+    if today and state['day'] != today:
+        state.update(day=today, attempts={})
+    trials, results = state['attempts'], state['results']
+    held = {}
+    for key in trials.keys() | results.keys():
+        trial = trials.get(key)
+        reason = trial.get('reason') if isinstance(trial, dict) else None
+        try:
+            done = False
+            if key in results:
+                row = results[key]
+                if (date.fromisoformat(row['checked_on']) > day or key != row['prompt_id'] + ':' + row['provider']
+                        or row['provider'] not in PROVIDERS or row['outcome'] not in ('cited', 'named', 'absent')
+                        or (row['found'] is not None and type(row['found']) is not bool)):
+                    raise ValueError
+                done = row['checked_on'] == state['day']
+            if key in trials or done:
+                count = trial['count']
+                if type(count) is not int or not 0 <= count <= MAX_ATTEMPTS:
+                    raise ValueError
+                if (done and (not count or 'reason' in trial)) or (not done and reason not in REASONS):
+                    raise ValueError
+        except (KeyError, ValueError, TypeError):
+            held[key] = reason if isinstance(reason, str) and reason in REASONS else 'invalid'
+    return state, held
+
+
+def unfinished(state, held):
+    return {key: held[key] if key in held else trial['reason'] for key, trial in state['attempts'].items()
+            if key in held or 'reason' in trial}
+
+
 def collect(history, *, execute=None):
     folder = Path(history) / 'ai-citation'
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -167,17 +220,16 @@ def collect_locked(folder, execute):
     day = today.isoformat()
     path = folder / 'latest.json'
     monthly = folder / f'{day[:7]}.jsonl'
-    # 壊れた記録を空とみなして、同じ質問を送り直さない。
-    state = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {'results': {}}
-    if state.get('day') != day:
-        state.update(day=day, attempts={})
+    state, held = load_state(path, day)
+    if state is None:
+        raise ValueError('AI引用の記録を確認できません')
     attempts, results = state['attempts'], state['results']
     jobs = []
     for identifier, question in questions(today).items():
         for provider in PROVIDERS:
             key = f'{identifier}:{provider}'
             trial = attempts.setdefault(key, {'count': 0, 'reason': 'pending'})
-            if trial['count'] < MAX_ATTEMPTS and results.get(key, {}).get('checked_on') != day:
+            if key not in held and 'reason' in trial and trial['count'] < MAX_ATTEMPTS:
                 jobs.append((key, question))
 
     writing = Lock()
@@ -249,7 +301,7 @@ def collect_locked(folder, execute):
     jobs.sort(key=lambda job: attempts[job[0]]['count'])
     with ThreadPoolExecutor(max_workers=3) as pool:
         changes = list(pool.map(check, jobs))
-    remaining = sum('reason' in trial for trial in attempts.values())
+    remaining = len(unfinished(state, held))
     if remaining:
         print(f'AI引用（CLI参考値）は{remaining}件が未取得です。', flush=True)
     return any(changes)
@@ -263,10 +315,12 @@ def main():
     args = parser.parse_args()
     if args.run:
         collect(HISTORY)
-    state = read_json(HISTORY / 'ai-citation/latest.json', {})
-    trials = state.get('attempts', {})
-    remaining = sum('reason' in trial for trial in trials.values())
-    print(f'予定{len(trials)}件、取得{len(trials) - remaining}件、未取得{remaining}件。')
+    state, held = load_state(HISTORY / 'ai-citation/latest.json')
+    if state is None:
+        print('AI引用の記録を確認できません。')
+        return
+    total, remaining = len(state['attempts']), len(unfinished(state, held))
+    print(f'予定{total}件、取得{total - remaining}件、未取得{remaining}件。')
 
 
 if __name__ == '__main__':

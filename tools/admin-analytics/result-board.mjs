@@ -1,6 +1,6 @@
 // 公式の実績から選んだ改善の候補と、止める前の自動検索の最後の結果。どの画面も同じ部品で示す。
-import { badge, dataTable, escape, finite, meter, number, signalLabel } from './charts.mjs';
-import { fold, providerName } from './discovery-summary.mjs';
+import { badge, conclusion, dataTable, escape, finite, fold, meter, number, signalLabel } from './charts.mjs';
+import { providerName } from './discovery-summary.mjs';
 import { providers } from './regional-checks.mjs';
 import { places } from './hyogo-areas.mjs';
 
@@ -70,7 +70,7 @@ export function officialBoard(cycle) {
   const usable = finite(official.days) && official.days > 0
     ? `比較基準日以降の${number(official.days)}日分（${day(official.from)}〜${day(official.end)}）の実績`
     : '比較基準日以降の集計は、まだ届いていません。それまでは、対応する検索意図が多く、確認日が古いページを優先します。';
-  return `<p class="conclusion">${escape(measured.length ? `検索実績に基づく改善候補 ${number(measured.length)}件` : '検索実績に基づく改善候補はありません。')}</p>
+  return `${conclusion(measured.length ? `検索実績に基づく改善候補 ${number(measured.length)}件` : '検索実績に基づく改善候補はありません。')}
     ${dataTable(['ページ', '種類', '選んだ理由', '根拠'], signals.map(row => [row.path, KINDS[row.kind] ?? row.kind, row.reason, list(row.evidence).join('／')]), { caption: '改善の候補', text: [1, 2, 3], stacked: true, empty: '候補はありません。' })}
     <p class="muted">${escape(usable)}（${escape(day(official.date))}に確認）</p>`;
 }
@@ -99,7 +99,7 @@ export function resultFacts(cycle, owner = null, now = Date.now()) {
 
 function resultBoard(cycle, rows) {
   const places = rows.some(row => row.group.startsWith('google') && row.group !== 'google-ai-mode');
-  return `<p class="conclusion">${escape(headline(rows))}</p><ul class="result-cards">${rows.map(card).join('')}</ul>
+  return `${conclusion(headline(rows))}<ul class="result-cards">${rows.map(card).join('')}</ul>
     <p class="muted">${places ? '東京は端末の位置を東京に指定した検索、明石は場所を指定しない検索です。' : ''}${cycle.signed_out_since ? `${Number(cycle.signed_out_since.slice(5, 7))}月${Number(cycle.signed_out_since.slice(8, 10))}日からは、Google検索・Google AIモード・Bingはログインしていない状態、ChatGPT・Gemini・Claude・Grokは仕事用アカウントの新しい会話で行いました。` : ''}1回の結果は揺れるため、1回の増減だけで良し悪しを決めません。</p>`;
 }
 

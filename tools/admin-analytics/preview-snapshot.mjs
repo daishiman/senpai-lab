@@ -3,8 +3,9 @@ import site from '../../site/src/data/site.json' with { type: 'json' };
 import hyogo from '../growth/hyogo-market-2024.json' with { type: 'json' };
 import { snapshotV2 } from './fixture.mjs';
 import { places, cities, focus } from './hyogo-areas.mjs';
+import { addDays, tokyoDate } from './case-store.mjs';
+import { autoProviders } from './regional-checks.mjs';
 
-const dateShift = (day, offset) => new Date(Date.parse(`${day}T00:00:00Z`) + offset * 86400000).toISOString().slice(0, 10);
 const add = values => values.reduce((total, value) => total + (value ?? 0), 0);
 const distribute = (value, ratios) => {
   const counts = ratios.map(ratio => Math.floor(value * ratio));
@@ -26,22 +27,17 @@ function regionalSamples(day) {
   });
   const answers = ['cited', 'absent', 'linked', 'named', 'unclear'];
   const autoAnswers = ['cited', 'named', 'absent'];
-  const providers = ['codex-cli', 'claude-cli'];
-  const totalTarget = entries.length * providers.length;
-  const autoResults = entries.flatMap(({ area, topic, seed }) =>
-    providers.map((provider, pi) => {
-      const pick = (seed + pi) % 3;
-      return {
-        prompt_id: `${area}-${topics.indexOf(topic)}`,
-        provider,
-        checked_on: day,
-        outcome: autoAnswers[pick],
-        cited_path: pick === 0 ? '/services/workflows/' : null,
-        found: (seed + pi) % 2 === 0
-      };
-    })
-  ).filter(r => r.outcome);
-  const autoIssue = Math.floor(totalTarget * 0.1);
+  // 明石と、曜日ごとに交代するもう1地域を調べる。
+  const other = places[1 + (new Date(day).getUTCDay() + 6) % 7];
+  const providers = [...autoProviders].map(([key,name]) => ({key,name}));
+  const questions = entries.filter(row => row.area === places[0] || row.area === other);
+  const autoResults = questions.flatMap(({area, topic, seed}) => providers.flatMap(({key:provider}, i) => {
+    if (provider === 'codex-cli' && seed % 5 === 0) return [];
+    const pick = (seed + i) % 3;
+    return [{ prompt_id: area + '-' + topics.indexOf(topic), provider, checked_on: day, outcome: autoAnswers[pick],
+      cited_path: pick === 0 ? '/services/workflows/' : null, found: provider === 'claude-cli' ? null : seed % 2 === 0 }];
+  }));
+  const target = questions.length * providers.length;
   return {
     organic_check: { day, daily: entries.map(entry => entry.term), cities: spots, rows, issues, related: [], backend: 'brightdata', status: 'partial',
       message: '表示確認用の合成データです。', quota: 200, used: rows.length + issues.length, checked: rows.length, reasons: { '応答の一部が欠けています': issues.length } },
@@ -52,15 +48,8 @@ function regionalSamples(day) {
         id: `${area}-${topics.indexOf(topic)}`, region: area, topic, path: '/', question: `${area}で${topic}について相談できる会社はありますか？`,
         results: seed % 3 ? { 'grok-web': { state: answers[seed % answers.length], date: day, slot: 7 } } : {} })),
       auto: {
-        day,
-        updated_at: new Date(new Date(day).getTime() + 18 * 3600000).toISOString().replace('Z', '+09:00'),
-        providers: providers.map(key => ({
-          key,
-          name: key === 'codex-cli' ? 'Codex（ウェブ検索）' : 'Claude Code（ウェブ検索）'
-        })),
-        target: totalTarget,
-        done: totalTarget - autoIssue,
-        issues: [{ provider: 'codex-cli', reason: '時間内に回答が届かなかった', count: autoIssue }],
+        day, updated_at: day + 'T18:00:00+09:00', providers, target, done: autoResults.length,
+        issues: [{ provider: 'codex-cli', reason: '時間内に回答が届かなかった', count: target - autoResults.length }],
         results: autoResults
       }
     },
@@ -69,9 +58,9 @@ function regionalSamples(day) {
 
 export function previewSnapshot() {
   const snapshot = structuredClone(snapshotV2);
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' }).format(new Date());
-  const gaEnd = dateShift(today, -1), searchEnd = dateShift(today, -4);
-  const days = Array.from({ length: 180 }, (_, index) => dateShift(gaEnd, index - 179));
+  const today = tokyoDate();
+  const gaEnd = addDays(today, -1), searchEnd = addDays(today, -4);
+  const days = Array.from({ length: 180 }, (_, index) => addDays(gaEnd, index - 179));
   const sessions = days.map((_, index) => Math.round(9 + index * 0.12 + 5 * Math.sin(index * 0.64) + (index % 7 === 4 ? 7 : 0)));
   const views = sessions.map((value, index) => value * 2 + index % 6);
   const activeUsers = sessions.map(value => Math.round(value * 0.78));

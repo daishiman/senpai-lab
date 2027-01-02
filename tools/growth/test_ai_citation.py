@@ -81,7 +81,8 @@ class CitationTest(unittest.TestCase):
         self.assertEqual(ai.classify('https://senpai-lab.com。', None)['cited_path'], '/')
         for value in ('https://senpai-lab.com.example/', 'https://example.org/?url=https://senpai-lab.com/',
                       'https://not-senpai-lab.com/', 'https://senpai-lab.com@other.invalid/',
-                      'https://senpai-lab.com:fake.invalid/', 'https://blog.senpai-lab.com/',
+                      'https://senpai-lab.com(foo)@other.invalid/', 'https://senpai-lab.com:', 'https://senpai-lab.com:fake.invalid/',
+                      'https://blog.senpai-lab.com/',
                       'https://example.org/senpai-lab/', 'https://[壊れたURL'):
             self.assertEqual(ai.classify(value, True), {'outcome': 'absent', 'found': True}, value)
         self.assertEqual(ai.classify('SenpAI – Lab https://other.invalid/', False), {'outcome': 'named', 'found': False})
@@ -132,6 +133,28 @@ class CitationTest(unittest.TestCase):
         auto = self.summary()
         self.assertEqual((auto['target'], auto['done']), (40, 40))
         self.assertEqual(Counter(row['checked_on'] for row in auto['results']), {'2027-01-02': 20, '2027-01-03': 40})
+
+    def test_damaged_pairs_are_held_without_losing_other_results(self):
+        ids = list(ai.questions(NOW.date()))[:5]
+        keys = [name + ':codex-cli' for name in ids]
+        self.folder.mkdir()
+        attempts = dict(zip(keys, [None, {'count': -1}, {'count': 1}, {'count': 1, 'reason': 'timeout'}, {'count': 1}]))
+        wrong = {'prompt_id': ids[0], 'provider': 'claude-cli', 'checked_on': NOW.date().isoformat(),
+                 'outcome': 'absent', 'found': None}
+        state = {'day': NOW.date().isoformat(), 'updated_at': NOW.isoformat(), 'attempts': attempts,
+                 'results': {keys[2]: None, keys[3]: wrong}}
+        self.latest.write_text(json.dumps(state))
+        with patch.object(ai, 'questions', return_value=dict.fromkeys(ids, '質問')):
+            self.assertTrue(ai.collect(self.history, execute=self.reply))
+            self.assertFalse(ai.collect(self.history, execute=self.reply))
+        self.assertEqual([call[0] for call in self.calls], ['claude'] * 5)
+        auto = self.summary()
+        self.assertEqual((auto['done'], auto['target'], len(auto['results'])), (5, 10, 5))
+        self.assertIn({'provider': 'codex-cli', 'reason': ai.REASONS['timeout'], 'count': 1}, auto['issues'])
+        with patch.object(ai, 'HISTORY', self.history), patch('sys.argv', ['ai_citation', '--status']), \
+                patch('sys.stdout', new_callable=io.StringIO) as output:
+            ai.main()
+            self.assertEqual(output.getvalue(), '予定10件、取得5件、未取得5件。\n')
 
     def test_gate_stops_once_and_retry_only_asks_that_provider(self):
         self.gate.side_effect = lambda agent: {'ok': agent == 'claude', 'reason': '内部情報'}
@@ -188,6 +211,7 @@ class CitationTest(unittest.TestCase):
                                   modelUsage={'m': {'webSearchRequests': 1}}), 'no_search'),
             ('claude', claude_log('回答', {'type': 'user', 'tool_use_result': {'results': [{'content': []}, '要約文']}}), 'no_search'),
             ('claude', claude_log('回答', {'type': 'user', 'tool_use_result': {'results': None}}), 'no_search'),
+            ('claude', claude_log('回答', {'type': 'user', 'tool_use_result': {'results': [{'content': [{'url': True}]}]}}), 'no_search'),
             # ページを開いただけの記録は検索に数えない。
             ('codex', codex_log({'action': {'type': 'open_page'}}, {'action': {'type': 'other'}}), 'no_search'),
             ('codex', '{"type":"turn.completed"}', 'no_search'),
@@ -207,6 +231,7 @@ class CitationTest(unittest.TestCase):
         for items, expected in (
             ([found('www.senpai-lab.com')], True),
             ([found('other.invalid')], False),
+            ([found('senpai-lab.com', status='failed'), found('other.invalid')], None),
             # 一覧の一部でも読めなければ、自社が見つかった場合を除いて不明にする。
             ([found('other.invalid', None)], None),
             ([found(None, 'senpai-lab.com')], True),
@@ -293,6 +318,12 @@ class CitationTest(unittest.TestCase):
             self.assertEqual(output.getvalue(), '予定0件、取得0件、未取得0件。\n')
         self.gate.assert_not_called()
         self.assertFalse(self.latest.exists())
+        self.latest.write_text('{')
+        with patch.object(ai, 'HISTORY', self.history), patch('sys.argv', ['ai_citation', '--status']), \
+                patch('sys.stdout', new_callable=io.StringIO) as output:
+            ai.main()
+            self.assertIn('確認できません', output.getvalue())
+        self.assertEqual(self.latest.read_text(), '{')
 
     def test_manual_run_keeps_search_hits_separate_from_citations(self):
         identifier, question = next(iter(ai.questions(NOW.date()).items()))

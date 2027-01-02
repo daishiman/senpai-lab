@@ -70,6 +70,15 @@ def records_for(files, origin, today, key='date'):
     records = [read_json(path, {}) for path in sorted(files)]
     matching = [row for row in records if row.get('origin') == origin
                 and isinstance(row.get(key), str) and row[key][:10] <= today.isoformat()]
+    for record in matching:
+        if 'checks' in record:
+            # 読めない検査は判定から外し、検査対象の総数は変えない。
+            checks = record['checks'] if isinstance(record['checks'], list) else []
+            valid = [row for row in checks if isinstance(row, dict) and 'verdict' in row
+                     and isinstance(row.get('url', ''), str) and row['verdict'] in (*VERDICTS, None)
+                     and (row.get('coverage') is None or isinstance(row['coverage'], str))]
+            if valid != record['checks']:
+                record.update(checks=valid, detail='読み取れないURL検査があります。')
     return sorted(matching, key=lambda row: (row[key], row.get('checked_at', '')))
 
 
@@ -302,7 +311,7 @@ def summary(history, origin, today):
         index = {**index, 'judged_count': judged, 'indexed_count': sum(row.get('verdict') == 'PASS' for row in checks) if judged else None}
         published = confirmed_public_urls(index.get('public_checks', []), origin)
         index['public_ready'] = bool(published) and len(published) == index.get('total')
-        if not index['public_ready'] and index.get('status') == 'ok':
+        if (not index['public_ready'] or judged != index.get('total')) and index.get('status') == 'ok':
             index['status'] = 'unknown'
         index['registration_waiting'] = registration_waiting(index)
         # ページごとの公開・登録確認時点を残す。新規記事の登録待ちで既存ページの改善まで止めない。
@@ -312,7 +321,7 @@ def summary(history, origin, today):
             public = record.get('public_checks', [])
             inspected = record.get('checks', [])
             passed = {row['url'] for row in inspected
-                      if row.get('verdict') == 'PASS' and isinstance(row.get('url'), str)
+                      if row.get('verdict') == 'PASS' and row.get('url')
                       and row.get('google_canonical') == row['url']}
             verified = confirmed_public_urls(public, origin, allow_missing=True)
             passed.intersection_update(verified)

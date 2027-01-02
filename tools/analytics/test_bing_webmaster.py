@@ -36,6 +36,8 @@ class BingWebmasterTest(unittest.TestCase):
         self.private = self.root / 'private'
         self.private.mkdir()
         self.fetch = self.enterContext(patch.object(bing_pages, 'fetch', return_value=sitemap('/')))
+        self.clock = self.enterContext(patch.object(bing_pages, 'datetime'))
+        self.clock.now.return_value = NOW
         self.sleep = self.enterContext(patch.object(bing_pages, 'sleep'))
 
     def test_utc_milliseconds_and_independent_search_failure(self):
@@ -162,6 +164,7 @@ class BingWebmasterTest(unittest.TestCase):
                         'GetRankAndTrafficStats': [{'Date': '2026-12-20', 'Impressions': 0, 'Clicks': 0}]}[method]
             return io.BytesIO(json.dumps({'d': data}).encode())
 
+        self.clock.now.return_value = now.astimezone(bing_pages.JST)
         with patch.object(bing, 'credential', return_value=('key', 'SYNTHETIC_KEY')):
             record = bing.refresh(self.history, self.private, ORIGIN, now, opener)
         self.assertEqual(record['search']['impressions'], 0)
@@ -209,6 +212,28 @@ class BingWebmasterTest(unittest.TestCase):
         report, calls = self.pages(responses, NOW + timedelta(days=2))
         self.assertEqual(calls, ['/a/', '/b/', '/'])
         self.assertEqual(report['counts']['crawled'], 3)
+
+    def test_midnight_during_wait_or_reservation_stops_before_sending(self):
+        self.fetch.return_value = sitemap('/', '/a/')
+        now = NOW.replace(hour=14, minute=59, second=59)
+        def midnight(*_):
+            self.clock.now.return_value = (now + timedelta(seconds=1)).astimezone(bing_pages.JST)
+        self.sleep.side_effect = midnight
+        report, calls = self.pages({'/': HOME, '/a/': HOME}, now)
+        self.assertEqual((calls, report['resume'], report['attempts']), (['/'], '/a/', 1))
+        self.sleep.side_effect = None
+        with patch.object(bing_pages, 'store_json', side_effect=midnight):
+            self.assertEqual(self.pages({'/a/': HOME}, now)[1], [])
+
+    def test_broken_quota_does_not_restart_from_zero(self):
+        for i, data in enumerate(('{', '{"day":"不明","attempts":59}')):
+            with self.subTest(data=data):
+                self.history = self.root / str(i)
+                quota = self.history / 'bing-webmaster/page-attempts.json'
+                quota.parent.mkdir(parents=True)
+                quota.write_text(data)
+                self.assertEqual(self.pages({'/': HOME})[1], [])
+                self.assertEqual(quota.read_text(), data)
 
     def test_daily_limit_keeps_every_public_page_in_counts(self):
         paths = ['/', *[f'/p{i:02}/' for i in range(61)]]
@@ -264,7 +289,11 @@ class BingWebmasterTest(unittest.TestCase):
             record = json.loads(path.read_text())
             record['url_info'] = {**good, **change}
             path.write_text(json.dumps(record))
-        for broken in (None, '不正', {'status': 'crawled', 'last': None},
+        last = good['pages']['/a/']['last']
+        for broken in ({'status': 'unseen', 'last': {**last, 'status': 'unseen'}},
+                       {'status': 'crawled', 'last': {**last, 'day': '2026-12-20'}},
+                       {'status': 'crawled', 'last': {**last, 'discovered': None, 'crawled': None}},
+                       None, '不正', {'status': 'crawled', 'last': None},
                        {'status': 'unseen', 'last': {**good['pages']['/a/']['last'], 'day': '不明'}},
                        {'status': 'crawled', 'last': {**good['pages']['/a/']['last'], 'crawled': 5}}):
             with self.subTest(broken=broken):

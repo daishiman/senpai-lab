@@ -416,13 +416,19 @@ def site_name_issues(page, origin):
     return [] if actual == expected else ["/ 検索結果に出すサイト名が、構造化データと共有情報でそろっていません。"]
 
 
+def entities(value):
+    """構造化データの入れ子をたどり、親から順に返す。"""
+    if isinstance(value, dict):
+        yield value
+        value = value.values()
+    elif not isinstance(value, list):
+        return
+    for item in value:
+        yield from entities(item)
+
+
 def entities_of(value, kind):
-    """構造化データの入れ子をたどり、指定した種類をすべて返す。"""
-    if isinstance(value, list):
-        return [found for item in value for found in entities_of(item, kind)]
-    if not isinstance(value, dict):
-        return []
-    return ([value] if value.get("@type") == kind else []) + entities_of(list(value.values()), kind)
+    return (item for item in entities(value) if item.get("@type") == kind)
 
 
 def article_citation_issues(page, route):
@@ -531,20 +537,13 @@ def public_language_issues(page, route):
     return issues
 
 
-def identified_entities(value):
-    """構造化データの入れ子をたどり、@idを持つ項目をすべて返す。"""
-    if isinstance(value, list):
-        return [found for item in value for found in identified_entities(item)]
-    if not isinstance(value, dict):
-        return []
-    return ([value] if "@id" in value else []) + identified_entities(list(value.values()))
-
-
 def structured_identity_issues(pages, brand):
     """同じ@idが全ページで同じ名前・URLを指し、屋号が設定と一致することを確かめる。"""
     known, described, referenced = {}, set(), {}
     for route, page in pages.items():
-        for entity in identified_entities(page.entities):
+        for entity in entities(page.entities):
+            if "@id" not in entity:
+                continue
             referenced.setdefault(entity["@id"], route)
             if set(entity) - {"@id", "@type", "@context"}:
                 described.add(entity["@id"])
@@ -949,7 +948,10 @@ def manual_sitemap_dates(updates):
 
 
 def sitemap_entries(content):
-    root = ElementTree.fromstring(content)
+    try:
+        root = ElementTree.fromstring(content)
+    except (ElementTree.ParseError, LookupError) as error:
+        raise ValueError("サイトマップのXML形式と文字コードを確認してください。") from error
     if root.tag.split("}")[-1] != "urlset":
         raise ValueError("サイトマップのルート要素がurlsetではありません。")
     entries = {}
@@ -1125,7 +1127,7 @@ def verify(dist, origin, expected_routes=("/",), *, measurement_id=None):
 
     try:
         entries = sitemap_entries(sitemap.read_bytes())
-    except (ElementTree.ParseError, ValueError) as error:
+    except ValueError as error:
         failures.append(f"サイトマップを読み込めません。{error}")
     else:
         expected = [origin + route for route in pages] if origin else []

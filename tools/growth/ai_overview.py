@@ -9,7 +9,8 @@ from hyogo_areas import FIRST
 DEBIT_LIMIT, PAUSE_DAYS = 5, 7
 # 追加の消費が遅れて反映されても、残しておく予備の枠に届かない数。これより少ない日は概要を頼まない。
 MIN_LEFT = 100
-LINKS = {'url', 'link', 'href', 'target', 'ref', 'refs', 'reference', 'references', 'source', 'sources', 'citation', 'citations', 'links'}
+URL_FIELDS = {'url', 'link', 'href', 'target'}
+LINKS = URL_FIELDS | {'ref', 'refs', 'reference', 'references', 'source', 'sources', 'citation', 'citations', 'links'}
 TEXTS = {'text', 'snippet', 'content'}
 IMAGE = re.compile(r'image|img|thumb|icon|logo|photo|picture|video', re.I)
 IMAGE_FILE = re.compile(r'\.(?:png|jpe?g|webp|gif|svg|avif|ico)$', re.I)
@@ -37,16 +38,18 @@ def classify(result, term, origin, *, supported=False):
     own = urlsplit(origin).hostname
     stack = [('', block, 0)]
     remaining = 1000
-    shown = broken = False
+    shown = cited = False
     while stack:
         key, value, depth = stack.pop()
+        if key in URL_FIELDS and not isinstance(value, str):
+            return 'unknown'
         if isinstance(value, (list, dict)):
             remaining -= len(value)
             if remaining < 0 or depth >= 20:
                 return 'unknown'
             if isinstance(value, dict):
-                if value.get('error') or value.get('errors'):
-                    broken = True
+                if value.get('error') or value.get('errors') or (key in LINKS and not value):
+                    return 'unknown'
                 if IMAGE.search(str(value.get('type', ''))):
                     continue
                 # 画像は出典に含めない。一覧の中の値は、その一覧の項目名で判断する。
@@ -54,29 +57,32 @@ def classify(result, term, origin, *, supported=False):
             else:
                 stack.extend((key, v, depth+1) for v in value)
         elif key in LINKS:
-            if not isinstance(value, str) or not value[:8].lower().startswith(('https://', 'http://')):
-                # 出典名だけの文字列は、リンクが壊れているとはみなさない。
-                broken = broken or key in ('url', 'link', 'href', 'target')
+            if not isinstance(value, str) or not value.strip():
+                return 'unknown'
+            # 出典名だけの文字列は、リンクが壊れているとはみなさない。
+            if not value.lower().startswith(('https://', 'http://')):
+                if key in URL_FIELDS:
+                    return 'unknown'
                 continue
             try:
                 url = urlsplit(value)
                 if not url.hostname or url.username is not None or url.port == 0 or any(c.isspace() for c in value):
-                    broken = True
+                    return 'unknown'
                 elif url.hostname in RELAYS and url.path in ('/url', '/goto'):
                     # 中継リンクの先は確定できない。
-                    broken = True
+                    return 'unknown'
                 elif IMAGE_FILE.search(url.path):
                     continue
                 elif url.hostname in (own, 'www.' + own):
-                    return 'cited'
+                    cited = True
                 else:
                     shown = True
             except ValueError:
-                broken = True
+                return 'unknown'
         elif key in TEXTS and isinstance(value, str) and value.strip():
             # 本文中のURLは言及であり、出典のリンクに数えない。
             shown = True
-    return 'shown' if shown and not broken else 'unknown'
+    return 'cited' if cited else 'shown' if shown else 'unknown'
 
 
 class Observation:
@@ -90,7 +96,8 @@ class Observation:
                 or not isinstance(self.log.get('recent', []), list)
                 or not all(type(ok) is bool for ok in self.log.get('recent', []))
                 or not isinstance(self.log.get('balance', {}), dict)
-                or not all(type(n) is int for n in self.log.get('balance', {}).values())):
+                or ('balance' in self.log and not all(type(self.log['balance'].get(k)) is int
+                                                     for k in ('left','spent','latest')))):
             self.log = {}
             self.terms = set()
         if self.log.get('day') != day.isoformat():
@@ -114,7 +121,7 @@ class Observation:
         available, spent = self.now
         self.log.setdefault('balance', {'left': available, 'spent': spent, 'latest': spent + 1})
         # 概要が出ないだけなら成功。届いた概要を読み取れない応答は、順位が取れても失敗に数える。
-        fine = result is not None and not (result.get('ai_overview') and outcome == 'unknown')
+        fine = result is not None and ('ai_overview' not in result or outcome != 'unknown')
         recent = (self.log.get('recent', []) + [fine])[-5:]
         if len(recent) == 5 and sum(recent) < 4:
             self.pause()

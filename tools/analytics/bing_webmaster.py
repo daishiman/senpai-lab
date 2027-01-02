@@ -16,23 +16,19 @@ import re
 import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 from monitor_common import PRIVATE, write_json, atomic_write
 from bing_pages import PageDataError, refresh_pages, saved_report
+from verify_deployed import NoRedirect
 
 ORIGIN = 'https://senpai-lab.com'
 API = 'https://ssl.bing.com/webmaster/api.svc/json/'
 HISTORY = ROOT / 'knowledge/local'
 REGISTRATION_STATES = {'verified', 'unverified', 'not_registered', 'not_connected', 'error'}
 METRIC_STATES = {'observed', 'unavailable', 'not_connected', 'error'}
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 def official_open(request, timeout):

@@ -30,7 +30,8 @@ class OverviewTest(unittest.TestCase):
             self.assertEqual(outcome(block), 'shown', block)
         # 中継リンクと取得元のエラーは、行き先や中身を確定できない。
         for block in ({'text':'概要', 'references':[{'link':'https://www.google.com/url?q='+rank.ORIGIN}]},
-                      {'text':'概要', 'error':'取得できません'}):
+                      {'text':'概要', 'error':'取得できません'}, {'error':'失敗','url':rank.ORIGIN},
+                      {'text':'概要','references':[None]}, {'text':'概要','url':{}}):
             self.assertEqual(outcome(block), 'unknown', block)
         deep = {'link':rank.ORIGIN}
         for _ in range(24):
@@ -39,6 +40,12 @@ class OverviewTest(unittest.TestCase):
                       {'link':'https://['}, {'url':rank.ORIGIN+':bad'}, {'url':'https://other@'+DOMAIN},
                       {'text':'例','link':'/path'}):
             self.assertEqual(outcome(block), 'unknown')
+
+    def test_empty_objects_count_as_unreadable(self):
+        obs=overview.Observation({},NOW.date(),rank.TOPICS,5000,0)
+        for term in obs.terms:
+            obs.record(term,dict(organic(),ai_overview={}),rank.ORIGIN)
+        self.assertIn('pause_until',obs.log)
 
     def test_missing_field_requires_a_confirmed_query(self):
         response = dict(organic(), general={'detected_query':'明石'})
@@ -73,6 +80,7 @@ class CollectionTest(unittest.TestCase):
         self.lag = 0
         self.balances = []
         self.broken = False
+        self.third = []
         self.offline = False
         self.calls = []
         self.sent = []
@@ -102,7 +110,7 @@ class CollectionTest(unittest.TestCase):
                 return rank.notes.decode(b'',200,{'x-brd-error-code':'captcha'})
             self.left -= self.debit
             blocks = [{'text':'概要の本文', 'refs':[rank.ORIGIN+'/hidden']},
-                      [{'url':'https://external.example/secret'}], {}, []]
+                      [{'url':'https://external.example/secret'}], self.third, []]
             if self.broken:
                 data['ai_overview'] = {'error':'取得できません'}
             elif len(self.selected) <= len(blocks):
@@ -121,6 +129,7 @@ class CollectionTest(unittest.TestCase):
         return rank.summary(self.root)
 
     def test_rotation_keeps_the_original_requests_and_discards_raw_values(self):
+        self.third = {}  # 読めない概要はこの1件だけ。
         planned = rank.stagger_locations(rank.plan(NOW.date(), self.left))
         report = self.collect()
         self.assertEqual(self.sent, [(q,rank.LOCATIONS[c]) for q,c in planned])
@@ -238,7 +247,9 @@ class CollectionTest(unittest.TestCase):
         self.assertEqual((report['used'],report['checked'],report['unconfirmed']), (40,40,0))
 
     def test_broken_optional_record_cannot_stop_ranking(self):
-        rank.store_json(self.path, {'ai_overview':{'recent':[{}]}})
-        report = self.collect()
-        self.assertFalse(self.selected)
-        self.assertEqual((report['checked'],report['unconfirmed']), (40,0))
+        for log in ({'recent':[{}]}, {'balance':{'left':1248}}, {'balance':{'spent':1,'latest':2}}):
+            self.left = 1248
+            rank.store_json(self.path, {'ai_overview':log})
+            report = self.collect()
+            self.assertFalse(self.selected)
+            self.assertEqual((report['checked'],report['unconfirmed']), (40,0))

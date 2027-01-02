@@ -7,7 +7,8 @@ from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 
 BRAND = re.compile(r'(?<![a-z0-9_-])senpai\s*[-‐–]?\s*lab(?![a-z0-9_.-])|万[壽寿]本(?:\s*大嗣)?', re.I)
-URL = re.compile(r'https?://[^\s<>\[\]()「」]+')
+# ホストの途中の括弧で切らず、文末の記号だけを外す。
+URL = re.compile(r'(?<![a-z0-9+.-])https?://[^\s<>"`「」、。】』]+', re.I)
 SOURCE_LABEL = r'(?:出典(?:一覧)?|参考(?:資料|文献|リンク|URL|情報|サイト)?|参照(?:元|リンク|URL|資料)?|引用(?:元|リンク|URL)?|情報源|Sources?|References?)'
 SOURCE_HEADER = re.compile(r'^\s*(?:#{1,6}\s*)?(?:[-*・]\s+)?(?:\*\*)?' + SOURCE_LABEL + r'(?:\s*\*\*)?\s*(?:[:：]|$|https?://|\[)', re.I)
 SOURCE_INLINE = re.compile(SOURCE_LABEL + r'\s*(?:[:：]|https?://|(?:\*\*)?\s*\[)', re.I)
@@ -32,7 +33,7 @@ def urls_in(text):
     """画面・回答に出現したURL。検索で実際に閲覧された事実は意味しない。"""
     result = []
     for url in URL.findall(text):
-        url = url.rstrip('。、.,;:：）】』」*')
+        url = url.rstrip("。、.,;:：）】』」*)]'")
         try:
             if urlsplit(url).hostname and url not in result:
                 result.append(url)
@@ -41,10 +42,15 @@ def urls_in(text):
     return result
 
 
+def official_hosts(origin):
+    host = urlsplit(origin).hostname
+    return host, 'www.' + host
+
+
 def is_official(url, origin):
     try:
-        parts, base = urlsplit(url), urlsplit(origin)
-        return parts.hostname in (base.hostname, 'www.' + str(base.hostname)) and parts.scheme in ('https', 'http')
+        parts = urlsplit(url)
+        return parts.hostname in official_hosts(origin) and parts.scheme in ('https', 'http')
     except (TypeError, ValueError, AttributeError):
         return False
 

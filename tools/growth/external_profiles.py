@@ -2,16 +2,15 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
-from html.parser import HTMLParser
 import json
 import re
 import unicodedata
 from urllib.parse import urlsplit
 
 from knowledge import ROOT
-from monitor_common import read_json, write_json
+from monitor_common import moment, read_json, write_json
 from search_practices import CHALLENGES
-from public_source import SourceRetry, SourceUnavailable, follow, robots_checker
+from public_source import PageStyles, PageText, SourceRetry, SourceUnavailable, decoded_text, follow, page_rules, robots_checker
 
 FOLDER = 'external-profiles'
 FRESH_DAYS = 2
@@ -43,9 +42,6 @@ def squeeze(text):
     return re.sub(r'\s+', '', unicodedata.normalize('NFKC', unescape(text))).casefold()
 
 
-HIDDEN = {'script', 'style', 'noscript', 'template', 'svg'}
-# 文字を区切らないタグ。これ以外のタグの前後は、別の文として扱う。
-INLINE = {'a', 'abbr', 'b', 'bdi', 'em', 'font', 'i', 'mark', 'small', 'span', 'strong', 'u', 'wbr'}
 ADDRESS = re.compile(r"[a-z0-9:/?#\[\]@!$&'()*+,;=%._~-]+")
 
 
@@ -59,46 +55,24 @@ def same_host(value, host):
         return False
 
 
-class PageText(HTMLParser):
-    """画面に出る文字と、公式サイトへのリンクだけを読む。"""
-    def __init__(self, host):
-        super().__init__()
-        self.host = host
-        self.found = False
-        self.hidden = []
-        self.parts = []
-        self.title = False
-        self.body = False
+class ProfileText(PageText):
+    """本文と公式サイトへのリンクを照合する。題名は取得制限の判定だけに使う。"""
+    HIDDEN = PageText.HIDDEN | {'title'}
+
+    def __init__(self, host, rules):
+        super().__init__(rules)
+        self.host, self.found = host, False
+        self.title = []
 
     def handle_starttag(self, tag, attrs):
-        if self.hidden:
-            if tag == self.hidden[-1]:
-                self.hidden.append(tag)
-            return
-        if tag in HIDDEN:
-            self.hidden.append(tag)
-            return
-        if tag == 'title':
-            self.title = True
-        if tag not in INLINE:
-            self.parts.append(' ')
-        if tag == 'a' and same_host(dict(attrs).get('href') or '', self.host):
+        super().handle_starttag(tag, attrs)
+        if tag == 'a' and not self.hidden and same_host(dict(attrs).get('href') or '', self.host):
             self.found = True
 
-    def handle_endtag(self, tag):
-        if self.hidden:
-            if tag == self.hidden[-1]:
-                self.hidden.pop()
-            return
-        if tag == 'title':
-            self.title = False
-        if tag not in INLINE:
-            self.parts.append(' ')
-
     def handle_data(self, data):
-        if not self.hidden:
-            self.parts.append(data)
-            self.body |= bool(data.strip()) and not self.title
+        if self.hidden == 'title':
+            self.title.append(data)
+        super().handle_data(data)
 
     def mentions(self):
         text = unicodedata.normalize('NFKC', ''.join(self.parts)).casefold()
@@ -112,7 +86,7 @@ def inspect(row, name, host, permitted, get=follow, *, brand=None):
     try:
         if not permitted(row['url']):
             return {**row, 'status': 'not_permitted', 'detail': '掲載先が自動取得を認めていないため、本人の画面での確認に任せる'}
-        _, status, _, body = get(row['url'], permitted)
+        _, status, headers, body = get(row['url'], permitted)
     except (SourceRetry, SourceUnavailable) as error:
         return {**row, 'status': 'unconfirmed', 'detail': str(error)}
     if status in GONE:
@@ -121,25 +95,36 @@ def inspect(row, name, host, permitted, get=follow, *, brand=None):
         return {**row, 'status': 'unconfirmed', 'detail': f'HTTP {status}'}
     if not body.strip():
         return {**row, 'status': 'unconfirmed', 'detail': 'ページの内容を取得できない'}
-    html = body.decode('utf-8', 'replace')
-    page = PageText(host)
+    html = decoded_text(body, headers.get_content_charset() if headers else None)
     try:
+        styles = PageStyles()
+        styles.feed(html)
+        page = ProfileText(host, page_rules('\n'.join(styles.parts)))
         page.feed(html)
         page.close()
     except AssertionError:
         return {**row, 'status': 'unconfirmed', 'detail': 'ページの内容を読み取れない'}
     text = squeeze(''.join(page.parts))
-    if not page.body or any(squeeze(word) in text[:200] for word in CHALLENGES):
+    start = squeeze(''.join(page.title)) + text[:200]
+    if not text or any(squeeze(word) in start for word in CHALLENGES):
         return {**row, 'status': 'unconfirmed', 'detail': '取得制限の画面などで、本文を確認できない'}
-    found = {'name': squeeze(name) in text, 'family': squeeze(name.split()[0]) in text, 'official': page.found or page.mentions()}
-    missing = [key for key in row['needs'] if not found[key]]
-    # URLの文字だけでも照合は通す。実際のリンクと屋号は参考にする。
-    presence = {'name': found['name'], 'brand': squeeze(brand or site_data(ROOT)['brand']) in text, 'link': page.found}
-    # 画面を作るためのデータにだけある記載は、表示されているとも、ないとも決めない。
+    # 画面を作るためのデータにだけある記載は、あるとも、ないとも決めない。
     raw = squeeze(html)
-    unseen = [key for key in missing if {'name': squeeze(name), 'family': squeeze(name.split()[0]), 'official': host}[key] in raw]
-    status = 'matched' if not missing else 'unconfirmed' if unseen == missing else 'missing'
-    named = [key for key in missing if status == 'unconfirmed' or key not in unseen] or row['needs']
+
+    def mention(value):
+        word = squeeze(value)
+        return True if word in text else None if word in raw else False
+
+    # URLの文字だけでも照合は通す。実際のリンクと屋号は参考にする。
+    official = page.found or page.mentions()
+    found = {'name': mention(name), 'family': mention(name.split()[0]),
+             'official': None if not official and host in raw else official}
+    presence = {'name': found['name'], 'brand': mention(brand or site_data(ROOT)['brand']),
+                'link': None if found['official'] is None else page.found}
+    missing = [key for key in row['needs'] if not found[key]]
+    absent = [key for key in missing if found[key] is False]
+    status = 'missing' if absent else 'unconfirmed' if missing else 'matched'
+    named = absent or missing or row['needs']
     ending = {'matched': 'の記載を確認', 'missing': 'の記載を確認できない', 'unconfirmed': 'が画面に表示されるか確認できない'}[status]
     return {**row, 'status': status, 'missing': missing, 'presence': presence,
             'detail': '、'.join(MEANINGS[key] for key in named) + ending}
@@ -152,8 +137,11 @@ def load(path, origin):
         return {}
     rows = record['items'] if isinstance(record.get('items'), list) else []
     items = [row for row in rows if isinstance(row, dict)
-             and all(isinstance(row.get(key), str) for key in ('label', 'url', 'status', 'detail'))]
-    return {**record, 'items': items, 'complete': bool(items) and len(items) == len(rows)}
+             and row.get('status') in (*CONFIRMED, 'not_permitted', 'unconfirmed')
+             and all(isinstance(row.get(key), str) for key in ('label', 'url', 'detail'))]
+    checked = moment(record.get('checked_at'))
+    complete = bool(items) and len(items) == len(rows) and checked is not None and checked.date().isoformat() == path.stem
+    return {**record, 'items': items, 'complete': complete}
 
 
 def carried(item, before):
@@ -166,11 +154,14 @@ def carried(item, before):
 
 def previous(history, origin, day):
     """今日より前で最も新しい、同じサイトの照合をURLごとに返す。"""
+    before = {}
     for path in sorted((history / FOLDER).glob('????-??-??.json'), reverse=True):
         record = load(path, origin) if path.stem < day.isoformat() else {}
-        if record.get('items'):
-            return {item['url']: item for item in record['items']}
-    return {}
+        for item in record.get('items', []):
+            before.setdefault(item['url'], item)
+        if record.get('complete'):
+            break
+    return before
 
 
 def check(root, history, origin, now, *, permitted=None, get=follow):
@@ -198,7 +189,6 @@ def latest(history, origin, today):
     """数日以内の照合だけを現在の状態として扱う。"""
     files = [path for path in sorted((history / FOLDER).glob('????-??-??.json')) if path.stem <= today.isoformat()]
     record = load(files[-1], origin) if files else {}
-    record.pop('complete', None)
     try:
         return record if record and (today - today.fromisoformat(record['date'])).days <= FRESH_DAYS else {}
     except ValueError:
@@ -209,7 +199,3 @@ def problems(record):
     """記載の不足かページの消失を実際に確認し、まだ直ったことを確認できていない掲載だけを返す。"""
     return [{'title': f'{item["label"]}（{item["url"]}）', 'gap': item.get('unresolved') or item['detail']}
             for item in record.get('items', []) if item['status'] in PROBLEMS or item.get('unresolved')]
-
-
-def attention(history, origin, today):
-    return problems(latest(history, origin, today))

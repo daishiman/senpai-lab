@@ -42,7 +42,9 @@ class PageChangesTest(unittest.TestCase):
         self.assertEqual(self.state()['changes'], [])
         later = NOW + timedelta(days=2)
         changes.record(self.history, ORIGIN, later, {'/': source(title='題名を変更'), '/faq/': source()})
-        self.assertEqual(self.state()['changes'], [{'path': '/', 'fields': ['title'], 'checked_at': later.isoformat()}])
+        self.assertEqual(self.state()['changes'], [{'path': '/', 'fields': ['title'], 'checked_at': later.isoformat(),
+                                                  'previous_at': (later - timedelta(days=1)).isoformat(),
+                                                  'observed': {'title': changes.fingerprint('題名を変更')}}])
         changes.record(self.history, ORIGIN, later + timedelta(days=1), {'/': source('本文変更', '題名を変更', '説明変更')})
         self.assertEqual(self.state()['changes'][-1]['fields'], ['description', 'body'])
         for word in ('主な本文', '本文変更', '説明変更', '題名を変更'):
@@ -96,12 +98,40 @@ class PageChangesTest(unittest.TestCase):
         self.assertEqual(rows, [{'path': '/', 'date': '2027-02-02', 'fields': list(changes.FIELDS), 'verified_at': at},
                                 {'path': '/faq/', 'date': '2027-02-01', 'fields': []}])
 
+    def test_only_the_observed_value_published_since_the_last_check_is_counted_once(self):
+        at = '2027-02-01T20:00:00+09:00'
+        item = {'status': 'updated', 'path': '/', 'after': {'description': '公開した説明'},
+                'publication': {'state': 'verified', 'verified_at': at}}
+        changes.record(self.history, ORIGIN, NOW - timedelta(days=1), {'/': source()})
+        changes.record(self.history, ORIGIN, NOW, {'/': source(description='公開した説明')})
+        rows = lambda: changes.timeline(self.history, ORIGIN, self.root, [item])
+        self.assertEqual(rows(), [{'path': '/', 'date': str(DAY), 'verified_at': at, 'fields': ['description']}])
+        # 同じ日本日付でも、公開した値と違う再編集は別に数える。
+        item['publication']['verified_at'] = '2027-02-02T06:00:00+09:00'
+        item['after']['description'] = '別の説明'
+        self.assertEqual(rows()[0]['verified_ats'], ['2027-02-02T06:00:00+09:00', NOW.isoformat()])
+        item['publication']['verified_at'], item['after']['description'] = at, '公開した説明'
+        for offset, text in enumerate(('再編集', '公開した説明'), 1):
+            changes.record(self.history, ORIGIN, NOW + timedelta(days=offset), {'/': source(description=text)})
+        self.assertEqual([row['date'] for row in rows()], ['2027-02-04', '2027-02-03', str(DAY)])
+
+    def test_bad_rows_keep_valid_changes_as_reference(self):
+        store_json(self.path, {'origin': ORIGIN, 'checked_at': NOW.isoformat(), 'changes': [
+            None, {}, {'path': '/', 'fields': ['body'], 'checked_at': NOW.isoformat()}]})
+        row, = self.report(DAY + timedelta(days=28))['rows']
+        self.assertEqual((row['path'], row['reference']), ('/', '変更履歴が未確認のため参考'))
+
     def report(self, end, items=()):
         return comparisons.build(self.history, ORIGIN, self.root, items, end, end + timedelta(days=4))
 
     def fill(self, offset, scope, rows):
         day = (DAY + timedelta(days=offset)).isoformat()
         store_json(self.history / 'daily' / day / f'{scope}.json', {'date': day, 'origin': ORIGIN, 'limited': False, 'rows': rows})
+
+    def complete(self, offset, rows):
+        self.fill(offset, 'overall', rows)
+        self.fill(offset, 'generativeAi', {})
+        self.fill(offset, 'queries', {})
 
     def test_same_query_on_same_page_and_no_change_day_or_missing_reports(self):
         store_json(self.manual, {'manualPageUpdates': [{'date': str(DAY), 'path': '/', 'fields': ['body']}]})
@@ -110,7 +140,7 @@ class PageChangesTest(unittest.TestCase):
         self.assertEqual(waiting['rows'][0]['status'], 'waiting')
         for offset in range(-7, 8):
             values = [10, 1] if offset < 0 else [20, 4] if offset else [999, 999]
-            self.fill(offset, 'overall', {'/': values, '/faq/': [999, 999]})
+            self.complete(offset, {'/': values, '/faq/': [999, 999]})
             self.fill(offset, 'queries', {'/': {'両方': values, '少数': [1, 0], '前' if offset < 0 else '後': [8, 1]},
                                            '/faq/': {'別ページ': [999, 999]}})
         self.fill(8, 'queries', {'/': {'両方': [999, 999]}})
@@ -118,7 +148,8 @@ class PageChangesTest(unittest.TestCase):
         result = self.report(DAY + timedelta(days=28))
         self.assertIsNone(result['next'])
         row, = result['rows']
-        self.assertEqual((row['baseline_views'], row['views'], row['query_days'], row['reference']), (80, 140, [7, 7], ''))
+        # 前後の8日目は一部の集計しかないので、ページと検索語の両方から除く。
+        self.assertEqual((row['baseline_views'], row['views'], row['query_days'], row['reference']), (70, 140, [7, 7], ''))
         self.assertAlmostEqual(row['difference'], .1)
         terms = {term['query']: term for term in row['queries']}
         self.assertEqual(set(terms), {'両方', '少数', '前', '後'})
@@ -155,7 +186,9 @@ class PageChangesTest(unittest.TestCase):
         later = NOW + timedelta(hours=5)
         changes.record(self.history, ORIGIN, later, {'/': source('別の本文'), '/faq/': source('質問追加')})
         state = self.state()
-        self.assertEqual(state['changes'], [{'path': '/faq/', 'fields': ['body'], 'checked_at': later.isoformat()}])
+        self.assertEqual(state['changes'], [{'path': '/faq/', 'fields': ['body'], 'checked_at': later.isoformat(),
+                                             'previous_at': (NOW - timedelta(days=1)).isoformat(),
+                                             'observed': {'body': changes.fingerprint('質問追加')}}])
         self.assertEqual(state['unconfirmed'], [])
         changes.record(self.history, ORIGIN, later + timedelta(hours=3), {'/': source('別の本文')})
         self.assertEqual(self.state(), state)
@@ -168,10 +201,18 @@ class PageChangesTest(unittest.TestCase):
         row, = changes.timeline(self.history, ORIGIN, self.root, [])
         self.assertEqual((row['verified_at'], row['verified_ats']), (ats[1], ats))
         for offset in range(-9, 9):
-            self.fill(offset, 'overall', {'/': [999, 999] if offset in (-1, 0) else [10, 1] if offset < 0 else [20, 4]})
+            self.complete(offset, {'/': [999, 999] if offset in (-1, 0) else [10, 1] if offset < 0 else [20, 4]})
         row, = self.report(DAY + timedelta(days=28))['rows']
         self.assertEqual(row['reference'], 'ほかの変更と重なるため参考')
         self.assertEqual((row['baseline_days'], row['baseline_views'], row['views']), (8, 80, 160))
+        # 同日の再編集で、先に公開した改善の集計日をずらさない。
+        item = {'status': 'updated', 'path': '/', 'baseline': {'scope': 'overall'},
+                'publication': {'state': 'verified', 'verified_at': ats[0]}}
+        later = dict(item, publication={'state': 'verified', 'verified_at': ats[1]})
+        self.report(DAY + timedelta(days=28), [later, item])
+        self.assertEqual(later['effect']['observation_end'], str(DAY + timedelta(days=28)))
+        self.assertEqual(item['effect']['observation_end'], str(DAY + timedelta(days=27)))
+        self.assertEqual(item['effect']['reference'], row['reference'])
 
     def effect(self, difference):
         item = {'status': 'updated', 'path': '/', 'publication': {'state': 'verified', 'verified_at': '2027-02-02T07:30:00+09:00'},
@@ -179,16 +220,32 @@ class PageChangesTest(unittest.TestCase):
         self.report(DAY + timedelta(days=28), [item])
         return item['effect']
 
+    def test_recovered_and_reversed_effects_use_one_comparison(self):
+        import search_memory
+        for offset in range(-7, 8):
+            self.complete(offset, {'/': [10, 2 if offset < 0 else 1]})
+        for saved, expected in (({'status': 'unmeasurable', 'reason': '不足'}, '低下'), ({'difference': .1}, None)):
+            item = {'status': 'updated', 'path': '/', 'publication': {'state': 'verified', 'verified_at': NOW.isoformat()},
+                    'effect': {'scope': 'overall', **saved}}
+            with patch.object(comparisons.official, 'comparison_days', wraps=comparisons.official.comparison_days) as days:
+                row, = self.report(DAY + timedelta(days=28), [item])['rows']
+            self.assertEqual(days.call_count, 1)
+            self.assertEqual(item['effect']['difference'], row['difference'])
+            self.assertEqual(item['effect'].get('reference', ''), row['reference'])
+            self.assertNotIn('reason', item['effect'])
+            self.assertEqual(search_memory.previous_changes([item], '/')[0].get('search_ctr'), expected)
+
     def test_saved_effect_follows_the_filled_reports(self):
         # 測れない状態へ戻った効果は、保存した値のまま成功に数えない。
         self.assertIn('一致しない', self.effect(.1)['reference'])
         for offset in range(-8, 9):
-            self.fill(offset, 'overall', {'/': [10, 1] if offset < 0 else [20, 4]})
+            self.complete(offset, {'/': [10, 1] if offset < 0 else [20, 4]})
         current = self.effect(.5)
         self.assertNotIn('reference', current)
         self.assertEqual((round(current['difference'], 6), current['views']), (.1, 160))
         reversed_sign = self.effect(-.1)
-        self.assertEqual((reversed_sign['difference'], reversed_sign['views']), (-.1, 1))
+        # 保存値は原本に残し、参考表示にも最新の比較を使う。
+        self.assertEqual((reversed_sign['difference'], reversed_sign['views']), (.1, 160))
         self.assertIn('一致しない', reversed_sign['reference'])
 
     def test_broken_change_history_is_not_read_as_no_changes(self):

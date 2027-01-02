@@ -68,14 +68,10 @@ test('overview ビューで問い合わせの概況を返す', async () => {
   const result = await getContactContext(env, new URLSearchParams(), 'overview');
   assert.equal(result.connected, true);
   assert.equal(result.view, 'overview');
-  assert.equal(result.totalContacts, FIXTURE_CONTACTS.length);
-  assert.equal(Object.values(result.byStatus).reduce((sum, count) => sum + count, 0), result.totalContacts);
+  assert.equal(Object.values(result.byStatus).reduce((sum, count) => sum + count, 0), FIXTURE_CONTACTS.length);
   assert.equal(result.totalPeople, FIXTURE_PEOPLE.length);
   assert.ok(result.byStatus.new >= 1);
-  assert.ok(result.bySource.google_form >= 1);
-  assert.ok(result.recent.length <= 5);
-  assert.ok(Number.isInteger(result.received));
-  assert.ok(Number.isInteger(result.receivedPrevious));
+  assert.deepEqual(Object.keys(result).sort(), ['byStatus','connected','totalPeople','view']);
 });
 
 // ---- getContactContext: contacts 一覧 ----
@@ -85,6 +81,9 @@ test('contacts ビューで問い合わせ一覧を返す', async () => {
   const result = await getContactContext(env, new URLSearchParams(), 'contacts');
   assert.equal(result.connected, true);
   assert.equal(result.view, 'contacts');
+  assert.ok(Number.isInteger(result.summary.received));
+  assert.ok(Number.isInteger(result.summary.receivedPrevious));
+  assert.deepEqual(Object.keys(result.summary).sort(), ['byStatus','received','receivedPrevious']);
   assert.ok(result.contacts.length > 0);
   assert.ok(result.total > 0);
   assert.equal(result.page, 1);

@@ -1,5 +1,4 @@
-import { dataTable, escape } from './charts.mjs';
-import { block } from './discovery-summary.mjs';
+import { block, dataTable, escape } from './charts.mjs';
 
 export function externalProfiles(checks) {
   if (!checks?.items?.length) return null;

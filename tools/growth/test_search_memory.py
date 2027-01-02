@@ -135,18 +135,20 @@ class SearchMemoryTest(unittest.TestCase):
         self.assertEqual(len(memory.previous_changes([item] * 15, '/')), 12)
 
     def test_fresh_periods_do_not_add_ai_to_overall(self):
-        with patch.object(memory, 'daily_report', return_value={'rows': {'/': [100, 5], '/faq/': [1, 0]}}):
+        with patch('knowledge.daily_report', return_value={'rows': {'/': [100, 5], '/faq/': [1, 0]}}):
             rows, missing = memory.search_metrics(None, DAY, ORIGIN, {})
             self.assertEqual(len(rows), 2)
             self.assertFalse(missing)
             for row in rows:
                 self.assertEqual(row['current'], [700, 35])
             self.assertFalse(memory.search_metrics(None, DAY, ORIGIN, {'/': DAY.isoformat()})[0])
-        with patch.object(memory, 'daily_report', side_effect=ValueError):
+        with patch('knowledge.daily_report', return_value={'rows': {}}):
+            self.assertEqual(memory.search_metrics(Path('.'), DAY, ORIGIN, {})[1], ['overall', 'generativeAi'])
+        with patch('knowledge.daily_report', side_effect=ValueError):
             self.assertEqual(len(memory.search_metrics(None, DAY, ORIGIN, {})[1]), 2)
 
     def test_both_weeks_must_follow_the_search_policy(self):
-        with TemporaryDirectory() as tmp, patch.object(memory, 'daily_report', return_value={'rows': {'/': [100, 5]}}) as report:
+        with TemporaryDirectory() as tmp, patch('knowledge.daily_report', return_value={'rows': {'/': [100, 5]}}) as report:
             root = Path(tmp)
             history = root / 'history'
             (root / 'monitoring').mkdir()
@@ -166,8 +168,8 @@ class SearchMemoryTest(unittest.TestCase):
             'bing': [self.row['id'], 'bad'], 'other': ['invalid']}}
         root = Path('missing-fixture')
         with patch.object(memory.rounds, 'round_records', return_value=[(None, plan)]), patch.object(
-                memory.rounds, 'observations', return_value=rows), patch.object(
-                memory, 'daily_report', return_value={'rows': {'/faq/': [100, 0], '/hidden/?a=1': [1, 1]}}):
+                memory.rounds, 'observations', return_value=rows), patch(
+                'knowledge.daily_report', return_value={'rows': {'/faq/': [100, 0], '/hidden/?a=1': [1, 1]}}):
             live = memory.collect(root, ORIGIN, DAY, DAY, root, [])
             self.assertEqual(len(live['active']), 1)
             self.assertTrue(memory.for_page(live, '/faq/'))
@@ -191,7 +193,7 @@ class SearchMemoryTest(unittest.TestCase):
                                                                    'period_end': 'invalid'}])
             self.assertFalse(limited['metrics'])
             self.assertTrue(memory.report(limited))
-        with patch.object(memory, 'daily_report', return_value={'rows': {'/': [0, 22]}}):
+        with patch('knowledge.daily_report', return_value={'rows': {'/': [0, 22]}}):
             self.assertFalse(memory.search_metrics(root, DAY, ORIGIN, {})[0])
 
     def test_new_public_url_without_a_ga_row_is_visible(self):

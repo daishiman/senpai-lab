@@ -21,7 +21,7 @@ def destinations():
 
 def outside_top_three(sample):
     # 少数の結果しか取得できなかった日は掲載外とみなさない。
-    return sample['depth'] >= 5 and (sample['position'] is None or sample['position'] > 3)
+    return sample['depth'] >= free_rank.MIN_DEPTH and (sample['position'] is None or sample['position'] > 3)
 
 
 def observation(row):

@@ -144,6 +144,8 @@ test('日次の比較対象と本人確認、不合格、本番照合を分け�
   assert.doesNotMatch(html,/<invalid>/);
   item.insights.aio.cycle.top_pages.date = '2026-12-28';
   assert.match(actionEvidence(item,contacts,cases),/当日の比較記録待ち/);
+  item.updated_at='2026-12-28T22:34:00Z';
+  assert.match(actionEvidence(item,contacts,cases),/2026-12-23 〜 2026-12-29/);
   item.updated_at='2026-13-34';
   assert.doesNotMatch(actionEvidence(item,contacts,cases),/daily-progress/);
 });

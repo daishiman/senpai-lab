@@ -1,5 +1,4 @@
-import { dataTable, number } from './charts.mjs';
-import { conclusion, fold } from './discovery-summary.mjs';
+import { conclusion, dataTable, fold, number } from './charts.mjs';
 import { rank } from './rank-observations.mjs';
 
 const labels = { lost:'載らなくなった', down:'下がった', watch:'1回下がった', returned:'戻った', new:'新しく載った' };
@@ -26,8 +25,8 @@ function details(items) {
 export function rankDropSummary(drops) {
   if (!drops) return '';
   const {checked, total, items} = drops;
-  const coverage = `（確認できた語 ${number(checked)}／全 ${number(total)}）`;
-  if (!items.length) return conclusion((checked ? '下がった語はありません' : '順位の変化は未確認です') + coverage) +
+  const coverage = `（比較できた語 ${number(checked)}／全 ${number(total)}）`;
+  if (!items.length) return conclusion((checked ? '調べる基準に当たる変化はまだ見つかっていません' : '順位の変化は未確認です') + coverage) +
     fold('比べた条件を見る', method);
   const count = (...kinds) => words(items.filter(item => kinds.includes(item.kind)));
   const summary = `載らなくなった ${count('lost')}語・下がった ${count('down')}語・戻った ${count('returned','new')}語`;
@@ -40,6 +39,7 @@ export function rankDropAction(drops, recs) {
   if (!items?.length) return null;
   // 同じページの読み直しがあるときは、そのカードで手動の確認点も示す。
   const match = recs.find(rec => rec.rank_review && items.some(item => item.path === rec.path));
-  const html = `<h3>順位の変化を調べる（${words(items)}語）</h3><p>公開の不具合、内容の不足、ページの重なりの順に手作業で確認します。</p>` + details(items);
-  return { match, html };
+  const title = `順位の変化を調べる（${words(items)}語）`;
+  const html = () => `<h3 id="rank-investigation">${title}</h3><p>公開の不具合、内容の不足、ページの重なりの順に手作業で確認します。</p>` + details(items);
+  return { match, title, href:'/admin/analytics/?view=actions#rank-investigation', html };
 }

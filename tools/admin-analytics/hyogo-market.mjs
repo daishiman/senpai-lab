@@ -1,10 +1,8 @@
 import { cities, focus } from './hyogo-areas.mjs';
-import { dataTable, escape, number } from './charts.mjs';
-import { block } from './discovery-summary.mjs';
+import { block, dataTable, escape, fold, number } from './charts.mjs';
 
 const total = values => values.reduce((sum, value) => sum + value, 0);
 const share = (value, base) => (100*value/base).toFixed(1) + '％';
-const fold = (title, body) => '<details class="more"><summary>' + escape(title) + '</summary>' + body + '</details>';
 
 function sectors(region, codes) {
   return region.sectors.map((value,index) => [codes[index],value])

@@ -95,7 +95,8 @@ class MeasurementsTest(unittest.TestCase):
 
     def test_bing_resumes_interrupted_pages_but_respects_the_daily_limit(self):
         pages = {'day': NOW.date().isoformat(), 'resume': '/a/', 'attempts': 2}
-        prior = {'api_connection': {'status': 'observed', 'checked_at': NOW.isoformat()}, 'url_info': pages}
+        prior = {'api_connection': {'status': 'observed', 'checked_at': NOW.isoformat()},
+                 'registration': {'status': 'verified'}, 'url_info': pages}
         with patch.object(m, 'load_bing_summary', return_value=prior), patch.object(m, 'refresh_bing_summary') as refresh:
             m.refresh_bing(self.history, self.private, ORIGIN, NOW)
             refresh.assert_called_once_with(self.history, self.private, ORIGIN, NOW)
@@ -104,6 +105,11 @@ class MeasurementsTest(unittest.TestCase):
             self.assertEqual(refresh.call_count, 1)
             m.refresh_bing(self.history, self.private, ORIGIN, NOW + timedelta(days=1))
             self.assertEqual(refresh.call_count, 2)
+            pages.update(resume=None, attempts=0, sitemap_current=False)
+            m.refresh_bing(self.history, self.private, ORIGIN, NOW)
+            pages.update(attempts=2, sitemap_current=True, counts={'unavailable': 1})
+            m.refresh_bing(self.history, self.private, ORIGIN, NOW)
+            self.assertEqual(refresh.call_count, 4)
 
     def test_search_refresh_only_when_configured_and_new_day_missing(self):
         config = self.private / 'analytics.json'
@@ -129,6 +135,9 @@ class MeasurementsTest(unittest.TestCase):
                 self.report(day, scope, rows={'/': [3, 0]} if (day, scope) == ('2026-12-16', 'overall') else {})
         settings = {'measurement_started_on': '2026-12-13', 'search_property': self.config['search_property']}
         plan = lambda: list(m.backfill_plan(self.history, ORIGIN, settings, date(2026, 12, 19), end))
+        with patch.object(Path, 'read_text', autospec=True, side_effect=Path.read_text) as read:
+            plan()
+        self.assertEqual(sum(call.args[0].parent.name == str(end) for call in read.call_args_list), 3)
         # 12-15は欠けているので先に補う。12-17は空なので確かめ直し、3日たった12-14と12-13は0件で確定する。
         self.assertEqual(plan(), [(date(2026, 12, 15), 'search'), (end, 'search')])
         for scope in ('overall', 'generativeAi', 'queries'):

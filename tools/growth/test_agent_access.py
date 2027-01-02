@@ -157,6 +157,9 @@ class AccessTest(unittest.TestCase):
                 self.history.joinpath('agent-access.json').unlink()
 
     def test_malformed_and_missing_resources_do_not_pass(self):
+        self.paths['/sitemap.xml'].body = '<?xml version="1.0" encoding="no-such"?><urlset/>'
+        self.assertEqual(self.check()['status'], 'fail')
+        self.history.joinpath('agent-access.json').unlink()
         for route in ('/robots.txt', '/sitemap.xml', '/llms.txt'):
             self.set_live()
             self.paths[route].body = '<broken'

@@ -11,12 +11,12 @@ import sys
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from knowledge import daily_report, save
-from official_signals import unsettled
+from knowledge import daily_report, save, search_reports
+from measurement_policy import unsettled
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/analytics'))
 from bing_webmaster import load_summary as load_bing_summary, refresh as refresh_bing_summary
-from bing_pages import LIMIT as BING_PAGE_LIMIT
+from bing_pages import refresh_due as bing_refresh_due
 
 
 def started_on(settings, history=None, origin=None):
@@ -61,12 +61,14 @@ def backfill_plan(history, origin, settings, ga_end, search_end, *, search_only=
     while day >= start:
         ga = (not search_only and settings.get('ga_property') and
               (day >= ga_end - timedelta(days=2) or unavailable(history, day, origin, 'ga4')))
-        search = (settings.get('search_property') and day <= search_end and
-                  any(unavailable(history, day, origin, scope) for scope in ('overall', 'generativeAi', 'queries')))
+        search = False
+        if settings.get('search_property') and day <= search_end:
+            found = search_reports(history, day, origin)
+            search = not found
+            if not search and unsettled(day, search_end, found):
+                rechecks.append(day)
         if ga or search:
             yield day, None if ga and search else 'ga4' if ga else 'search'
-        if settings.get('search_property') and day <= search_end and not search and unsettled(history, origin, day, search_end):
-            rechecks.append(day)
         day -= timedelta(days=1)
     # 取得済みの空の日は、欠けている日を補った後で確かめ直す。
     for day in rechecks:
@@ -99,12 +101,7 @@ def refresh_bing(history, private, origin, now, *, force=False):
     if origin != 'https://senpai-lab.com':
         return None
     prior = load_bing_summary(history, origin)
-    collected = prior.get('api_connection', {}).get('checked_at') or ''
-    pages = prior.get('url_info', {})
-    today = now.astimezone(ZoneInfo('Asia/Tokyo')).date().isoformat()
-    # 接続に成功していてもページの途中で止まった回は、当日の残りを確認する。
-    resume = pages.get('resume') and 0 < pages.get('attempts', 0) < BING_PAGE_LIMIT
-    if not force and not resume and pages.get('day', collected[:10]) == today and prior['api_connection']['status'] != 'error':
+    if not force and not bing_refresh_due(prior, now):
         return prior
     try:
         return refresh_bing_summary(history, private, origin, now)

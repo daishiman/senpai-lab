@@ -1,5 +1,5 @@
 import monitoring from '../../knowledge/monitoring/catalog.json' with { type: 'json' };
-import { escape, number, tableFrame } from './charts.mjs';
+import { escape, fold, number, tableFrame } from './charts.mjs';
 import { pageKey } from './analytics-pages.mjs';
 
 const ORIGIN = 'https://senpai-lab.com';
@@ -191,5 +191,5 @@ export function renderHourlyTraffic(value, catalog, { compact = false } = {}) {
   const table = rows.length ? tableFrame('公開ページ別の閲覧速報（取得済みの時間帯のみ・暫定）',
     ['公開ページ', 'URLパス', '閲覧回数', '最終観測の時間帯'], rows.join(''), {numeric: [2], stacked: true})
     : '<p class="muted">公開版のページ一覧を取得できません。</p>';
-  return `<section id="hourly-traffic"><div class="panel-top"><h2>ページ閲覧速報（暫定）</h2>${compact ? '<a href="/admin/analytics/?view=traffic#hourly-traffic">閲覧の増減で確認 →</a>' : ''}</div><p class="muted">自己計測除外の確認後、${escape(displayTime(rules.from))}以降の観測だけを表示します。日次確定比較（${escape(rules.comparison_from)}以降）には加算しません。</p><p role="status" class="notice">${messages[status]}${status === 'limited' && !measured.size ? ' 安全な時間帯のページ行は未反映です。ゼロアクセスとは断定できません。' : ''}</p>${range}<p class="muted">取得時刻：${escape(displayTime(value?.checked_at))}・ページ行の到達時刻（時間帯の開始）：${escape(displayTime(value?.reached_at))}。到達時刻はAPIが返した行の最終時刻で、全時間帯の反映完了を示しません。</p>${compact && rows.length ? `<details class="more"><summary>公開ページ別の閲覧速報（${rows.length}件）</summary>${table}</details>` : table}<p class="muted">取得に成功しても行のないページは未反映です。実測0は、0を記録した行がある場合だけ表示します。速報は遅れて更新されるため、確定値や全アクセスの合計ではありません。</p></section>`;
+  return `<section id="hourly-traffic"><div class="panel-top"><h2>ページ閲覧速報（暫定）</h2>${compact ? '<a href="/admin/analytics/?view=traffic#hourly-traffic">閲覧の増減で確認 →</a>' : ''}</div><p class="muted">自己計測除外の確認後、${escape(displayTime(rules.from))}以降の観測だけを表示します。日次確定比較（${escape(rules.comparison_from)}以降）には加算しません。</p><p role="status" class="notice">${messages[status]}${status === 'limited' && !measured.size ? ' 安全な時間帯のページ行は未反映です。ゼロアクセスとは断定できません。' : ''}</p>${range}<p class="muted">取得時刻：${escape(displayTime(value?.checked_at))}・ページ行の到達時刻（時間帯の開始）：${escape(displayTime(value?.reached_at))}。到達時刻はAPIが返した行の最終時刻で、全時間帯の反映完了を示しません。</p>${compact && rows.length ? fold(`公開ページ別の閲覧速報（${rows.length}件）`, table) : table}<p class="muted">取得に成功しても行のないページは未反映です。実測0は、0を記録した行がある場合だけ表示します。速報は遅れて更新されるため、確定値や全アクセスの合計ではありません。</p></section>`;
 }

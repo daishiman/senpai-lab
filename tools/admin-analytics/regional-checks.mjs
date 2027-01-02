@@ -1,3 +1,5 @@
+import { tokyoDate as todayInJapan, validDay } from './case-store.mjs';
+
 // 自動集計のKVを更新しても、管理者が確認した回答の履歴は上書きされない。
 export const providers = new Map([
   ['chatgpt-web', 'ChatGPT'], ['gemini-web', 'Gemini'], ['claude-web', 'Claude'],
@@ -26,7 +28,7 @@ export function citationCounts(answers) {
   return { known, cited, ratio };
 }
 
-export const todayInJapan = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
+export { todayInJapan };
 
 export async function readChecks(db) {
   if (!db) return null;
@@ -48,8 +50,7 @@ export async function recordCheck(form, db, prompts, origin, today = todayInJapa
   const result = form.get('outcome');
   const day = form.get('checked_on');
   if (!prompts.some(row => row.id === key) || !providers.has(provider) || !outcomes.has(result) ||
-      typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day > today || day < '2026-12-26' ||
-      !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0,10) !== day) return 400;
+      !validDay(day) || day > today || day < '2026-12-26') return 400;
   const link = String(form.get('page') ?? '').trim();
   let path = null;
   if (['cited','linked'].includes(result)) {

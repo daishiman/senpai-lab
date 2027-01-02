@@ -1,4 +1,4 @@
-import { dataTable, escape } from './charts.mjs';
+import { dataTable, escape, fold } from './charts.mjs';
 import { ADMIN_PAGES } from './layout.mjs';
 
 const views = new Map(ADMIN_PAGES.map(page => [page.id, page.label]));
@@ -79,8 +79,8 @@ export function renderPagesHealth(value, now = Date.now()) {
     ${stale ? '<p class="notice" role="status">集計が遅れています。最終取得後の状態は未確認です。</p>' : ''}
     <p>本番Pages全体・${escape(time(data.start))} から ${escape(time(data.end))} 未満（日本時間）</p>
     <p>リクエスト ${data.requests}件　エラー ${data.errors}件　CPU時間の99パーセンタイル ${cpu(data.cpu_us)}${data.cpu_us === null ? '' : ' ms'}</p>
-    <details class="more"><summary>直近30日のエラー記録を見る（最大40行）</summary>
+    ${fold('直近30日のエラー記録を見る（最大40行）', `
     <p class="muted">同じ分・同じ実行結果を1行に集計します。CPU時間は集計値です。リソース上限超過の内訳（CPU・メモリ）は判別できません。画面とRay IDは照合用の候補で、失敗したリクエストの特定には個別ログが必要です。</p>
     ${data.limited ? '<p class="notice">保存件数に上限があるため、一部の記録を省略しました。</p>' : ''}
-    ${details}</details>`;
+    ${details}`)}`;
 }

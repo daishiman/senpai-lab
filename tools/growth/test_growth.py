@@ -25,6 +25,9 @@ class GrowthTest(unittest.TestCase):
             invalid = base / '2026-12-04/status.json'
             invalid.parent.mkdir(parents=True)
             invalid.write_text('invalid')
+            broken = base / '2026-12-05/status.json'
+            broken.parent.mkdir(parents=True)
+            broken.write_text('[]')
             changes = knowledge.content_changes('2026-12-18', '2026-12-20')
             self.assertEqual(changes['/services/workflows/'][0]['date'], '2026-12-19')
             self.assertNotIn('/services/training/', changes)
@@ -168,9 +171,29 @@ class GrowthTest(unittest.TestCase):
             })
             result = knowledge.analyze('https://example.com', end)
             self.assertEqual(result['opportunities'], [])
-            self.assertEqual(len(result['scopes']['overall']['missing']), 6)
+            # 直近日は検索全体しか取れていないため、この日も欠測。
+            self.assertEqual(len(result['scopes']['overall']['missing']), 7)
             with sqlite3.connect(Path(folder) / 'analytics-history.sqlite3') as connection:
                 self.assertEqual(connection.execute("SELECT count(*) FROM analyses WHERE kind='period'").fetchone()[0], 1)
+
+    def test_recent_search_days_need_complete_and_settled_reports(self):
+        with TemporaryDirectory() as folder, patch.object(knowledge, 'HISTORY', Path(folder) / 'local'):
+            end, origin = date(2027, 1, 10), 'https://example.com'
+            scopes = ('overall', 'generativeAi', 'queries')
+            for offset in range(14):
+                day = str(end - timedelta(days=offset))
+                for scope in scopes:
+                    if offset in (1, 9) and scope == 'queries':
+                        continue
+                    rows = {'/': [1, 0]} if offset == 2 and scope == 'overall' else {}
+                    knowledge.save(knowledge.HISTORY / 'daily' / day / f'{scope}.json',
+                                   {'date': day, 'origin': origin, 'limited': False, 'rows': rows})
+            with patch.object(knowledge, 'daily_report', wraps=knowledge.daily_report) as read:
+                result = knowledge.analyze(origin, end)
+            for scope in scopes:
+                self.assertEqual(result['scopes'][scope]['missing'], ['2027-01-09', '2027-01-10'])
+                self.assertEqual(result['scopes'][scope]['previous_missing'], ['2027-01-01'])
+            self.assertEqual(sum(call.args[-1] in scopes for call in read.call_args_list), 14 * 3)
 
     def test_two_complete_periods_identify_ctr_decline(self):
         with TemporaryDirectory() as folder, patch.object(knowledge, 'HISTORY', Path(folder)):
@@ -181,7 +204,12 @@ class GrowthTest(unittest.TestCase):
                     'date': day.isoformat(), 'origin': 'https://example.com', 'limited': False,
                     'rows': {'/services/workflows/': [100, 1 if offset < 7 else 5]},
                 })
-            result = knowledge.analyze('https://example.com', end)
+                for scope in ('generativeAi', 'queries'):
+                    knowledge.save(Path(folder) / 'daily' / str(day) / f'{scope}.json',
+                                   {'date': str(day), 'origin': 'https://example.com', 'limited': False, 'rows': {}})
+            with patch.object(knowledge, 'sum_search', wraps=knowledge.sum_search) as total:
+                result = knowledge.analyze('https://example.com', end)
+            self.assertEqual(total.call_count, 4)
             self.assertEqual(result['opportunities'][0]['clicks'], 7)
             self.assertEqual(result['opportunities'][0]['previous_clicks'], 35)
 
@@ -222,6 +250,9 @@ class GrowthTest(unittest.TestCase):
                         'landing_sources': [(['/works/?private=value', 'google', 'organic'], [views])],
                         'page_sources': [(['/works/#fragment', 'google', 'organic'], [views]), (['(not set)', 'x', 'none'], [1])]}
                 knowledge.archive_ga(day, origin, data)
+                for scope in ('overall', 'generativeAi'):
+                    knowledge.save(Path(folder) / 'daily' / str(day) / f'{scope}.json',
+                                   {'date': str(day), 'origin': origin, 'limited': False, 'rows': {}})
                 knowledge.save(Path(folder) / 'daily' / day.isoformat() / 'queries.json',
                                {'date': day.isoformat(), 'origin': origin, 'limited': False,
                                 'rows': {'/works/': {'AI`<検索>': [views, 2 if offset < 7 else 1]}}})

@@ -1,10 +1,10 @@
 """公開ページの変更を、同じページ・同じ検索語の確定した記録で比べる。"""
 
 from datetime import timedelta
-from functools import lru_cache
+from functools import cache
 import sys
 
-from knowledge import sum_queries
+from knowledge import settled_search, sum_queries
 from monitor_common import JST, read_json
 import official_signals as official
 from operating_schedule import SCREEN_SEARCH_STOP
@@ -30,15 +30,12 @@ def reference(changes, path, at):
     return '。'.join(notes)
 
 
-def queries(history, origin, path, changed, end, read):
+def queries(path, periods):
     def period(days):
-        # ページの集計もある日だけを使う。語がない日と、未取得の日を分ける。
-        overall = read(history, origin, days, 'overall')
-        found = read(history, origin, overall, 'queries')
-        pages = ({'rows': {path: report['rows'][path]}} for report in found.values() if path in report['rows'])
-        return sum_queries(pages).get(path, {}), len(found)
+        pages = (reports['queries']['rows'] for reports in days)
+        return sum_queries({'rows': {path: page[path]}} for page in pages if path in page).get(path, {}), len(days)
 
-    (before, left), (after, right) = map(period, official.comparison_days(history, origin, changed, end, read))
+    (before, left), (after, right) = map(period, periods)
     rows = []
     for term in sorted(before.keys() | after.keys()):
         prior, current = before.get(term), after.get(term)
@@ -58,43 +55,57 @@ def searched(effect):
     return effect and effect.get('scope') != 'ga4' and not effect.get('observation')
 
 
-def without(read, days):
-    # 変更した日は、前後どちらの集計にも入れない。
-    return lambda history, origin, wanted, scope: read(history, origin, [day for day in wanted if day not in days], scope)
+def saved_effect(history, name):
+    file = max((history / 'effects' / name).glob('*.json'), default=None)
+    return (read_json(file, {}) or None) if file else None
 
 
-def report(history, origin, root, improvements, end, today):
-    # 近い日に変えた複数ページで、同じ日次ファイルを何度も開かない。
-    @lru_cache(maxsize=128)
-    def daily(day, scope):
-        return official.reports(history, origin, [day], scope).get(day)
-
-    def read(history, origin, days, scope):
-        return {day: report for day in days if (report := daily(day, scope)) is not None}
-
-    changes = [row for row in page_changes.timeline(history, origin, root, improvements) if row['date'] <= today.isoformat()]
+def report(history, origin, root, improvements, end, today, records, effects_only):
+    read = settled_search(history, origin, end)
+    file = page_changes.history_file(history)
+    state = read_json(file, {}) if file.exists() else {'changes': []}
+    changes = [row for row in page_changes.timeline(history, origin, root, improvements, state) if row['date'] <= today.isoformat()]
+    known = changes if 'changes' in state and not state.get('incomplete') and all(records.values()) else None
+    updates = {}
     for item in improvements:
-        effect = item.get('effect')
         at = (item.get('publication') or {}).get('verified_at')
-        if searched(effect) and at:
-            note = reference(changes, item['path'], at)
-            if not note and isinstance(effect.get('difference'), (int, float)):
-                # 欠けた日を補うと値が変わる。初回の記録ファイルは残し、今の集計で判断する。
-                current = official.compare(history, origin, item['path'], at, end, read=read) or {}
-                if 'difference' in current and (current['difference'] < 0) == (effect['difference'] < 0):
-                    effect.update(current)
-                else:
-                    note = '集計し直した結果と一致しないため参考'
-            if note:
-                effect['reference'] = note
+        if at and searched(item.get('effect') or item.get('baseline')):
+            key = item['path'], official.change_day(at, JST).isoformat()
+            updates.setdefault(key, []).append(item)
 
     rows, waiting = [], []
     for change in changes:
         at, path = change.get('verified_at', change['date']), change['path']
+        items = updates.get((path, change['date']), [])
+        if effects_only and not items:
+            continue
+        # 同じ日本日付でも検索の集計日をまたぐ再編集は、各公開日を基準に比べる。
+        @cache
+        def comparison(day):
+            if day + timedelta(days=official.WINDOW) > end:
+                return None, ([], [])
+            periods = official.comparison_days(history, origin, day, read, changed_days(change))
+            return official.compare(history, origin, path, day.isoformat(), end, periods=periods), periods
+
         changed = official.change_day(at)
-        settled = without(read, changed_days(change))
-        result = official.compare(history, origin, path, at, end, read=settled)
-        row = {**change, 'reference': reference(changes, path, at)}
+        result, periods = comparison(changed)
+        row = {**change, 'reference': reference(known, path, at)}
+        for item in items:
+            current, _ = comparison(official.change_day(item['publication']['verified_at']))
+            effect = item.get('effect') or {}
+            saved, latest = effect.get('difference'), (current or {}).get('difference')
+            # 初回の記録は残し、補完後に増減が逆転したら画面と次の原稿の両方で参考にする。
+            if not row['reference'] and isinstance(saved, (int, float)) and (latest is None or (latest < 0) != (saved < 0)):
+                row['reference'] = '集計し直した結果と一致しないため参考'
+            if current:
+                scope = effect.get('scope') or item['baseline']['scope']
+                effect = {'path': path, 'scope': scope, 'change_date': item.get('period_end'),
+                          'recommendation_id': item.get('recommendation_id'), 'overlapping_updates': effect.get('overlapping_updates') or [], **current}
+            if row['reference'] and effect:
+                effect['reference'] = row['reference']
+            item['effect'] = effect or None
+        if effects_only:
+            continue
         if result is None:
             # 確定は太平洋時間の3日後。日本の朝の収集では翌日になる。
             due = (changed + timedelta(days=official.WINDOW + 4)).isoformat()
@@ -103,16 +114,15 @@ def report(history, origin, root, improvements, end, today):
         else:
             row.update(status='compared')
             row.update(result)
-            row.update(queries(history, origin, path, changed, end, settled))
+            row.update(queries(path, periods))
         rows.append(row)
-    state = read_json(page_changes.history_file(history), {})
     return {'rows': rows, 'next': min(waiting, default=None),
-            'unconfirmed': state.get('unconfirmed') if state.get('origin') == origin and state['checked_at'][:10] == today.isoformat() else None}
+            'unconfirmed': state.get('unconfirmed') if state.get('origin') == origin and state.get('checked_at', '')[:10] == today.isoformat() else None}
 
 
-def build(history, origin, root, improvements, end, today):
+def build(history, origin, root, improvements, end, today, *, records=None, effects_only=False):
     try:
-        return report(history, origin, root, improvements, end, today)
+        return report(history, origin, root, improvements, end, today, records or {}, effects_only)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f'ページの前後比較は未確認です（{type(error).__name__}）', file=sys.stderr, flush=True)
         for item in improvements:
