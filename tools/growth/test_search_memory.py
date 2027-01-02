@@ -27,7 +27,7 @@ class SearchMemoryTest(unittest.TestCase):
         self.addCleanup(quality.stop)
         self.addCleanup(context.stop)
 
-    def test_web_gap_requires_consistent_destination_and_rechecks_after_publication(self):
+    def test_web_gap_requires_consistent_destination(self):
         sources = [{'official': False, 'url': f'https://{host}.example/blog/'} for host in ('a', 'b', 'c')]
         today = dict(self.row, hit=True, target_hit=False, web_sources=sources)
         prior = dict(today, date='2026-12-25', web_sources=[sources[1], sources[1], dict(sources[2], page_confirmed=False)])
@@ -35,17 +35,6 @@ class SearchMemoryTest(unittest.TestCase):
         self.assertFalse(review)
         self.assertEqual((active[0]['placement'], active[0]['shared_hosts']), ('other', 1))
         self.assertNotIn('example', str(active))
-        checks = memory.confirmed_web({'active': active})
-        baseline = {'question_id': today['id'], 'observations': [{'provider': 'bing'}],
-                    'web_check': {'condition': active[0]['condition'], 'placement': 'outside'}}
-        for publication in ('2026-12-25', '2026-12-26'):
-            self.assertIsNone(memory.follow_up(checks, baseline, today['path'], publication))
-        published = '2026-12-24'
-        self.assertIsNone(memory.follow_up(checks, baseline, '/other/', published))
-        self.assertIsNone(memory.follow_up(checks, dict(baseline, web_check={'condition':'別の地域'}), today['path'], published))
-        later = memory.follow_up(checks, baseline, today['path'], published)
-        self.assertTrue(later['official_hit'])
-        self.assertFalse(later['target_cited'])
         for field in (dict(hit=False), dict(target_hit=True), dict(query='別の語'), dict(target_hit=None)):
             good, pending = memory.search_results([prior, dict(today, **field)], DAY, {})
             self.assertFalse(good)
@@ -59,7 +48,6 @@ class SearchMemoryTest(unittest.TestCase):
         active, review = memory.search_results([prior, today], DAY, {today['path']:today['date']})
         self.assertFalse(active)
         self.assertEqual((review[0]['state'], review[0]['placement']), ('waiting', 'other'))
-        self.assertFalse(memory.confirmed_web({'active': active}))
 
     def test_latest_two_distinct_days_and_retirement(self):
         today = self.row

@@ -46,7 +46,7 @@ class EvidenceInventoryTests(unittest.TestCase):
         <section><h2>実践</h2><p>仕事で困っていることを整理する。</p></section>
         <section><h2>関連する動画・記事・資料</h2><ul aria-label="関連する発信・出典"><li>
         <a data-source-id="article" href="https://note.com/ishida_man/n/abcd">業務改善を始める理由</a>
-        </li></ul></section></article><section><div><a href="https://note.com/ishida_man/n/abcd"><span class="note-title">原題</span><time datetime="2026-12-20T00:00:00+00:00">12月20日</time></a></div></section></main>
+        </li></ul></section></article><section><div><a href="https://note.com/ishida_man/n/abcd"><span class="media-title">原題</span><time datetime="2026-12-20T00:00:00+00:00">12月20日</time></a></div></section></main>
         <footer><a href="https://note.com/ishida_man">note</a></footer>''')
         with patch.object(review, 'collect_posts', side_effect=AssertionError('ネットワーク参照禁止')), patch.object(review, 'transcript_candidates', side_effect=AssertionError('Vault参照禁止')):
             corpus = review.audit(self.dist, None)
@@ -66,7 +66,7 @@ class EvidenceInventoryTests(unittest.TestCase):
         markup = '''<main><section><h2>業務改善</h2><p>実務で試す。</p><ul aria-label="関連する発信・出典"><li>
         <a data-source-id="video" href="https://www.youtube.com/watch?v=abcdefghijk&amp;t=22s">{label}</a>
         </li></ul></section></main>'''
-        labels = ['YouTube｜改善方法', '<span class="video-meta">YouTubeで見る ・0:22〜</span><span class="video-title">改善方法</span>', '<span>改善方法</span><span class="chapter-time">0:22〜</span>']
+        labels = ['YouTube｜改善方法', '<span class="video-meta">YouTubeで見る ・0:22〜</span><span class="media-title">改善方法</span>', '<span>改善方法</span><span class="chapter-time">0:22〜</span>']
         for index, label in enumerate(labels):
             self.page(str(index), markup.format(label=label))
         _, claims, _ = review.inventory(self.dist)

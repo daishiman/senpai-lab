@@ -130,7 +130,7 @@ def related_page_context(context):
 
 def link_context(anchor, identifier):
     ancestors = list(anchor.ancestors())
-    title = next((normalized(node.content()) for node in anchor.nodes() if node.classes & {'video-title', 'note-title'}), None)
+    title = next((normalized(node.content()) for node in anchor.nodes() if 'media-title' in node.classes), None)
     published = next((node.attrs.get('datetime') for node in anchor.nodes() if node.tag == 'time'), None)
     if identifier.startswith('account:'):
         kind, context = 'navigation', anchor

@@ -49,7 +49,7 @@ const parts = splitQuestions(group.id, group.questions).filter(entries => entrie
 {faqData && <script type="application/ld+json" set:html={JSON.stringify(faqData).replace(/</g, '\\u003c')} />}
 
 <section class:list={['faq-section', {'service-section': serviceLayout}]} aria-labelledby={group.id}>
-  <Heading id={group.id} class:list={{'service-section-title': serviceLayout}}><PhraseText text={title} />{showCount && <span class="faq-count">（{group.questions.length}件）</span>}</Heading>
+  <Heading id={group.id} class:list={{'service-section-title': serviceLayout}}><PhraseText text={title} />{showCount && <span class="heading-count">（{group.questions.length}件）</span>}</Heading>
   <div class:list={['questions', {'service-section-content': serviceLayout}]}>
     {parts.map((entries, part) => { const rows = entries.map(entry => {
       const sources = resolveEvidenceSources(entry.references, entry.sources).filter(source => includeSource?.(source.url) ?? true)
@@ -100,7 +100,6 @@ const parts = splitQuestions(group.id, group.questions).filter(entries => entrie
 
 <style>
   .faq-section :is(h2, h3) { scroll-margin-top: var(--anchor-gap, 1rem); }
-  .faq-count { color: var(--muted); font-size: var(--type-small); font-weight: 500; white-space: nowrap; }
   .questions:not(:has(> .question[open]:last-child, > :global(.more-fold))) { border-bottom: var(--row-rule); }
   .question:not([open]):has(+ :global(.more-fold:not([open]))) { border-bottom: var(--row-rule); }
   .question { scroll-margin-top: var(--anchor-gap, 1rem); }

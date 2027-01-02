@@ -90,7 +90,7 @@ const entity = {
 
       <section aria-labelledby="areas-title">
         <h2 id="areas-title">企業向けの支援内容と料金の目安</h2>
-        <ul class="areas">
+        <ul class="topic-list">
           <li>
             <h3><SiteLink class="text-link title-link" href={servicePath(workflows.slug)}><PhraseText text={workflows.title} arrow="→" /></SiteLink></h3>
             <ServicePriceBrief service={workflows} />
@@ -168,13 +168,9 @@ const entity = {
   .identity-row { display: grid; grid-template-columns: clamp(min(6rem, 35vw), 24vw, 9rem) minmax(0, 1fr); gap: min(clamp(1rem, 3vw, 1.7rem), 6vw); align-items: center; }
   .profile-affiliations h3 { margin: 0 0 .1rem; font-size: var(--type-h4); }
   .message { margin-top: 1.1rem; }
-  .areas { list-style: none; margin: 0; padding: 0; }
-  .areas li { margin: 0; padding-block: .4rem .7rem; }
-  .areas li + li { border-top: 1px solid var(--border); }
   .case-links { list-style: none; margin: 0; padding: 0; }
   .case-links li { margin: 0; }
   .case-links li + li { border-top: var(--row-rule); }
   .case-links :global(.text-link) { padding-block: .55rem; }
-  .areas p { margin: 0; }
-  .areas li > p { margin-block-start: .5rem; }
+  .topic-list li > p { margin-block-start: .5rem; }
 </style>

@@ -66,7 +66,7 @@ const entity = {
 
       <section aria-labelledby="our-services">
         <h2 id="our-services">AI導入・開発・研修の違い</h2>
-        <ul class="service-links">
+        <ul class="topic-list">
           {servicesInDisplayOrder.map(service => (
             <li>
               <h3><SiteLink class="text-link title-link" href={servicePath(service.slug)}><PhraseText text={service.title} arrow="→" /></SiteLink></h3>
@@ -79,7 +79,7 @@ const entity = {
 
       <section aria-labelledby="our-activities">
         <h2 id="our-activities">実践と地域の活動</h2>
-        <ul class="activity-links">
+        <ul class="topic-list">
           <li>
             <h3><SiteLink class="text-link title-link" href={workPath('sns-writing')}><PhraseText text="SNS原稿を作る仕組みの見直し" arrow="→" /></SiteLink></h3>
             <p><PhraseText text="日々のAI活用で、原稿の手直しを次の改善に生かしています。" /></p>
@@ -143,11 +143,6 @@ const entity = {
   .support-steps li::marker { font-weight: 650; color: var(--accent); }
   .support-steps h3 { font-size: var(--type-h4); margin-bottom: .3rem; }
   .support-steps p { margin: 0 0 .4rem; }
-  dd a { display: inline-block; align-content: center; min-height: 44px; }
-  .service-links, .activity-links { margin: 0; padding: 0; list-style: none; }
-  .service-links li, .activity-links li { padding-block: .4rem .7rem; margin: 0; }
-  .service-links li + li, .activity-links li + li { border-top: 1px solid var(--border); }
-  .service-links p, .activity-links p { margin: 0; color: var(--muted); }
   .representative { display: grid; grid-template-columns: min(7rem, 35vw) minmax(0, 1fr); align-items: center; gap: min(1rem, 6vw); }
   .representative h3 { font-size: max(var(--type-h3), 1.5rem); }
   .representative + p { margin-bottom: 0; }

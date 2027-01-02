@@ -74,23 +74,6 @@ def condition_id(condition):
     return sha256(json.dumps(condition, ensure_ascii=False).encode()).hexdigest()
 
 
-def confirmed_web(memory):
-    return {(row['provider'], row['id'], row['path']): row for row in memory.get('active', [])
-            if row['scope'] == 'web' and row.get('placement')}
-
-
-def follow_up(checks, baseline, path, published_on):
-    """本番で反映を確認した翌日以降。同じ掲載先が別の2日で揃った時点で返す。"""
-    if not baseline.get('observations') or not (condition := (baseline.get('web_check') or {}).get('condition')):
-        return None
-    provider = baseline['observations'][-1].get('provider')
-    record = checks.get((provider, baseline.get('question_id'), path))
-    if not record or record['condition'] != condition or min(record['dates']) <= published_on:
-        return None
-    return {'provider': provider, 'question_id': record['id'], 'target_cited': record['placement'] == 'target',
-            'official_hit': record['placement'] != 'outside'}
-
-
 def search_results(rows, day, changes, *, missing=()):
     """媒体・質問・照合先ごとに現行条件の直近2日を照合。原文や外部の回答は保存しない。"""
     groups = defaultdict(lambda: defaultdict(set))

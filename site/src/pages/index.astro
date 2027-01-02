@@ -1,6 +1,6 @@
 ---
-import CaseBrief from '../components/CaseBrief.astro'
-import CasePreview from '../components/CasePreview.astro'
+import FactList from '../components/FactList.astro'
+import CaseCards from '../components/CaseCards.astro'
 import SiteLink from '../components/SiteLink.astro'
 import FormConsultationLink from '../components/FormConsultationLink.astro'
 import ProfileName from "../components/ProfileName.astro"
@@ -18,7 +18,7 @@ import SectionBand from '../components/SectionBand.astro'
 import ServiceArea from '../components/ServiceArea.astro'
 import ServiceGuide from '../components/ServiceGuide.astro'
 import ServicePriceBrief from '../components/ServicePriceBrief.astro'
-import { challengePath, hyogoAiLabel, practiceLabels, workById, workPath } from '../data/works'
+import { challengePath, hyogoAiLabel, workById, workPath } from '../data/works'
 import { faqGroups } from '../data/faq'
 import { serviceBriefs } from '../data/service-briefs'
 import Base from '../layouts/Base.astro'
@@ -75,7 +75,7 @@ const entity = {
         <p class="hero-offering"><PhraseText text="AIに任せる作業と、人が判断する作業を一緒に決めます。" emphasis="promise" /></p>
         <div class="hero-example">
           <p>例：日程調整メール</p>
-          <CaseBrief rows={[
+          <FactList rows={[
             ['AI', '返信案を作る'],
             ['担当者', '宛先・文面・日程を確認し、承認する'],
             ['自動', 'メールを送信し、予定を登録する'],
@@ -98,7 +98,7 @@ const entity = {
           </div>
         </div>
         <div class="hero-summary">
-          <CaseBrief rows={[
+          <FactList rows={[
             ['対面相談', '兵庫県内・大阪市周辺'],
             ['オンライン', '全国'],
           ]} />
@@ -127,7 +127,7 @@ const entity = {
       </div>
       <div class="services-heading">
         <p class="subtle">例：日報の提出</p>
-        <CaseBrief rows={[
+        <FactList rows={[
           ['開発なし', '今のフォームの設定で、上司に通知する'],
           ['開発あり', '承認後に、自社の工事台帳へ転記する機能を作る'],
         ]} />
@@ -141,7 +141,7 @@ const entity = {
               <p class="service-title"><PhraseText text={item.title} /></p>
               {item.prices?.length && <div class="service-rate"><ServicePriceBrief service={item} highlight={item.slug === mainService.slug} /></div>}
               <span class="motion-arrow" aria-hidden="true">→</span>
-              <CaseBrief rows={serviceBriefs[item.slug]} />
+              <FactList rows={serviceBriefs[item.slug]} />
             </SiteLink>
           </li>
         ))}
@@ -158,13 +158,7 @@ const entity = {
     <section id="efficiency-practice" class="efficiency-practice" aria-labelledby="efficiency-practice-title">
       <h2 id="efficiency-practice-title">AI業務効率化の導入実績・実践例</h2>
       <p><PhraseText text="AIを使う範囲、人が確認する部分、次の仕事への引き継ぎを一緒に整理します。" /></p>
-      <ul class="fact-cards">
-        {homeCases.map(work => (
-          <li class="fact-card">
-            <CasePreview {work} label={work.practiceKind && practiceLabels[work.practiceKind]} />
-          </li>
-        ))}
-      </ul>
+      <CaseCards works={homeCases} labelBy="kind" />
       <div class="link-row section-actions">
         <SiteLink class="text-link" href="/articles/ai-business-efficiency-examples/">部門別のAI業務効率化の具体例と始め方 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href="/works/practice/#own-tools">自社で開発・活用している業務の仕組み <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
@@ -181,7 +175,7 @@ const entity = {
       <ProfilePhoto sizes="(max-width: 640px) 26vw, (max-width: 1199px) 152px, 208px" />
       <div class="profile-story">
         <p><PhraseText text="仕事の悩みを気軽に" /><PhraseText text="話せる場を、" /><PhraseText text="地元にもつくりたい。" /></p>
-        <CaseBrief rows={[
+        <FactList rows={[
           ['原点', '仕事を一人で抱え込み、仲間とAIを試す楽しさを知る'],
           ['活動', '明石でAIの勉強会・交流会を開催'],
           ['発信', '試した過程と失敗からの学びをYouTube・noteで公開'],

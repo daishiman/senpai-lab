@@ -166,6 +166,15 @@ main .title-link .phrase-text {
 }
 main a:is(:hover, :focus) { --title-underline: currentColor; }
 
+/* 題名のリンクに短い説明を添えて、縦に並べる一覧。 */
+main .topic-list { margin: 0; padding: 0; list-style: none; }
+main .topic-list > li { margin: 0; padding-block: .4rem .7rem; }
+main .topic-list > li + li { border-top: var(--row-rule); }
+main .topic-list > li > p { margin: 0; color: var(--muted); }
+
+/* 見出しに添える件数。画面の上に残す題名（lib/pinned-titles.ts）では省く。 */
+main .heading-count { color: var(--muted); font-size: var(--type-small); font-weight: 500; white-space: nowrap; }
+
 /* 語の途中で折り返さない見出しのまとまり。 */
 main .title-part { display: inline-block; }
 

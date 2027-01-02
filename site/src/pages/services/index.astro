@@ -1,6 +1,6 @@
 ---
-import CasePreview from '../../components/CasePreview.astro'
-import CaseBrief from '../../components/CaseBrief.astro'
+import CaseCards from '../../components/CaseCards.astro'
+import FactList from '../../components/FactList.astro'
 import SiteLink from '../../components/SiteLink.astro'
 import ServiceConsultation from '../../components/ServiceConsultation.astro'
 import Base from '../../layouts/Base.astro'
@@ -15,7 +15,7 @@ import ServiceComparison from '../../components/ServiceComparison.astro'
 import ToolPolicy from '../../components/ToolPolicy.astro'
 import { faqGroups } from '../../data/faq'
 import { articlePath } from '../../data/articles'
-import { practiceLabels, works } from '../../data/works'
+import { works } from '../../data/works'
 import { areasServed, canonicalUrl, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
 
 // 先頭の段落だけを見せ、2つ目以降はPageIntroの開閉に入る。どれを選ぶかの基準は先頭に置く。
@@ -105,11 +105,7 @@ const entity = {
               </div>}
             </div>
           </section>
-          <ul class="fact-cards" aria-label={`${service.title}の実績・実践例`}>
-            {casesFor(service.slug).map(item => <li class="fact-card">
-              <CasePreview work={item} label={item.practiceKind && practiceLabels[item.practiceKind]} />
-            </li>)}
-          </ul>
+          <CaseCards works={casesFor(service.slug)} labelBy="kind" label={`${service.title}の実績・実践例`} />
         </section>
       ))}
       <section class="service-entry" aria-labelledby="hyogo">
@@ -123,7 +119,7 @@ const entity = {
             ['見積もりを早く出したい', [['AI', '新旧の依頼文を比べ、変更点を探す'], ['担当者', '図面と照らして材質・数量を確かめ、金額を決める']], 'ai-adoption'],
           ] satisfies [string, [string, string][], string][]).map(([label, rows, slug]) => <li class="fact-card">
             <h3><PhraseText text={label} /></h3>
-            <CaseBrief {rows} />
+            <FactList {rows} />
             <SiteLink class="text-link" href={servicePath(slug)}><PhraseText text={`${servicesInDisplayOrder.find(item => item.slug === slug)?.title}を見る`} arrow="→" /></SiteLink>
           </li>)}
         </ul>

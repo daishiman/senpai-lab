@@ -9,29 +9,14 @@ const areas: (typeof onlineConsultation & { note?: string })[] = [
 ]
 ---
 
-<div class="service-area">
-  <div class="area-steps">
-    {areas.map(area => (
-      <section aria-label={area.title}>
-        <h3>{area.title}</h3>
+<dl class="fact-list fact-list-wide">
+  {areas.map(area => (
+    <div>
+      <dt>{area.title}</dt>
+      <dd>
         <ul class="area-places" role="list" aria-label={`${area.title}の対象地域`}>{area.places.map(place => <li>{place.name}</li>)}</ul>
         {area.note && <p><PhraseText text={area.note} /></p>}
-      </section>
-    ))}
-  </div>
-</div>
-
-<style>
-  .service-area { container-type: inline-size; }
-  .area-steps { display: grid; border: 1px solid var(--border); border-radius: var(--radius-group); background: var(--surface); }
-  .area-steps > section { min-width: 0; padding: var(--space-card); }
-  .area-steps > section + section { border-top: 1px solid var(--border); }
-  .area-steps h3 { margin: 0; color: var(--accent); font-size: var(--type-small); font-weight: 700; line-height: 1.5; }
-  .area-places { margin-top: .25rem; font-size: var(--type-h4); }
-  .area-steps p { margin: .4rem 0 0; color: var(--muted); font-size: var(--type-small); line-height: 1.7; }
-  /* 地域名の多い対面相談の欄を広く取る。 */
-  @container (min-width: 46rem) {
-    .area-steps { grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); }
-    .area-steps > section + section { border-top: 0; border-left: 1px solid var(--border); }
-  }
-</style>
+      </dd>
+    </div>
+  ))}
+</dl>

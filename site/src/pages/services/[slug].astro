@@ -18,7 +18,7 @@ import ServiceComparison from '../../components/ServiceComparison.astro'
 import ServiceSection from '../../components/ServiceSection.astro'
 import ServiceFlow from '../../components/ServiceFlow.astro'
 import ToolPolicy from '../../components/ToolPolicy.astro'
-import CasePreview from '../../components/CasePreview.astro'
+import CaseCards from '../../components/CaseCards.astro'
 import { articleLink, articlePath, articles } from '../../data/articles'
 import { getFaqGroup } from '../../data/faq'
 import { firstViewLimits, splitFirst } from '../../data/first-view'
@@ -194,11 +194,7 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
         <ServiceSection id="cases" title="実践例・活動">
           {service.slug === 'workflows' && <p><SiteLink class="text-link" href="/works/practice/#own-tools">自社で開発・活用している業務アプリ・資料作成・AIスキルなどの仕組み一覧 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>}
           {[firstCases, otherCases].map((items, part) => {
-            const list = <div class="fact-cards">
-              {items.map(item => <article class="fact-card">
-                <CasePreview work={item} />
-              </article>)}
-            </div>
+            const list = <CaseCards works={items} labelBy="category" />
             return !part ? list : items.length > 0 && <MoreFold label={`ほかの実践例も見る（${items.length}件）`}>{list}</MoreFold>
           })}
         </ServiceSection>
@@ -239,7 +235,7 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
       </ServiceSection>
       {faq && <FaqSection group={faq} title="よくある質問" serviceLayout />}
       <ServiceSection id="related" title="関連するサービス">
-        <ul class="related-services">
+        <ul class="topic-list">
           {relatedServices.map(item => <li><h3><SiteLink class="text-link title-link" href={servicePath(item.slug)}><PhraseText text={item.title} arrow="→" /></SiteLink></h3><p><PhraseText text={item.guideDescription} /></p></li>)}
         </ul>
         {reading.length > 0 && <details class="related-sources" data-motion-disclosure>
@@ -306,14 +302,14 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
     .scenarios > li:nth-child(n + 5):last-child:nth-child(odd) { grid-column: 1 / -1; max-width: none; padding-inline-end: max(1rem, calc(100% - 40em - 1rem)); }
   }
   .support-principle { font-weight: 600; }
-  .support-items, .related-services { list-style: none; padding: 0; margin: 0; }
-  .support-items li, .related-services li { margin: 0; border-top: var(--row-rule); padding-block: var(--space-group); }
+  .support-items { list-style: none; padding: 0; margin: 0; }
+  .support-items li { margin: 0; border-top: var(--row-rule); padding-block: var(--space-group); }
   .support-items li { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr)); align-items: baseline; gap: .3rem 1rem; }
   .support-items h3 { font-size: var(--type-h4); }
   .support-items li p { margin: 0; }
   .reason-list { padding-inline-start: 1.25rem; margin-block: 0 .7rem; }
-  .support-items li:last-child, .related-services li:last-child { border-bottom: var(--row-rule); }
-  .support-items p, .related-services p { margin: .25rem 0 0; color: var(--muted); }
+  .support-items li:last-child { border-bottom: var(--row-rule); }
+  .support-items p { margin: .25rem 0 0; color: var(--muted); }
   .example-context { margin: 1.15rem 0 0; color: var(--muted); }
   .example-next { max-width: 38rem; margin: .35rem 0 1.1rem; padding-inline: 1rem; color: var(--muted); font-size: var(--type-small); }
   .example { max-width: 46rem; margin: .65rem 0 0; padding-block: .55rem; background: var(--surface-alt); }

@@ -46,7 +46,7 @@ const outline = [
             <SiteLink class="text-link" href={articlePath(currentChallenge.articleSlug)}>立ち上げた思い <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
             <SiteLink class="text-link" href={currentChallenge.groupUrl}>開催情報・参加案内（Peatix） <span aria-hidden="true">↗</span></SiteLink>
           </div>
-          <p class="feedback-link" id="work-questions"><SiteLink id="faq-event-feedback" href="/works/hyogo-ai/#faq-event-feedback">交流会の参加者の声を見る</SiteLink></p>
+          <p class="feedback-link" id="work-questions"><SiteLink id="faq-event-feedback" class="text-link" href="/works/hyogo-ai/#faq-event-feedback">交流会の参加者の声を見る <span aria-hidden="true">→</span></SiteLink></p>
         </div>
         <ActivityPhoto photo={hyogoTalkPhoto} />
       </section>
@@ -91,7 +91,6 @@ const outline = [
   .event-logo { flex: 0 0 auto; width: 2rem; height: auto; }
   .activity-copy p, .practice-overview p { margin: 0 0 .85rem; }
   .activity-copy .feedback-link { margin: .55rem 0 0; font-size: .9rem; }
-  .feedback-link a { display: inline-flex; align-items: center; min-height: 44px; }
   .activity-entry :global(.activity-photo) { width: 100%; max-width: 24rem; }
   .practice-list { list-style: none; margin: 0; padding: 0; }
   .practice-list li { margin: 0; border-top: var(--row-rule); scroll-margin-top: 1rem; }
