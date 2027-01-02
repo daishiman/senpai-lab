@@ -20,7 +20,7 @@ from knowledge import HISTORY
 import free_rank
 import regional_discovery
 from ai_review import launcher as ai_launch
-from aio_quality import BRAND, URL, is_official, official_hosts
+from aio_quality import BRAND, URL, official_hosts, urls_in
 from monitor_common import JST, atomic_write, write_json
 
 PROVIDERS = {'codex-cli': 'Codex（ウェブ検索）', 'claude-cli': 'Claude Code（ウェブ検索）'}
@@ -63,9 +63,8 @@ def web_link(value):
 
 
 def classify(answer, found):
-    for link in URL.findall(answer):
-        link = link.rstrip(".,;：）*)]'")
-        if not is_official(link, free_rank.ORIGIN) or not (parts := web_link(link)):
+    for link in urls_in(answer):
+        if not (parts := web_link(link)) or parts.hostname not in HOSTS:
             continue
         path = parts.path or '/'
         result = {'outcome': 'cited', 'found': found}
@@ -92,14 +91,16 @@ def codex_search(log):
         if (item.get('type') != 'web_search' or event.get('type') != 'item.completed'
                 or (item.get('action') or {}).get('type') != 'search'):
             continue
-        # 検索の開始だけ・失敗した検索は、結果を見た証拠にならない。
-        finished = item.get('status') in (None, 'completed') and not item.get('error')
-        searched = searched or finished
+        # 完了通知だけではなく、検索結果のドメインを1件以上確認する。
         rows = item.get('results')
-        hosts = [row.get('domain') if isinstance(row, dict) else None for row in rows] if isinstance(rows, list) else [None]
-        if finished and any(isinstance(host, str) and host.lower() in HOSTS for host in hosts):
+        if item.get('status') not in (None, 'completed') or item.get('error') or not isinstance(rows, list):
+            rows = []
+        hosts = [row['domain'].lower() for row in rows if isinstance(row, dict)
+                 and isinstance(row.get('domain'), str) and row['domain'].strip()]
+        searched = searched or bool(hosts)
+        if any(host in HOSTS for host in hosts):
             found = True
-        elif not finished or not all(isinstance(host, str) and host for host in hosts):
+        elif not hosts or len(hosts) != len(rows):
             # 一覧の一部でも読めなければ、自社が見つかった場合を除いて不明にする。
             found = found or None
     return completed and searched, found if searched else None
@@ -224,13 +225,13 @@ def collect_locked(folder, execute):
     if state is None:
         raise ValueError('AI引用の記録を確認できません')
     attempts, results = state['attempts'], state['results']
-    jobs = []
+    jobs = {provider: [] for provider in PROVIDERS}
     for identifier, question in questions(today).items():
         for provider in PROVIDERS:
             key = f'{identifier}:{provider}'
             trial = attempts.setdefault(key, {'count': 0, 'reason': 'pending'})
             if key not in held and 'reason' in trial and trial['count'] < MAX_ATTEMPTS:
-                jobs.append((key, question))
+                jobs[provider].append((key, question))
 
     writing = Lock()
     gates = {provider: Lock() for provider in PROVIDERS}
@@ -298,9 +299,13 @@ def collect_locked(folder, execute):
         return 'reason' not in result or result['reason'] != previous_reason
 
     # 予備回でも、まだ一度も送っていない質問を先に進める。
-    jobs.sort(key=lambda job: attempts[job[0]]['count'])
+    for queue in jobs.values():
+        queue.sort(key=lambda job: attempts[job[0]]['count'])
     with ThreadPoolExecutor(max_workers=3) as pool:
-        changes = list(pool.map(check, jobs))
+        # Claudeは停止の判断を保存してから次の質問へ進む。
+        claude = pool.submit(lambda: [check(job) for job in jobs['claude-cli']])
+        changes = list(pool.map(check, jobs['codex-cli']))
+        changes.extend(claude.result())
     remaining = len(unfinished(state, held))
     if remaining:
         print(f'AI引用（CLI参考値）は{remaining}件が未取得です。', flush=True)

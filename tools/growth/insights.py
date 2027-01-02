@@ -16,7 +16,7 @@ from tempfile import NamedTemporaryFile
 
 import sys
 
-from knowledge import HISTORY, ROOT, form_tracking_start, save
+from knowledge import HISTORY, ROOT, form_tracking_start, save, settled_search
 from monitor_common import JST, due_time, read_json
 import article_queue
 import daily_top_pages
@@ -135,13 +135,10 @@ def audience_day(report, key, categories):
 
 
 def search_day(report):
-    rows = report.get('rows') if report else None
-    if not isinstance(rows, dict):
+    if not report:
         return None, None
-    try:
-        return sum(values[0] for values in rows.values()), sum(values[1] for values in rows.values())
-    except (TypeError, IndexError):
-        return None, None
+    rows = report['rows'].values()
+    return sum(values[0] for values in rows), sum(values[1] for values in rows)
 
 
 def _saved_daily_dates(origin, history):
@@ -170,6 +167,7 @@ def daily_trend(origin, end, ga_end=None, days=None, history=HISTORY):
     devices = {key: [] for key in ('desktop', 'mobile', 'tablet', 'other')}
     user_segments = {key: [] for key in ('new', 'returning', '(not set)')}
     comparison_start = ga4_comparison_start(history, origin)
+    search = settled_search(history, origin, end)
     for label in labels:
         folder = history / 'daily' / label
         ga = valid_day(read_json(folder / 'ga4.json'), origin, label) if label <= ga_end.isoformat() and (not comparison_start or label >= comparison_start.isoformat()) else None
@@ -182,11 +180,9 @@ def daily_trend(origin, end, ga_end=None, days=None, history=HISTORY):
             devices[key].append(device_values[key])
         for key in user_segments:
             user_segments[key].append(segment_values[key])
+        reports = search(date.fromisoformat(label)) if label <= end.isoformat() else {}
         for prefix, scope in (('', 'overall'), ('ai_', 'generativeAi')):
-            report = valid_day(read_json(folder / f'{scope}.json'), origin, label) if label <= end.isoformat() else None
-            if report and report.get('limited'):
-                report = None
-            impressions, clicks = search_day(report)
+            impressions, clicks = search_day(reports.get(scope))
             series[prefix + 'impressions'].append(impressions)
             series[prefix + 'clicks'].append(clicks)
     return {'days': labels, 'ga_end': ga_end.isoformat(), 'search_end': end.isoformat(),
@@ -364,7 +360,8 @@ def improvement_history(history, limit=None, records=None):
 
 
 RECORDED_CHANGE_KEYS = ('before', 'before_display', 'place', 'recorded_at', 'baseline')
-EFFECT_KEYS = ('scope', 'baseline_rate', 'observed_rate', 'difference', 'views', 'observation_end', 'recommendation_id', 'overlapping_updates')
+# 旧記録の overlapping_updates は公開待ちも含むため、画面ではページ比較の判定を使う。
+EFFECT_KEYS = ('scope', 'baseline_rate', 'observed_rate', 'difference', 'views', 'observation_end', 'recommendation_id')
 # 公開前後28日を直接比べた記録だけが持つ項目。
 OPTIONAL_EFFECT_KEYS = ('change_date', 'status', 'reason', 'reference', 'baseline_views', 'baseline_days', 'observed_days')
 OBSERVED_KEYS = ('target_cited', 'provider', 'official_hit')

@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 HISTORY = ROOT / 'knowledge/local'
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
-from monitor_common import atomic_write, moment, read_json, store_json
+from monitor_common import atomic_write, moment, store_json
 from analytics_history import record_file, upsert_analysis, upsert_daily
 from visitor_profile import GA_REPORTS, retain_measurement, profile_record, valid_ga_row
 from measurement_policy import ga4_comparison_start, search_comparison_start, unsettled
@@ -502,6 +502,7 @@ def sum_queries(reports):
 
 def content_changes(start, end):
     """既存の編集・検索改善の履歴から期間中のページ別更新を取得する。"""
+    import open_items
     changes = {}
     weekly = json.loads((ROOT / 'site/src/data/weekly-readings.json').read_text())
     for record in weekly:
@@ -509,8 +510,7 @@ def content_changes(start, end):
         if start <= day <= end:
             path = '/articles/' + (record.get('target') or record['slug']) + '/'
             changes.setdefault(path, []).append({'date': day, 'label': record['title'], 'kind': '読みもの原稿'})
-    for file in (HISTORY / 'improvements').glob('*/status.json'):
-        record = read_json(file, {})
+    for record in open_items.improvement_records(HISTORY).values():
         at = moment(record.get('recorded_at'))
         day = at.date().isoformat() if at else ''
         if record.get('status') == 'updated' and record.get('path') and start <= day <= end:

@@ -220,16 +220,22 @@ class SearchVisibilityTest(unittest.TestCase):
             return [{'url': origin + route, 'verdict': 'PASS'} for route in sorted(routes)], True
 
         with patch.object(visibility, 'required_routes', return_value={'/'}), \
-                patch.object(visibility, 'inspect_public', side_effect=[public[:2] + [{**public[-1], 'published_urls': [urls[0]]}], public, public]), \
+                patch.object(visibility, 'inspect_public', side_effect=[public[:2] + [{**public[-1], 'published_urls': [urls[0]]}], public, public, public]), \
                 patch.dict('os.environ', {'ANALYTICS_ACCESS_TOKEN': 'fixture'}), \
                 patch.object(visibility, 'inspect_index', side_effect=inspected) as inspect:
             first = visibility.capture(self.history, ORIGIN, 'sc-domain:senpai-lab.com', NOW)
             self.assertEqual(first['total'], 1)
             newer = visibility.capture(self.history, ORIGIN, 'sc-domain:senpai-lab.com', NOW)
             self.assertEqual((newer['status'], newer['total']), ('ok', 3))
+            self.assertIn('Google登録 3/3件', newer['detail'])
             self.assertEqual({row['url'] for row in newer['checks']}, set(urls))
             self.assertEqual(visibility.capture(self.history, ORIGIN, 'sc-domain:senpai-lab.com', NOW), newer)
             self.assertEqual(inspect.call_count, 2)
+            # 新設ページだけ判定が取れない日は、既存ページだけで全件登録に見せない。
+            checks = [*newer['checks'][:2], dict(newer['checks'][2], verdict=None)]
+            inspect.side_effect = [(checks, True)]
+            partial = visibility.capture(self.history, ORIGIN, ORIGIN+'/', NOW.replace(day=20))
+            self.assertEqual((partial['status'], partial['detail']), ('unknown', 'Google登録 2件・判定未取得 1件・検査対象 3ページ'))
 
     def test_capture_unknown_is_distinct_from_zero_and_success_is_cached(self):
         all_ok = [{'path': '/', 'status': 'ok', 'detail': 'ok'}]
@@ -253,12 +259,14 @@ class SearchVisibilityTest(unittest.TestCase):
 
     def test_observation_date_is_independent_of_delayed_search_metrics(self):
         put(self.history/'search-visibility/2026-12-18.json', {'date':'2026-12-18','origin':ORIGIN,'total':1,'checks':[{'verdict':'NEUTRAL'}]})
-        put(self.history/'search-visibility/2026-12-19.json', {'date':'2026-12-19','origin':ORIGIN,'total':2,'checks':[{'verdict':'PASS'},{'verdict':None}]})
+        put(self.history/'search-visibility/2026-12-19.json', {'date':'2026-12-19','origin':ORIGIN,'total':2,
+            'checks':[{'verdict':'PASS'},{'verdict':None}],'detail':'Google登録 1/1件・検査対象 2ページ'})
         put(self.history/'search-visibility/2026-12-20.json', {'date':'2026-12-20','origin':ORIGIN,'total':3})
         put(self.history/'search-visibility/wrong.json', {'date':'2026-12-19','origin':'https://other.example'})
         put(self.history/'search-visibility/findings/new.json', {'origin':ORIGIN,'date':TODAY.isoformat(),'items':[]})
         result = visibility.summary(self.history,ORIGIN,TODAY)
         self.assertEqual((result['index']['indexed_count'], result['index']['judged_count']), (1,1))
+        self.assertIn('判定未取得 1件', result['index']['detail'])
         self.assertEqual(result['findings']['date'],TODAY.isoformat())
         self.assertEqual(visibility.summary(self.history,'https://other.com',TODAY)['index'],{})
 

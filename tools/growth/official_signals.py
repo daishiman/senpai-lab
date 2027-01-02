@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from knowledge import ROOT, daily_report, save, settled_search
 from measurement_policy import SETTLING_DAYS, search_comparison_start
 from monitor_common import read_json
+import open_items
 from hyogo_areas import FIRST, NAMES as REGION_NAMES, PLACES as REGIONS, PREFECTURE_KEY, remove_prefecture
 from operating_schedule import SCREEN_SEARCH_STOP
 from owner_interview import OWNER_CONFIRMATION
@@ -321,8 +322,8 @@ def set_aside(row):
 def last_checked(history, root=ROOT):
     """ページごとの、最後に変更か見送りを決めた日。決着しなかった日も、確かめた日に数える。"""
     result = {}
-    rows = [(row.get('path'), (row.get('recorded_at') or row.get('period_end') or '')[:10]) for file in (Path(history) / 'improvements').glob('*/status.json')
-            if (row := read_json(file, {})).get('status') in ('updated', 'skipped', 'rejected') or set_aside(row)]
+    rows = [(row.get('path'), (row.get('recorded_at') or row.get('period_end') or '')[:10])
+            for row in open_items.improvement_records(history).values() if row.get('status') in open_items.DONE or set_aside(row)]
     manual = read_json(root / 'site/src/data/search-intents.json', {}).get('manualPageUpdates', [])
     for path, day in [*rows, *((row['path'], row['date']) for row in manual)]:
         if path:

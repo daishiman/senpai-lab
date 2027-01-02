@@ -1095,6 +1095,18 @@ class ImprovementFlowTest(unittest.TestCase):
         # 検索の数字から選んだ以前の変更も、公式データの前後28日で比べる。記録がなければ「測定不能」と残す。
         self.assertEqual([json.loads(file.read_text())['status'] for file in effect.parent.glob('*.json')], ['unmeasurable'])
 
+    def test_ga4_effect_ends_on_the_last_ga4_day(self):
+        last = date(2027, 3, 4)
+        key = knowledge.home_cta_key(last)
+        knowledge.save(self.status_file, {'origin': self.origin, 'period_end': str(self.end), 'status': 'updated', 'path': '/',
+                                          'baseline': {'scope': 'ga4', 'link_key': key, 'views': 200, 'clicks': 10}})
+        self.published()
+        self.analysis.update(end='2027-03-01', opportunities=[])
+        self.analysis['scopes']['ga4'].update(end=str(last), current={'link_rates': {key: {'views': 200, 'actions': 5}}})
+        self.improve(last + timedelta(days=1), prepare_only=True)
+        file, = (self.history / 'effects' / str(self.end)).glob('*.json')
+        self.assertEqual(json.loads(file.read_text())['observation_end'], str(last))
+
     def test_official_effect_is_saved_once_and_shortage_is_not_success(self):
         """公式データで選んだ変更は、前後28日を1回だけ比べる。足りない記録は「測定不能」のまま残す。"""
         self.status_file.parent.mkdir(parents=True)
@@ -1636,11 +1648,14 @@ class ImprovementFlowTest(unittest.TestCase):
         second = self.history / 'improvements' / after / 'status.json'
         second.parent.mkdir(parents=True)
         second.write_text(json.dumps({**first, 'period_end': after, 'cycle_id': after, 'next_evaluation': '2099-01-01'}))
+        knowledge.save(self.history / 'search-cycle/publication' / f'{after}.json',
+                       {'origin': self.origin, 'path': self.path, 'verified_at': f'{after}T10:00:00+09:00'})
         # 後の変更で文が置き換わり、本番の文とは一致しなくなっている。
         with patch('improve.published_change', return_value=False):
             self.improve(later, prepare_only=True)
         effect = json.loads((self.history / 'effects' / self.end.isoformat() / f'{later}.json').read_text())
-        self.assertEqual(effect['overlapping_updates'], [after])
+        # 公開を確認した後の更新は、ページ比較と同じ理由で参考にする。
+        self.assertIn('ほかの変更と重なるため参考', effect['reference'])
 
     def test_effect_measurement_keeps_the_same_recommendation_id(self):
         """T15: 提案・判断・変更・効果測定を同じ施策IDで追える。"""
@@ -1661,9 +1676,13 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertFalse(any(row['id'] == f'revisit-{self.end}' for row in self.dashboard(later)))
         self.published()
         self.compared(later, baseline_rate=0.06, observed_rate=0.005, difference=-0.055)
+        # 同じページの8日後の編集は、まだ公開していない。
+        pending = str(self.end + timedelta(days=8))
+        knowledge.save(self.history / 'improvements' / pending / 'status.json', {**record, 'period_end': pending})
         self.improve(later)
         effect = json.loads((self.history / 'effects' / self.end.isoformat() / f'{later}.json').read_text())
         self.assertEqual(effect['recommendation_id'], record['recommendation_id'])
+        self.assertFalse(effect.get('overlapping_updates'))
         rows = self.dashboard(later)
         revisit = next(row for row in rows if row['id'] == f'revisit-{self.end}')
         self.assertEqual(revisit['recommendation_id'], record['recommendation_id'])

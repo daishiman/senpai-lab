@@ -331,6 +331,18 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual(report['issues'][0]['seq'],2)
         self.assertEqual(report['recovered'][0]['seq'],1)
 
+    def test_shared_balance_after_wait_shrinks_the_morning_share(self):
+        balances = iter([136, 135, 134])
+        def shared(route,key,body=None):
+            if route == rank.CREDITS:
+                return account(next(balances, 135-len(self.sent)))
+            result = self.send(route,key,body)
+            if route == rank.SEARCH and len(self.sent) == 1:
+                raise TimeoutError()
+            return result
+        report = self.daily(fetch=shared)
+        self.assertEqual((len(self.sent),report['used'],report['status']), (4,4,'limit'))
+
     def test_retry_wait_rechecks_cap_recharge_reserve_and_unexpected_debit(self):
         for stop in ('cap','billing','reserve','debit'):
             with self.subTest(stop=stop):
@@ -1803,7 +1815,16 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual(rank.position(links),6)
 
     def test_missing_results_and_changed_queries(self):
-        self.assertEqual(rank.extract({'organic':[],'spelling':{'original_empty':True}},'AI'),[])
+        # 元の語の結果が空なら、両地域とも判定を保留する。
+        send = self.send_from(100)
+        def empty(route,key,body=None):
+            result = send(route,key,body)
+            return {'organic':[],'spelling':{'original_empty':True}} if route == rank.SEARCH else result
+        report = self.daily(fetch=empty)
+        self.assertEqual((report['status'],report['checked'],report['unconfirmed']), ('partial',0,4))
+        self.assertCountEqual([(item['term'],rank.LOCATIONS[item['city']]) for item in report['issues']], self.sent)
+        self.assertEqual(report['health']['days'][0]['held'], 4)
+        self.assertEqual(report['rows'], [])
         for row in [{'organic':None},{'organic':[]},{'error':'quota','organic':[]},
                     {**organic(),'general':{'detected_query':'別の語'}},
                     {'organic':[{'link':'https://bad host/page'}]}]:

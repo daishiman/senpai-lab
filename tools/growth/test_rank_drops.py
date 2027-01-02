@@ -13,6 +13,7 @@ import rank_review
 
 
 TERM = '星の砂時計'
+UNCHECKED = {'lost':0, 'new':0, 'returned':0, 'watch':0, 'down':0}
 
 
 def sample(day, position, depth=10):
@@ -34,7 +35,7 @@ class RankDropsTest(unittest.TestCase):
         rows = [row(2), row(None, city='南町'), row(None, device='desktop'),
                 row(None, term='月の砂時計'), row(3, None, term='古い語')]
         report = {'daily': [TERM, '未送信'], 'related': [TERM, '月の砂時計'], 'rows': rows}
-        self.assertEqual(rank_drops.summary(report), {'checked': 0, 'total': 3, 'items': []})
+        self.assertEqual(rank_drops.summary(report), {'checked': 0, 'checked_by_kind': UNCHECKED, 'total': 3, 'items': []})
         rows.extend([dict(rows[0], **sample(3, None)), row(4, None, city='東町')])
         result = rank_drops.summary(report)
         self.assertEqual(result['checked'], 1)
@@ -45,7 +46,21 @@ class RankDropsTest(unittest.TestCase):
         mixed = row(2, None)
         del mixed['device']
         mixed['samples'][-1]['device'] = 'desktop'
-        self.assertEqual(rank_drops.summary({'rows': [mixed]}), {'checked': 0, 'total': 1, 'items': []})
+        self.assertEqual(rank_drops.summary({'rows': [mixed]}),
+                         {'checked': 0, 'checked_by_kind': UNCHECKED, 'total': 1, 'items': []})
+
+    def test_review_requires_mobile_on_both_days(self):
+        rows = [dict(row(5, 6, city=city), results=[]) for city in free_rank.LOCATIONS]
+        report = {'day': rows[0]['day'], 'rows': rows}
+        with patch.object(free_rank, 'schedule', return_value=[TERM]):
+            for entry in rows:
+                entry['samples'][0]['device'] = 'desktop'
+            self.assertEqual(rank_drops.summary(report)['checked'], 0)
+            self.assertFalse(rank_review.findings(report)[0]['repeat'])
+            for entry in rows:
+                del entry['device']
+                entry['samples'][-1]['device'] = 'desktop'
+            self.assertEqual(rank_review.findings(report), [])
 
     def saved(self, samples):
         folder = TemporaryDirectory()
@@ -62,11 +77,13 @@ class RankDropsTest(unittest.TestCase):
 
     def test_lost_skips_shallow_and_unconfirmed_days(self):
         first = row(3, None)
+        old = {'day':'2027-02-08', 'position':7}
         first['samples'] += [sample(3, None, 4), sample(4, 2, 3), sample(5, 0), sample(6, 12),
-                             {'day': '2027-02-07', 'depth': 8}]
+                             {'day': '2027-02-07', 'depth': 8}, old]
         # 壊れた標本は、各判定に渡す前に保存記録の入口で除く。
         report = self.saved(first['samples'])
         first, = report['rows']
+        self.assertIn(old, first['samples'])
         item, = rank_drops.summary(report)['items']
         self.assertEqual(item['latest'], sample(2, None))
         self.assertFalse(item['investigate'])
@@ -105,7 +122,8 @@ class RankDropsTest(unittest.TestCase):
         self.assertEqual(report['rows'][0]['samples'], [sample(1, 2), sample(2, None)])
         item, = rank_drops.summary(report)['items']
         self.assertEqual((item['kind'], item['latest']), ('lost', sample(2, None)))
-        self.assertEqual(rank_drops.summary(self.saved(None)), {'checked': 0, 'total': 1, 'items': []})
+        self.assertEqual(rank_drops.summary(self.saved(None)),
+                         {'checked': 0, 'checked_by_kind': UNCHECKED, 'total': 1, 'items': []})
 
     def test_two_drops_share_the_previous_seven_checks(self):
         base = [10, 10, 10, 10, 2, 2, 2, 2]
@@ -122,6 +140,16 @@ class RankDropsTest(unittest.TestCase):
         self.assertEqual(down['path'], '/')
         self.assertFalse(changes(2, 5, 6))
         self.assertFalse(changes(*([None] * 7), 5, 6))
+
+    def test_checked_by_kind_requires_enough_history_for_each_change(self):
+        rows = [row(2, None), row(2, None, city='南町'), row(None, 4, term='月'), row(2, 5, 6, term='星')]
+        result = rank_drops.summary({'rows': rows})
+        self.assertEqual(result['checked'], 3)
+        self.assertEqual(result['checked_by_kind'], {'lost':2, 'new':1, 'returned':0, 'watch':0, 'down':0})
+        rows.extend([row(*([3]*8), term='星', city='南町'), row(*([3]*9), term='空'),
+                     row(2, None, 3, term='風'), row(None, None, term='雲')])
+        self.assertEqual(rank_drops.summary({'rows': rows})['checked_by_kind'],
+                         {'lost':4, 'new':2, 'returned':1, 'watch':2, 'down':1})
 
     def test_gaps_do_not_break_a_pair_or_supply_a_rank(self):
         history = row(2, 2, 2, None, 3, 3, 3, 6, None, 6)

@@ -194,12 +194,10 @@ def extract(result, term):
     items = result.get("organic")
     if not isinstance(items, list) or result.get('error'):
         raise notes.Issue('missing')
-    if result.get('spelling', {}).get('original_empty') is True:
-        return []
     detected = result.get('general', {}).get('detected_query')
     if detected and ''.join(detected.casefold().split()) != ''.join(term.casefold().split()):
         raise notes.Issue('changed', retryable=True)
-    if not items:
+    if not items or result.get('spelling', {}).get('original_empty') is True:
         raise notes.Issue('missing', retryable=True)
     links = []
     for row in items[:10]:
@@ -347,6 +345,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
         current.pop('pause_notices', None)
         current.pop('retry_room', None)
     else:
+        paused = False
         earlier = state.get('current', {})
         current = {'provider': 'brightdata', 'day': day.isoformat(), 'status': 'blocked', 'used': 0, 'checked': 0}
         if earlier.get('day') == current['day'] and 'retry_slot' in earlier:
@@ -478,7 +477,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rec
             if day != japan_day():
                 current['status'] = 'partial'
                 return
-            if current['left'] <= RESERVE or current['used'] >= MAX_SENDS:
+            if not room(current, day, extra=paused):
                 current['status'] = 'limit'
                 return
             if current.get('retry_slot') is not None and offset == 0 and current.get('resumed_slot') != current['retry_slot']:
@@ -741,8 +740,12 @@ def valid_sample(sample):
     if not isinstance(sample, dict) or not recorded(sample.get('day')) or 'position' not in sample:
         return False
     depth, pos = sample.get('depth'), sample['position']
-    return (type(depth) is int and depth >= 0 and isinstance(sample.get('device','mobile'), str)
-            and (pos is None or type(pos) is int and 1 <= pos <= depth))
+    if not isinstance(sample.get('device','mobile'), str):
+        return False
+    # 深さのない旧記録は掲載順位だけを履歴に残す。
+    if 'depth' not in sample:
+        return type(pos) is int and pos > 0
+    return type(depth) is int and depth >= 0 and (pos is None or type(pos) is int and 1 <= pos <= depth)
 
 
 def summary(history):

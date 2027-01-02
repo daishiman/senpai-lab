@@ -142,6 +142,8 @@ test('日次の比較対象と本人確認、不合格、本番照合を分け�
   assert.match(html,/3日分[\s\S]+判断 4件[\s\S]+本人確認待ち1件[\s\S]+本番反映を確認[\s\S]+1件/);
   assert.match(html,/&lt;invalid&gt;[\s\S]+検索意図/);
   assert.doesNotMatch(html,/<invalid>/);
+  item.insights.improvements[2].publication_verified_at = '2026-12-28T10:00:00+09:00';
+  assert.match(actionEvidence(item,contacts,cases),/本番反映を確認<\/dt><dd>2件/);
   item.insights.aio.cycle.top_pages.date = '2026-12-28';
   assert.match(actionEvidence(item,contacts,cases),/当日の比較記録待ち/);
   item.updated_at='2026-12-28T22:34:00Z';

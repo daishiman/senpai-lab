@@ -13,7 +13,8 @@ const down = { ...lost, term:'月の歯車', kind:'down', median:2.5, previous:{
   latest:{...latest,position:6,depth:8}, path:'/gear/' };
 const once = { ...down, term:'風のねじ', kind:'watch', investigate:false };
 const back = { ...lost, term:'雪の振り子', kind:'returned', latest:down.latest, investigate:false };
-const report = (items, checked=4) => ({ rows:[], message:'調査の状況', drops:{ items, checked, total:6 } });
+const report = (items, checked=4) => ({ rows:[], message:'調査の状況', drops:{ items, checked, total:6,
+  checked_by_kind:{lost:checked,down:checked,watch:checked,returned:checked,new:checked} } });
 const body = data => rankProgress({organic_check:data}).body;
 
 test('変化の語数を最初に出し、地点・端末と前の掲載日は閉じた一覧に残す', () => {
@@ -31,6 +32,18 @@ test('変化のない日と比較できない日にも確認できた数を添�
   assert.match(unknown, /順位の変化は未確認です（比較できた語 0／全 6）/);
   assert.doesNotMatch(unknown, /下がった語はありません|載らなくなった 0語/);
   assert.match(body(report([{...lost,investigate:false}])), /様子を見る 1語[^]*載らなくなった・様子を見る/);
+});
+
+test('判定できた語がない変化は0語にせず、まだ判定できないと示す', () => {
+  const data = report([{...back,kind:'new',last_listed:null}],2);
+  assert.match(body(data), /載らなくなった 0語・下がった 0語・戻った 1語（/);
+  data.drops.checked_by_kind = {lost:0,down:0,watch:2,returned:0,new:1};
+  assert.match(body(data), /">戻った 1語（[^]*載らなくなった語・下がった語はまだ判定できません/);
+  data.drops.items = [];
+  assert.match(body(data), /まだ見つかっていません[^]*載らなくなった語・下がった語はまだ判定できません/);
+  // 種類ごとの数がない旧集計も、0語とは読まない。
+  delete data.drops.checked_by_kind;
+  assert.doesNotMatch(body(data), /0語/);
 });
 
 test('次の施策には調べる語だけを1枚にまとめ、同じページの順位点検があればそこに添える', () => {

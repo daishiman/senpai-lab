@@ -269,7 +269,6 @@ export function guideClickMetric(scope) {
 
 export function formJourneyPanel(scope, catalog) {
   const current = scope?.current;
-  const days = current?.form_referral_days ?? 0;
   const attribution = Object.entries(current?.form_referrals ?? {}).sort((a,b) => b[1] - a[1]);
   const { value: guideTotal, rows: guideClicks } = guideClickMetric(scope);
   const metric = formClickMetric(scope);
@@ -286,7 +285,9 @@ export function formJourneyPanel(scope, catalog) {
     <p>フォームへのクリック数を集計します。相談受付件数は含みません。</p>
     <p class="muted"><strong>${status}</strong>｜丸一日取得：今期 ${fullDays(current)}/7日・前期 ${fullDays(previous)}/7日</p>
     <div class="tiles compact-tiles">${statTile({label:'フォームへのクリック',...metric})}${statTile({label:'相談ページへのクリック',value:guideTotal,note:'相談ページまでの誘導'})}</div>
-    ${days ? attribution.length ? dataTable(['誘導元のページ','パス','直接クリック','相談ページ経由','合計','前の7日'],attribution.map(([path,count])=>[pageLabel(path),path==='(不明)'?'—':path,number(count-(current.form_via_contact?.[path]??0)),number(current.form_via_contact?.[path]??0),number(count),previousCount(path)])) : '<p class="muted">取得済み期間のフォームクリック記録は0回です。</p>' : '<p class="notice">フォームへの誘導元の集計を待っています。</p>'}
+    ${metric.value == null ? '<p class="notice">フォームへの誘導元の集計を待っています。</p>'
+      : attribution.length ? dataTable(['誘導元のページ','パス','直接クリック','相談ページ経由','合計','前の7日'],attribution.map(([path,count])=>[pageLabel(path),path==='(不明)'?'—':path,number(count-(current.form_via_contact?.[path]??0)),number(current.form_via_contact?.[path]??0),number(count),previousCount(path)]))
+      : `<p class="muted">${metric.value === 0 ? '取得済み期間のフォームクリック記録は0回です。' : '誘導元の内訳は未取得です。'}</p>`}
     ${guideClicks.length ? `<h3>相談ページへのクリック元</h3>${dataTable(['ページ','相談ページへのクリック'],guideClicks.map(([path,count])=>[pageLabel(path)+' ('+path+')',number(count)]))}` : ''}
     ${fold('集計方法と比較の条件', `
       <p class="muted">同じ利用者の複数回のクリックを含みます。相談ページ経由は直前の自社ページを記録します。</p>

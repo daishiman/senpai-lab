@@ -2,7 +2,7 @@
 import { badge, changeCell, dataTable, escape, fold, lineChart, number, rankedBars, statTile } from './charts.mjs';
 import { factGroup, verdictBand } from './reading-style.mjs';
 import { addDays, CASE_CHOICES, CASE_POST_ACTION } from './case-store.mjs';
-import { formClickMetric } from './analytics-pages.mjs';
+import { formClickMetric, searchTotal } from './analytics-pages.mjs';
 
 const RULE_TEXT = '条件外が1つでもあれば対象外、3つとも適合なら有効、それ以外は判定保留です。判定結果だけを直接選ぶことはできません。';
 const GUIDANCE = [
@@ -51,12 +51,11 @@ export function renderReachSummary(context, snapshot) {
   const ga = scopes.ga4;
   const search = scopes.overall;
   const got = scope => Array.isArray(scope?.missing) ? 7 - scope.missing.length : 0;
-  const sumSearch = index => Object.values(search?.current ?? {}).reduce((sum,row)=>sum+row[index],0);
   const events = Object.entries(ga?.current?.events ?? {}).filter(([key]) => / \/ interest_click_contact_(?:line|form)$/.test(key));
   const clicks = events.reduce((sum,[,value])=>sum+value,0);
   const legacyLinks = got(ga) && events.length ? fold(`従来のLINE・フォーム案内リンクの計測（${number(clicks)}回）`, '<p class="muted">直近7日の登録済み案内リンクのイベントです。フォームを開く実測とは計測条件が異なります。</p>') : '';
   const tiles = [
-    {label:'Google検索の表示',value:got(search)?sumSearch(0):null,note:`${got(search)}/7日取得${search?.end? `・${search.end}まで`:''}`},
+    {label:'Google検索の表示',value:got(search)?searchTotal(search.current,0):null,note:`${got(search)}/7日取得${search?.end? `・${search.end}まで`:''}`},
     {label:'訪問セッション',value:got(ga)?ga.current.sessions:null,note:`${got(ga)}/7日取得${ga?.end? `・${ga.end}まで`:''}`},
     {label:'Googleフォームへのクリック',...formClickMetric(ga)},
     {label:'登録済みの有効相談',value:ready(context)?context.current.valid:null,note:'初回受付日で集計'},

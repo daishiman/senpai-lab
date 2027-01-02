@@ -19,9 +19,17 @@ def destinations():
     return {entry['term']: entry['path'] for entry in comparison_catalog()[0]}
 
 
+def device(row, sample=None):
+    # 最新行に端末がなければ同日の記録を使う。旧記録はスマホのみ。
+    if sample is None or sample is row:
+        sample = next((s for s in reversed(row['samples']) if s['day'] == row['day']), {})
+        return row.get('device', sample.get('device', 'mobile'))
+    return sample.get('device', row.get('device', 'mobile'))
+
+
 def outside_top_three(sample):
     # 少数の結果しか取得できなかった日は掲載外とみなさない。
-    return sample['depth'] >= free_rank.MIN_DEPTH and (sample['position'] is None or sample['position'] > 3)
+    return sample.get('depth', 0) >= free_rank.MIN_DEPTH and (sample['position'] is None or sample['position'] > 3)
 
 
 def observation(row):
@@ -38,7 +46,7 @@ def findings(report):
     except (TypeError, ValueError, OverflowError):
         return []
     targets = destinations()
-    pairs = {(row['term'], row['city']): row for row in report['rows'] if row['day'] == day}
+    pairs = {(row['term'], row['city']): row for row in report['rows'] if row['day'] == day and device(row) == 'mobile'}
     def priority(item):
         return item['repeat'], item['term'].startswith(FIRST + ' ')
 
@@ -48,7 +56,8 @@ def findings(report):
         pair = [pairs.get((term, city)) for city in free_rank.LOCATIONS]
         if path not in CHECKS or not all(row and outside_top_three(row) for row in pair):
             continue
-        repeated = all(any(s['day'] == previous and outside_top_three(s) for s in row['samples']) for row in pair)
+        repeated = all(any(s['day'] == previous and device(row, s) == 'mobile' and outside_top_three(s)
+                           for s in row['samples']) for row in pair)
         evidence = '、'.join(map(observation, pair))
         # 同一ホストが両地点の上位に出た場合にも、競合かどうかは人が判断する。
         hosts = [{hit['host'].removeprefix('www.') for hit in row['results'][:3]} for row in pair]

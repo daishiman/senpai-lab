@@ -22,16 +22,24 @@ function details(items) {
       {caption:'同じ条件での順位の変化', text:[0,1,2,3,4,5,6], stacked:true}));
 }
 
+const groups = [['載らなくなった',['lost']], ['下がった',['down']], ['戻った',['returned','new']]];
+
 export function rankDropSummary(drops) {
   if (!drops) return '';
   const {checked, total, items} = drops;
   const coverage = `（比較できた語 ${number(checked)}／全 ${number(total)}）`;
-  if (!items.length) return conclusion((checked ? '調べる基準に当たる変化はまだ見つかっていません' : '順位の変化は未確認です') + coverage) +
-    fold('比べた条件を見る', method);
-  const count = (...kinds) => words(items.filter(item => kinds.includes(item.kind)));
-  const summary = `載らなくなった ${count('lost')}語・下がった ${count('down')}語・戻った ${count('returned','new')}語`;
+  if (!checked) return conclusion('順位の変化は未確認です' + coverage) + fold('比べた条件を見る', method);
+  const counted = [], unknown = [];
+  for (const [label, kinds] of groups) {
+    const count = words(items.filter(item => kinds.includes(item.kind)));
+    // 判定できた語がない変化は、0語ではなく未確認として分ける。
+    if (count || kinds.some(kind => drops.checked_by_kind?.[kind])) counted.push(`${label} ${count}語`);
+    else unknown.push(label + '語');
+  }
+  const pending = unknown.length ? `　${unknown.join('・')}はまだ判定できません` : '';
+  if (!items.length) return conclusion('調べる基準に当たる変化はまだ見つかっていません' + coverage + pending) + fold('比べた条件を見る', method);
   const watch = words(items.filter(item => item.kind === 'watch' || (item.kind === 'lost' && !item.investigate)));
-  return conclusion(summary + coverage + (watch ? `　様子を見る ${watch}語` : '')) + details(items);
+  return conclusion(counted.join('・') + coverage + (watch ? `　様子を見る ${watch}語` : '') + pending) + details(items);
 }
 
 export function rankDropAction(drops, recs) {

@@ -114,6 +114,7 @@ class InsightsTest(unittest.TestCase):
             write(self.history / 'daily' / day / 'overall.json', {'date': day, 'origin': ORIGIN, 'limited': False,
                                                                  'rows': {'/': [100, 4], '/articles/': [20, 1]}})
             write(self.history / 'daily' / day / 'generativeAi.json', {'date': day, 'origin': ORIGIN, 'limited': False, 'rows': {'/': [9, 1]}})
+            write(self.history / 'daily' / day / 'queries.json', {'date': day, 'origin': ORIGIN, 'limited': False, 'rows': {}})
         for offset in range(4):
             day = ga_end - timedelta(days=offset)
             write(self.history / 'daily' / day.isoformat() / 'ga4.json', {
@@ -978,7 +979,10 @@ process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'imp
             self.assertIn(text, changed)
         self.assertNotIn('測定予定', changed)
         self.assertNotIn('後続の更新', single)
-        self.assertIn('後続の更新が2件', overlapped)
+        # 公開待ちも含んでいた旧記録は原本に残し、画面の重なりはページ比較で判定する。
+        self.assertNotIn('後続の更新', overlapped)
+        self.assertEqual(insights.page_comparisons.saved_effect(self.history, '2026-12-08-07')['overlapping_updates'],
+                         ['2026-12-09-07', '2026-12-10-07'])
         self.assertIn('Geminiで再観測', observed)
         self.assertNotIn('第三者の回答', html)
 

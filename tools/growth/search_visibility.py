@@ -252,6 +252,14 @@ def inspect_index(origin, property_url, routes, request, list_sitemaps):
     return checks, registered
 
 
+def registration_detail(indexed, judged, total):
+    if not judged:
+        return 'Google登録状態未取得'
+    if judged < total:
+        return f'Google登録 {indexed}件・判定未取得 {total - judged}件・検査対象 {total}ページ'
+    return f'Google登録 {indexed}/{judged}件・検査対象 {total}ページ'
+
+
 def capture(history, origin, property_url, now, *, force=False, credentials_file=None):
     """既存の読み取り認証のみを使用して、公開検査とGoogle登録状態を保存する。"""
     folder = history / 'search-visibility'
@@ -295,7 +303,7 @@ def capture(history, origin, property_url, now, *, force=False, credentials_file
     result = {'date': now.date().isoformat(), 'checked_at': now.isoformat(), 'origin': origin,
               'status': status, 'public_checks': public, 'checks': checks, 'indexed_count': indexed if judged else None,
               'judged_count': judged, 'total': len(routes), 'sitemap_registered': registered,
-              'detail': f'Google登録 {indexed}/{judged}件・検査対象 {len(routes)}ページ' if judged else 'Google登録状態未取得'}
+              'detail': registration_detail(indexed, judged, len(routes))}
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     write_json(folder / (now.strftime('%Y-%m-%dT%H%M%S') + '.json'), result)
     return result
@@ -309,6 +317,9 @@ def summary(history, origin, today):
         checks = index.get('checks', [])
         judged = sum(row.get('verdict') in VERDICTS for row in checks)
         index = {**index, 'judged_count': judged, 'indexed_count': sum(row.get('verdict') == 'PASS' for row in checks) if judged else None}
+        # 旧集計の分母には判定未取得のページが含まれていない。
+        if len(checks) == index.get('total') and 0 < judged < len(checks):
+            index['detail'] = registration_detail(index['indexed_count'], judged, len(checks))
         published = confirmed_public_urls(index.get('public_checks', []), origin)
         index['public_ready'] = bool(published) and len(published) == index.get('total')
         if (not index['public_ready'] or judged != index.get('total')) and index.get('status') == 'ok':

@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
-from threading import Barrier
+from threading import Barrier, Event
 import unittest
 from unittest.mock import patch
 
@@ -78,11 +78,15 @@ class CitationTest(unittest.TestCase):
     def test_answers_use_exact_hosts_and_the_existing_brand(self):
         self.assertEqual(ai.classify('（HTTPS://WWW.SENPAI-LAB.COM/services/workflows/?a#b）', True),
                          {'outcome': 'cited', 'cited_path': '/services/workflows/', 'found': True})
-        self.assertEqual(ai.classify('https://senpai-lab.com。', None)['cited_path'], '/')
+        for answer in ('https://senpai-lab.com。', '[公式](https://senpai-lab.com)です。',
+                       '[他社](https://other.invalid)[公式](https://senpai-lab.com)',
+                       '（https://senpai-lab.com）を参照、次へ。', 'https://senpai-lab.com（公式）です。'):
+            self.assertEqual(ai.classify(answer, None), {'outcome': 'cited', 'cited_path': '/', 'found': None}, answer)
         for value in ('https://senpai-lab.com.example/', 'https://example.org/?url=https://senpai-lab.com/',
                       'https://not-senpai-lab.com/', 'https://senpai-lab.com@other.invalid/',
                       'https://senpai-lab.com(foo)@other.invalid/', 'https://senpai-lab.com:', 'https://senpai-lab.com:fake.invalid/',
-                      'https://blog.senpai-lab.com/',
+                      'https://senpai-lab.com（公式）.example/', 'https://senpai-lab.com)user@other.invalid/',
+                      'https://blog.senpai-lab.com/', 'https://user@senpai-lab.com/',
                       'https://example.org/senpai-lab/', 'https://[壊れたURL'):
             self.assertEqual(ai.classify(value, True), {'outcome': 'absent', 'found': True}, value)
         self.assertEqual(ai.classify('SenpAI – Lab https://other.invalid/', False), {'outcome': 'named', 'found': False})
@@ -220,6 +224,9 @@ class CitationTest(unittest.TestCase):
             ('codex', '{"type":"item.started","item":{"type":"web_search"}}\n{"type":"turn.completed"}', 'no_search'),
             ('codex', codex_log(found('other.invalid', status='failed')), 'no_search'),
             ('codex', codex_log(found('other.invalid', error={'message': 'x'})), 'no_search'),
+            ('codex', codex_log({'action': {'type': 'search'}}), 'no_search'),
+            ('codex', codex_log(found()), 'no_search'),
+            ('codex', codex_log(found(None)), 'no_search'),
         ):
             def execute(command, **options):
                 if agent == 'codex':
@@ -248,19 +255,25 @@ class CitationTest(unittest.TestCase):
             def limited(command, **options):
                 if command[0] == 'claude':
                     self.calls.append(('claude', options['input'], None))
+                    # 最初の回答を待つ間も、Codexだけは次の質問へ進める。
+                    if options['input'] == first:
+                        self.assertTrue(codex_started_last.wait(5))
                     if reason == 'timeout':
                         raise subprocess.TimeoutExpired(command, 180)
                     return subprocess.CompletedProcess(command, int(log is None), log or '')
+                if options['input'] == last:
+                    codex_started_last.set()
                 return self.reply(command, **options)
 
             with self.subTest(reason=reason):
                 self.calls.clear()
                 self.clock.now.return_value = NOW + timedelta(days=index)
+                first, *_, last = ai.questions(self.clock.now.return_value.date()).values()
+                codex_started_last = Event()
                 ai.collect(self.history, execute=limited)
                 sent = Counter(agent for agent, _, _ in self.calls)
-                # 残量を確かめられないClaudeは、同時に始めた分を除いて送らない。
                 self.assertEqual(sent['codex'], 20)
-                self.assertLessEqual(sent['claude'], 3)
+                self.assertEqual(sent['claude'], 1)
                 reasons = {row['reason']: row['count'] for row in self.summary()['issues']}
                 self.assertEqual(reasons[ai.REASONS[reason]], sent['claude'])
                 self.assertEqual(reasons[ai.REASONS['blocked']], 20 - sent['claude'])

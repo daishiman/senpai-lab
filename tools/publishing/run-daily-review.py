@@ -101,12 +101,15 @@ def main():
                     before = path.stat().st_mtime_ns if path.is_file() else None
                     ran = resume_if_due(HISTORY, PRIVATE, ORIGIN, datetime.now(JST))
                     # 残高確認で停止した時も停止理由の保存を同期対象に含める。
-                    updated = path.is_file() and before != path.stat().st_mtime_ns
+                    saved = path.stat() if path.is_file() else None
+                    updated = saved and before != saved.st_mtime_ns
                     previous = latest_sync(HISTORY)
-                    # 引用を保存した直後に中断した回も、順位とまとめて同期する。
+                    # 順位や引用を保存した直後に中断した回も、まとめて同期する。
+                    ranked = datetime.fromtimestamp(saved.st_mtime, JST) if saved else None
                     cited = moment(read_json(HISTORY / 'ai-citation/latest.json', {}).get('updated_at'))
                     synced_at = moment(previous.get('date')) if previous.get('status') == '成功' else None
-                    pending = previous.get('status') == '失敗' or cited and (not synced_at or cited > synced_at)
+                    pending = previous.get('status') == '失敗' or any(
+                        at and (not synced_at or at > synced_at) for at in (ranked, cited))
                     if ran or updated or (pending and previous.get('reason') != 'unset'):
                         _, synced = sync_dashboard(ROOT, HISTORY, PRIVATE, ORIGIN, datetime.now(JST))
                         codes.append(int(not synced))

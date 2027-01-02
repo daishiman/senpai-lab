@@ -120,8 +120,9 @@ export function rankProgress(scope, observations = searchObservations(scope?.org
   const plan = report.cities
     ? fold('調査地点と再開時刻・無料枠の使い方（spread-5）', `<p>毎朝7時（日本時間）に、明石と東京のスマホでそれぞれ検索します。予備回は12時30分・15時30分・18時30分・21時30分です。未送信分を先に調べます。判定保留は15秒以上空け、同じ回で最大2巡まで再送します。1回送るごとに無料枠を1件使ったものとして数え、非課金の通知が届いた分だけ戻します。課金された可能性がある送信は1条件3回までです。失敗が続いた場合は次の予備回で、再送の少ない条件から続けます。毎月1日は、無料枠の更新を確かめてから始めます。検索語に入れるのは${county}と${cities.join('、')}です。${focus}を優先し、初回は1語につき2地点で計2回送信します。共有の無料枠から8回分を残し、再確認を含めて1日最大320回です。</p>`) : '';
   const held = report.unconfirmed ?? (report.status === 'running' || report.rechecks ? null : report.used - report.checked);
+  const pending = Number.isInteger(held) && (held > 0 || report.checked > 0) ? number(held) + '件' : '未確認';
   const usage = Number.isInteger(report.used)
-    ? `<p>送信済み ${number(report.used)}回${report.rechecks ? '（うち再確認 ' + number(report.rechecks) + '回、解消 ' + number(report.recovered?.length ?? 0) + '件）' : ''}　判定できた条件 ${number(report.checked)}件　順位の判定保留 ${Number.isInteger(held) ? number(held) + '件' : '未確認'}　未送信 ${number(Math.max(0, report.quota - report.used))}回</p>` : '';
+    ? `<p>送信済み ${number(report.used)}回${report.rechecks ? '（うち再確認 ' + number(report.rechecks) + '回、解消 ' + number(report.recovered?.length ?? 0) + '件）' : ''}　判定できた条件 ${number(report.checked)}件　順位の判定保留 ${pending}　未送信 ${number(Math.max(0, report.quota - report.used))}回</p>` : '';
   const details = report.rows.map(detail).join('');
   return block('organic-check', '他社と自社の自然検索の順位', rankDropSummary(report.drops) + notice + quote + usage + diagnosis(report.health) + coverage(observations.groups) + issueList(report) + plan + reviewList(report) + comparison(report, observations) +
     (details ? '<h4>自社の順位の推移と上位サイト</h4><p class="muted">Googleの自然検索を上位10件まで記録します。</p>' + fold('地点別の履歴と掲載順を開く', details) : ''));

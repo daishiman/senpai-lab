@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import improve
 import page_changes as changes
 import page_comparisons as comparisons
 import search_cycle
@@ -114,6 +115,33 @@ class PageChangesTest(unittest.TestCase):
         for offset, text in enumerate(('再編集', '公開した説明'), 1):
             changes.record(self.history, ORIGIN, NOW + timedelta(days=offset), {'/': source(description=text)})
         self.assertEqual([row['date'] for row in rows()], ['2027-02-04', '2027-02-03', str(DAY)])
+
+    def test_publication_matches_the_whole_body_only_until_it_is_edited_again(self):
+        at = datetime(2027, 2, 1, 20, tzinfo=JST)
+        path = '/services/workflows/'
+        page = source('見出し<p>公開した一文</p>ほかの本文')
+        changes.record(self.history, ORIGIN, NOW - timedelta(days=1), {path: source('見出し<p>前</p>ほかの本文')})
+        changes.record(self.history, ORIGIN, NOW, {path: page})
+        file = self.history / f'improvements/{DAY}/status.json'
+        for field in ('body', 'intro'):
+            with self.subTest(field=field):
+                store_json(file, {'status': 'pending', 'path': path, 'origin': ORIGIN, 'period_end': str(DAY),
+                                  'interview_id': 'I', 'recommendation_id': 'R', 'baseline': {'scope': 'overall'},
+                                  'owner_change': [{'field': field, 'before': '前', 'after': '公開した一文'}]})
+                with patch.object(improve, 'HISTORY', self.history), patch.object(improve, 'datetime') as clock, \
+                        patch.object(improve.owner_interview, 'list_requests', return_value=[{'id': 'I', 'status': 'approved'}]), \
+                        patch.object(improve, 'fetch', return_value=(page[0].encode(), 'text/html', [])):
+                    clock.now.return_value = at
+                    improve.settle_owner_changes(ORIGIN, DAY)
+                item = json.loads(file.read_text())
+                rows = self.report(DAY + timedelta(days=28), [item])['rows']
+                self.assertEqual([(row['verified_at'], row['reference']) for row in rows], [(at.isoformat(), '')])
+                # 旧記録は一文だけで同じ公開と決めない。
+                old = dict(item, publication={'state': 'verified', 'verified_at': at.isoformat()})
+                self.assertEqual(len(changes.timeline(self.history, ORIGIN, self.root, [old])), 2)
+                state = self.state()
+                state['changes'][0]['observed']['body'] = changes.fingerprint('見出し公開した一文再編集')
+                self.assertEqual(len(changes.timeline(self.history, ORIGIN, self.root, [item], state)), 2)
 
     def test_bad_rows_keep_valid_changes_as_reference(self):
         store_json(self.path, {'origin': ORIGIN, 'checked_at': NOW.isoformat(), 'changes': [

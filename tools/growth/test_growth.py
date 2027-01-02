@@ -9,6 +9,9 @@ import unittest
 from unittest.mock import patch
 
 import knowledge
+import insights
+import official_signals
+import open_items
 import owner_interview
 from improve import Page, validate
 from release import release, settle_pending, unpublished_paths
@@ -28,7 +31,10 @@ class GrowthTest(unittest.TestCase):
             broken = base / '2026-12-05/status.json'
             broken.parent.mkdir(parents=True)
             broken.write_text('[]')
-            changes = knowledge.content_changes('2026-12-18', '2026-12-20')
+            with patch.object(open_items, 'improvement_records', wraps=open_items.improvement_records) as records:
+                changes = knowledge.content_changes('2026-12-18', '2026-12-20')
+                official_signals.last_checked(knowledge.HISTORY)
+                self.assertEqual(records.call_count, 2)
             self.assertEqual(changes['/services/workflows/'][0]['date'], '2026-12-19')
             self.assertNotIn('/services/training/', changes)
 
@@ -194,6 +200,9 @@ class GrowthTest(unittest.TestCase):
                 self.assertEqual(result['scopes'][scope]['missing'], ['2027-01-09', '2027-01-10'])
                 self.assertEqual(result['scopes'][scope]['previous_missing'], ['2027-01-01'])
             self.assertEqual(sum(call.args[-1] in scopes for call in read.call_args_list), 14 * 3)
+            trend = insights.daily_trend(origin, end, history=knowledge.HISTORY)
+            self.assertEqual(trend['impressions'][-4:], [0, 1, None, None])
+            self.assertEqual(trend['ai_impressions'][-4:], [0, 0, None, None])
 
     def test_two_complete_periods_identify_ctr_decline(self):
         with TemporaryDirectory() as folder, patch.object(knowledge, 'HISTORY', Path(folder)):

@@ -182,5 +182,9 @@ test('読めない順位履歴を除き、深度のない旧順位と確認で�
 test('取得中は応答待ちを送信数から保留に足さない', () => {
   const report={status:'running',used:1,checked:0,quota:5,rows:[]};
   assert.match(rankProgress({organic_check:report}).body,/判定保留 未確認/);
+  const held = data => rankProgress({organic_check:{...report,unconfirmed:0,...data}}).body;
+  assert.match(held({status:'blocked',used:0}),/判定保留 未確認/);
+  assert.match(held({}),/判定保留 未確認/);
+  assert.match(held({checked:1}),/判定保留 0件/);
   assert.match(rankProgress({organic_check:{...report,used:2,rechecks:1,unconfirmed:1}}).body,/判定保留 1件/);
 });

@@ -24,6 +24,7 @@ import editorial_feedback
 import site_consistency
 import daily_top_pages
 import official_signals
+import page_changes
 import page_comparisons
 import open_items
 import owner_interview
@@ -294,11 +295,15 @@ def publication_days(row, state, release, today):
     return days
 
 
-def published_change(item, origin):
+def published_change(item, origin, evidence=None):
     """ローカル更新だけで検索改善の効果を判定しない。実際の公開HTMLと変更値を照合する。"""
     changed = site_text.changed_copy(item)
     page, source = live_page(item, origin) if changed else None, item.get('baseline') or {}
-    return page is not None and page_matches_override(page, changed, {source.get('faq_id'): source.get('question')})
+    if page is None or not page_matches_override(page, changed, {source.get('faq_id'): source.get('question')}):
+        return False
+    if evidence is not None and changed.keys() - {'title', 'description'}:
+        evidence['body_fingerprint'] = page_changes.body_fingerprint(page.html)
+    return True
 
 
 def reading_path(row):
@@ -427,10 +432,10 @@ def settle_owner_changes(origin, end):
             continue
         item.update({side: {row['field']: {source['faq_id']: row[side]} if row['field'] == 'faq' else row[side] for row in item['owner_change']}
                      for side in ('before', 'after')})
-        if not published_change(item, origin) or not complete_supplement(HISTORY, item, origin, now):
+        evidence = {'origin': origin, 'path': item['path'], 'verified_at': now, 'recommendation_id': item['recommendation_id']}
+        if not published_change(item, origin, evidence) or not complete_supplement(HISTORY, item, origin, now):
             continue
-        save(HISTORY / 'search-cycle/publication' / f'{name}.json', {
-            'origin': origin, 'path': item['path'], 'verified_at': now, 'recommendation_id': item['recommendation_id']})
+        save(HISTORY / 'search-cycle/publication' / f'{name}.json', evidence)
         save(file, {**item, 'status': 'updated', 'recorded_at': now, 'next_evaluation': evaluation_date(end),
                     'detail': '本人が承認した文を編集で反映し、公開ページに載ったことを確かめました。'})
 
@@ -509,7 +514,7 @@ def run(origin, end, *, prepare_only=False, daily):
             before_rate = baseline['clicks'] / baseline['views']
             effect = {'path': item['path'], 'scope': 'ga4', 'baseline_rate': before_rate,
                       'observed_rate': clicks / views, 'difference': clicks / views - before_rate, 'views': views,
-                      'change_date': item['period_end'], 'observation_end': analysis.get('end', end.isoformat()),
+                      'change_date': item['period_end'], 'observation_end': last.isoformat(),
                       'recommendation_id': item.get('recommendation_id')}
             day = end.isoformat()
         elif (effect := item.get('effect')) and effect.get('observation_end'):
@@ -518,9 +523,6 @@ def run(origin, end, *, prepare_only=False, daily):
             continue
         file = HISTORY / 'effects' / name / f'{day}.json'
         if not file.exists():
-            # 後から重ねた更新は初回の証拠に残す。比較の参考判定は公開履歴で行う。
-            effect['overlapping_updates'] = [key for key, row in records.items() if key > name
-                                             and row.get('status') == 'updated' and row.get('path') == item['path']]
             save(file, effect)
     # 管理画面の推奨と同じ関数・同じ順位付け（rank）で候補を作り、更新できる最優先の1件を選ぶ。
     # 更新直後の待ちは、管理画面と同じく本番で確認できた日時から数える。

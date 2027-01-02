@@ -53,12 +53,15 @@ def fingerprint(value):
     return sha256(''.join(value.split()).encode()).hexdigest()
 
 
-def fingerprints(html, titles, descriptions):
+def body_fingerprint(html):
     parser = MainText()
     parser.feed(html)
-    body = DATE.sub('', ''.join(parser.parts))
-    values = (''.join(titles), ''.join(descriptions), body)
-    return {field: fingerprint(value) for field, value in zip(FIELDS, values)}
+    return fingerprint(DATE.sub('', ''.join(parser.parts)))
+
+
+def fingerprints(html, titles, descriptions):
+    return {'title': fingerprint(''.join(titles)), 'description': fingerprint(''.join(descriptions)),
+            'body': body_fingerprint(html)}
 
 
 def history_file(history):
@@ -139,12 +142,18 @@ def timeline(history, origin, root, improvements, state=None):
             continue
         at = proof['verified_at']
         before = {**(item.get('before_display') or {}), **(item.get('before') or {})}
-        fields = [key for key, value in (item.get('after') or {}).items() if before.get(key) != value]
+        fields = {key if key in FIELDS else 'body' for key, value in (item.get('after') or {}).items() if before.get(key) != value}
         row = add(item['path'], datetime.fromisoformat(at).astimezone(JST).date().isoformat(), fields, at)
         row.setdefault('verified_at', at)
         for field in fields:
-            if field in FIELDS and isinstance(item['after'][field], str):
-                published.setdefault((item['path'], field), []).append((moment(at), fingerprint(item['after'][field])))
+            # 本文の一文や冒頭の補足も、公開時の本文全体で照合する。
+            if field == 'body':
+                value = proof.get('body_fingerprint', '')
+            elif isinstance(item['after'][field], str):
+                value = fingerprint(item['after'][field])
+            else:
+                continue
+            published.setdefault((item['path'], field), []).append((moment(at), value))
 
     if state.get('origin') == origin:
         for row in state.get('changes', []):

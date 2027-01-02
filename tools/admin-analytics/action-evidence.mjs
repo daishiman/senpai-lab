@@ -2,6 +2,7 @@ import { escape, fold, number, rate } from './charts.mjs';
 import { formClickMetric, guideClickMetric, received as measured, searchTotal } from './analytics-pages.mjs';
 import { tokyoDate, validDay } from './case-store.mjs';
 import { contactPeriod } from './contact-journey.mjs';
+import { publication } from './result-board.mjs';
 
 const count = (value,unit) => Number.isFinite(value) && value >= 0 ? number(value) + unit : '未取得';
 const clicks = (value,days) => Number.isFinite(value) && value >= 0 ? `${number(value)}クリック（計測${count(days,'日')}）` : '未取得';
@@ -16,7 +17,7 @@ function dailyProgress(snapshot) {
   const { start: first, end: today } = period;
   const rows = improvements.filter(row => validDay(row?.period_end) && row.period_end >= first && row.period_end <= today);
   const days = new Set(rows.map(row => row.period_end)).size;
-  const verified = rows.filter(row => row.status === 'updated' && row.publication?.state === 'verified');
+  const verified = rows.filter(row => publication(row)?.state === 'verified');
   const owner = rows.filter(row => row.status === 'pending' && row.owner_wait === true).length;
   const states = { pending: '保留', skipped: '見送り', rejected: '不合格', updated: '変更', failed: '失敗' };
   const counts = Object.entries(states).map(([state,label]) => {

@@ -763,6 +763,7 @@ test('表示の欠損を概要、検索、検索語との比較、施策で0回�
   for(const current of [{'/':[null,2]},{'/':[1,2],'/a/':[-1,0]}]){
     input.scopes.overall.current=current;
     assert.match(main(page(input,'overview')), /検索表示<\/span><strong class="tile-value">—/);
+    assert.match(main(page(input,'reach')), /Google検索の表示<\/span><strong class="tile-value">—/);
     const html=main(page(input,'search'));
     assert.match(part(html,'search-summary'),/まだ数字がないもの：Google検索の表示回数/);
     assert.match(part(html,'search-queries'),/同じ7日間の表示回数は集計待ち/);
@@ -770,6 +771,7 @@ test('表示の欠損を概要、検索、検索語との比較、施策で0回�
   }
   input.scopes.overall.current={'/':[0,0]};
   assert.match(main(page(input,'search')),/検索全体の表示 <strong>0回/);
+  assert.match(main(page(input,'reach')), /Google検索の表示<\/span><strong class="tile-value">0/);
 });
 
 test('相談ページへのクリックに欠損や負数があれば合計を出さない',()=>{
