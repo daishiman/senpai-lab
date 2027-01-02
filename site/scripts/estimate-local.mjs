@@ -1,6 +1,6 @@
 import { visibleEstimates } from '../../tools/admin-analytics/estimate-store.mjs'
 import { taskName, concernName, isSample } from '../src/lib/estimate-review.mjs'
-import { estimateFile as file, openEstimates as database, previewAdmin, submitEstimate } from '../../tools/admin-analytics/local-estimates.mjs'
+import { estimateFile as file, openEstimates as database, previewAdmin } from '../../tools/admin-analytics/local-estimates.mjs'
 import { createServer } from 'node:http'
 import { realpathSync, readFileSync, statSync, existsSync } from 'node:fs'
 import { join, sep, extname } from 'node:path'
@@ -75,10 +75,6 @@ async function handle(req,res) {
   if (req.headers.host !== host + ':' + port) return end(403)
   const url = new URL(req.url, origin)
   if (url.origin !== origin) return end(403)
-  if (req.url === '/api/ai-estimate') {
-    if (req.headers.origin !== origin) return end(403)
-    return end(await submitEstimate(req))
-  }
   if (!['GET','HEAD'].includes(req.method)) return end(405)
   if (['/admin','/admin/','/admin/analytics','/admin/analytics/'].includes(url.pathname)) {
     if (req.headers.origin && req.headers.origin !== origin) return end(403)

@@ -87,6 +87,70 @@ main :is(.group-card-action, .content-column > .bottom-actions) { border-color: 
   main { --head-face: Canvas; }
 }
 
+/* 「項目名と内容」を並べる表（dl）の見た目は全ページ共通。項目名は左の淡い緑の列、行の間は細い線にする。
+   列の幅をそろえ、表が並んでも内容の書き出しが縦に一直線になるようにする。
+   表そのものが狭いときは、画面の幅にかかわらず項目名を内容の上に置く。項目名が長い表には.fact-list-wideを足す。 */
+main .fact-list {
+  --fact-label: 6.2rem;
+  container-type: inline-size;
+  justify-self: stretch;
+  display: flex;
+  flex-direction: column;
+  margin: .6rem 0 0;
+  border: var(--card-line);
+  border-radius: var(--radius-control);
+  overflow: clip;
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--type-body);
+  font-weight: 400;
+}
+main .fact-list > div { display: grid; grid-template-columns: var(--fact-label) minmax(0, 1fr); grid-template-rows: auto 1fr; }
+main .fact-list > div + div { border-top: var(--row-rule); }
+main .fact-list > div:last-child { flex: 1; }
+/* 行の高さを同じ長さにし、小さめの項目名と内容の1行目をそろえる。 */
+main .fact-list dt, main .fact-list dd { margin: 0; padding: .5rem .8rem; line-height: calc(var(--type-body) * 1.6); }
+main .fact-list dt { grid-row: 1 / -1; padding-inline-start: var(--fact-pad, .8rem); background: var(--surface-alt); color: var(--accent); font-size: var(--type-small); font-weight: 700; word-break: auto-phrase; }
+main .fact-list dd { grid-column: 2; }
+main .fact-list dd > p:first-child { margin-top: 0; }
+main .fact-list dd > p:last-child { margin-bottom: 0; }
+main .fact-list dd + dd { padding-top: 0; }
+main .fact-list-wide { --fact-label: 12rem; }
+@container (max-width: 16rem) {
+  main .fact-list:not(.fact-list-wide) > div { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  main .fact-list:not(.fact-list-wide) :is(dt, dd) { grid-area: auto; padding-inline-start: var(--fact-pad, .8rem); }
+  main .fact-list:not(.fact-list-wide) dt { padding-block: .2rem; }
+}
+@container (max-width: 34rem) {
+  main .fact-list-wide > div { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  main .fact-list-wide :is(dt, dd) { grid-area: auto; }
+  main .fact-list-wide dt { padding-block: .3rem; }
+}
+
+/* 事例や相談例の1件は1つの枠にし、題名の下で表を枠の端まで広げる。表の枠を重ねない。 */
+main .fact-card {
+  --fact-pad: clamp(.9rem, 1.6vw, 1.15rem);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding: var(--fact-pad);
+  background: var(--surface);
+  border: var(--card-line);
+  border-radius: var(--radius-group);
+  box-shadow: var(--shadow-rest);
+  overflow: clip;
+}
+main .fact-card > .fact-list {
+  flex: 1;
+  margin: .75rem calc(var(--fact-pad) * -1) 0;
+  border-inline: 0;
+  border-radius: 0;
+}
+main .fact-card > .fact-list:last-child { margin-bottom: calc(var(--fact-pad) * -1); border-bottom: 0; }
+/* 事例や相談例を並べる一覧。入る幅があれば2列以上にする。 */
+main .fact-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; margin: 1rem 0 0; padding: 0; list-style: none; }
+
 /* 章の見出しは続く段落に寄せる。 */
 main :is(.content-column, .group-card) > section > :is(h2, h3):first-child + :where(p, ul, ol, dl) {
   margin-top: 0;

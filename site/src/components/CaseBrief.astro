@@ -14,14 +14,6 @@ const long = rows.find(([, text]) => text.length > limit)
 if (long) throw new Error(`一覧の要点は${limit}字までにしてください（${long[1].length}字）: ${long[1]}`)
 ---
 
-<dl class="case-brief">
+<dl class="fact-list">
   {rows.map(([label, text]) => <div><dt>{label}</dt><dd><PhraseText {text} emphasis={highlight && label === '変化' ? 'change' : undefined} /></dd></div>)}
 </dl>
-
-<style>
-  /* 項目名の列は一番長い項目名に合わせ、狭いカードでも本文の幅を残す。 */
-  .case-brief { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3rem 1rem; margin: .5rem 0 0; }
-  .case-brief > div { display: contents; }
-  .case-brief dt { align-self: baseline; color: var(--accent); font-size: var(--type-small); font-weight: 700; }
-  .case-brief dd { align-self: baseline; margin: 0; line-height: 1.6; }
-</style>

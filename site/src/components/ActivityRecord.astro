@@ -43,11 +43,11 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
       {(work.details || brief) && (
         <details class="related-sources" data-motion-disclosure>
           <summary>取り組みの詳細を見る</summary>
-          <dl class="case-details">
-            {brief && work.description && <><dt>取り組みの内容</dt><dd><PhraseText text={work.description} /></dd></>}
-            {work.details && (brief || work.description) && <><dt>紹介した背景</dt><dd><PhraseText text={work.details.context} /></dd></>}
-            {work.details && <><dt>紹介した進め方</dt><dd><PhraseText text={work.details.approach} /></dd></>}
-            {brief && work.details?.outcome && <><dt>確認した変化</dt><dd><PhraseText text={work.details.outcome} /></dd>{work.details.outcomeNote && <dd><PhraseText text={work.details.outcomeNote} /></dd>}</>}
+          <dl class="fact-list fact-list-wide case-details">
+            {brief && work.description && <div><dt>取り組みの内容</dt><dd><PhraseText text={work.description} /></dd></div>}
+            {work.details && (brief || work.description) && <div><dt>紹介した背景</dt><dd><PhraseText text={work.details.context} /></dd></div>}
+            {work.details && <div><dt>紹介した進め方</dt><dd><PhraseText text={work.details.approach} /></dd></div>}
+            {brief && work.details?.outcome && <div><dt>確認した変化</dt><dd><PhraseText text={work.details.outcome} /></dd>{work.details.outcomeNote && <dd><PhraseText text={work.details.outcomeNote} /></dd>}</div>}
           </dl>
         </details>
       )}
@@ -87,10 +87,7 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
   .record-photos { display: grid; gap: 1rem; }
   .record-references h3 {margin: 0 0 .35rem; font-size: var(--type-h4); }
   .record-copy .record-references { margin-top: 1.1rem; }
-  .case-details { margin: 0 0 .75rem; }
-  .case-details dt { font-weight: 700; }
-  .case-details dt:not(:first-child) { margin-top: .85rem; }
-  .case-details dd { margin: .12rem 0 0; color: var(--muted); }
+  .case-details { margin-bottom: .75rem; }
   .record-services { display: flex; flex-wrap: wrap; gap: 0 .8rem; margin-top: .8rem; }
   @media (max-width: 1023px) {
     .record-grid { gap: 1rem; }

@@ -194,8 +194,8 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
         <ServiceSection id="cases" title="実践例・活動">
           {service.slug === 'workflows' && <p><SiteLink class="text-link" href="/works/practice/#own-tools">自社で開発・活用している業務アプリ・資料作成・AIスキルなどの仕組み一覧 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>}
           {[firstCases, otherCases].map((items, part) => {
-            const list = <div class="case-list">
-              {items.map(item => <article class="service-case">
+            const list = <div class="fact-cards">
+              {items.map(item => <article class="fact-card">
                 <p class="eyebrow">{item.category}</p>
                 <h3><SiteLink class="text-link" href={workPath(item)}><PhraseText text={item.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
                 {item.brief ? <CaseBrief rows={item.brief.slice(0, 2)} /> : <p><PhraseText text={sentenceSegments(item.description ?? item.details?.context ?? '')[0]} /></p>}
@@ -330,8 +330,5 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
   .handover-items li::marker { color: var(--accent); }
   .case-list { padding: 0; margin: 0; list-style: none; }
   .case-list li { margin: 0; }
-  .service-case { border-top: var(--row-rule); padding-block: var(--space-group); }
-  .service-case:last-child { border-bottom: var(--row-rule); }
-  .service-case p { margin: .4rem 0; }
-  .service-case .eyebrow { margin: 0 0 .35rem; }
+  .fact-card .eyebrow { margin: 0 0 .35rem; }
 </style>

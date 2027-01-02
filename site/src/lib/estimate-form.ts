@@ -3,7 +3,7 @@ import { formatDifference, duration as time, taskName, inputReview, formatRuns,
   format as fmt, wholeYen as yen, yen as unitYen, stepTime as seconds, assumption, timeChange, changeLabel } from './estimate-review.mjs'
 import { handoff } from './estimate-contact.mjs'
 import { playCount } from './count-number'
-import { activeMonths, trialMonths, setupMonths, projectedMinutes, exampleFrequency, volumeFor, frequencyFromTotal, workloadIssue, estimate, tasksInGroup, tasks, version, sampleMethod, flows, quoteExamples, quoteRoles, maxSteps } from './ai-estimate.mjs'
+import { activeMonths, trialMonths, setupMonths, projectedMinutes, exampleFrequency, volumeFor, frequencyFromTotal, workloadIssue, estimate, tasksInGroup, tasks, sampleMethod, flows, quoteExamples, quoteRoles, maxSteps } from './ai-estimate.mjs'
 
 const panel = document.querySelector<HTMLElement>('#estimator')!
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => panel.querySelector<T>(selector)!
@@ -17,15 +17,10 @@ const add = get<HTMLButtonElement>('#add-job')
 const jobs = get('#jobs')
 const template = get<HTMLTemplateElement>('#job-template')
 const warning = get('#issue')
-const status = get('#status')
 const answer = get('#result')
 const jobsList = () => Array.from(jobs.querySelectorAll<HTMLElement>('.job'))
 const subscribers = input('seats')
 let customSeats: string | null = null
-const save = input('save')
-// 管理画面へのリンクは、このパソコンで動かす専用ローカル版だけに出す。
-const localMode = location.hostname === '127.0.0.1' || location.hostname === 'localhost'
-let generation = 0
 
 let touched = false
 let dirty = false
@@ -282,10 +277,6 @@ function monthlyTimeLabel(minutes: number) {
 }
 
 function refresh() {
-  generation++
-  get('#save-next').textContent = ''
-  // 表示中の結果に付けた保存の同意を、条件を変えた次の試算へ持ち越さない。
-  if (!answer.hidden) save.checked = false
   answer.hidden = true
   get('#hint').hidden = false
   get('#result').parentElement!.scrollTop = 0
@@ -719,78 +710,6 @@ function render(data: Params, sum: Totals) {
   }
 }
 
-// 同じ内容は同じ番号で1回だけ送る。失敗した時だけ、その番号で送り直せる。
-const ids = new Map<string, string>()
-const requests = new Map<string, Promise<number>>()
-
-async function upload(id: string, data: Params) {
-  const timeout = new AbortController()
-  const timer = window.setTimeout(() => timeout.abort(), 8000)
-  try {
-    const response = await fetch('/api/ai-estimate', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, version, input: data, save: true, retention: 'indefinite' }),
-      credentials: 'omit', referrerPolicy: 'same-origin', signal: timeout.signal,
-    })
-    return response.status
-  } finally {
-    window.clearTimeout(timer)
-  }
-}
-
-async function send(data: Params, current: number, agreed: boolean) {
-  const key = JSON.stringify(data)
-  if (!agreed) {
-    status.textContent = ids.has(key)
-      ? '今回は送信していません。同じ条件で前に行った保存には影響しません。'
-      : 'この試算は送信していません。'
-    return
-  }
-  status.textContent = '試算を保存しています…'
-  let code = 0
-  try {
-    if (!ids.has(key)) ids.set(key, crypto.randomUUID())
-    if (!requests.has(key)) requests.set(key, upload(ids.get(key)!, data))
-    code = await requests.get(key)!
-    if (code !== 204) throw new Error()
-    if (current !== generation) return
-    if (!localMode) {
-      status.textContent = '当ラボに保存しました。ご協力ありがとうございます。'
-      return
-    }
-    const link = document.createElement('a')
-    link.className = 'text-link'
-    link.href = '/admin/analytics/?view=estimates&id=' + ids.get(key) + '#selected'
-    link.textContent = '管理画面で保存内容を見る →'
-    link.target = '_blank'
-    link.rel = 'noopener noreferrer'
-    status.replaceChildren('このパソコンに保存しました。',link)
-  } catch {
-    requests.delete(key)
-    if (current !== generation) return
-    if (save.checked) {
-      status.textContent = '前回の保存を確認できませんでした。'
-      return
-    }
-    if (code === 400 || code === 409) {
-      status.textContent = '入力を保存できませんでした。再入力する場合は、条件を控えてページを更新してください。'
-      return
-    }
-    const retry = document.createElement('button')
-    retry.type = 'button'
-    retry.className = 'text-link'
-    retry.textContent = 'もう一度保存する'
-    retry.addEventListener('click', () => {
-      if (current !== generation) return
-      status.focus({preventScroll:true})
-      void send(data, current, true)
-    })
-    const message = code === 429 ? '保存が集中しています。少し待ってからお試しください。' :
-      '保存を確認できませんでした。結果はこのまま使えます。'
-    status.replaceChildren(message, retry)
-  }
-}
-
 function edit() {
   refresh()
   get<HTMLButtonElement>('[data-preset][aria-pressed=true]').focus({preventScroll:true})
@@ -861,12 +780,6 @@ jobs.addEventListener('click', event => {
 })
 form.addEventListener('input', event => {
   const target = event.target as HTMLElement
-  // 保存の選択は試算の条件ではないので、表示中の結果を消さない。
-  if (target === save) {
-    get('#save-next').textContent = !answer.hidden && save.checked ? '「試算結果を見る」をもう一度押すと保存します。' : ''
-    if (!answer.hidden && status.querySelector('button')) status.textContent = '前回の保存を確認できませんでした。'
-    return
-  }
   dirty = true
   if (target === subscribers) customSeats = subscribers.value
   if (target === input('basis')) {
@@ -928,7 +841,6 @@ form.addEventListener('reset', event => {
   more.open = false
   // ブラウザーが全項目を初期値に戻してから月の回数と表示を計算し直す。
   window.setTimeout(() => {
-    save.checked = false
     customSeats = null
     touched = false
     preset('daily')
@@ -945,9 +857,7 @@ get('#print').addEventListener('click',()=>window.print())
 form.addEventListener('submit', event => {
   event.preventDefault()
   submitted = true
-  const agreed = save.checked
   refresh()
-  save.checked = agreed
   const first = marks.keys().next().value
   if (first) {
     focusIssue(first)
@@ -970,8 +880,6 @@ form.addEventListener('submit', event => {
   showConsultation()
   get('#result-title').focus({preventScroll:true})
   answer.scrollIntoView({block:'start'})
-  save.checked = false
-  void send(data, ++generation, agreed)
 })
 const year = Number(new Intl.DateTimeFormat('en', {year:'numeric',timeZone:'Asia/Tokyo'}).format(new Date()))
 const calendar = workCalendar(year)
@@ -979,10 +887,6 @@ input('days').defaultValue = String(calendar.average)
 get('#days-average').innerText = calendar.year + '年の稼働日は' + calendar.working +
   '日（土日・祝日等を除く）。\n初期値は月平均' + calendar.average + '日（四捨五入）。'
 
-if (localMode) {
-  get('#save-label').textContent = 'このパソコンに保存（任意）'
-  get('#save-purpose').innerText = '入力内容と結果をこのパソコンに期限を設けずに保存します。\nこのパソコンの管理画面で確認できます。'
-}
 form.noValidate = true
 const startParams = new URLSearchParams(location.search)
 // サービスのページから来たときは、そのサービスの料金で始める。「日報の例に戻す」を押しても同じ料金に戻る。

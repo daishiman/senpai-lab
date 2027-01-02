@@ -111,7 +111,7 @@ function renderList(history, params) {
   });
   const empty = target && !total ? '対象期間にこの作業を選んだ試算はありません。'
     : history.month && !total ? 'この月に保存された試算はありません。'
-    : !total ? 'まだ記録がありません。試算ページで保存を選び、結果を表示するとここに残ります。'
+    : !total ? '保存された試算はありません。新しい保存は受け付けていません。'
     : activeTotal ? 'このページに表示する記録はありません。'
     : 'この種類の記録はありません。';
   const nav = [];

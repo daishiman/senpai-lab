@@ -98,7 +98,7 @@ const outline = [
 
       <section aria-labelledby="consultation-conditions">
         <h2 id="consultation-conditions"><PhraseText text={"初回無料相談のご案内"} /></h2>
-        <dl class="consultation-details">
+        <dl class="fact-list fact-list-wide consultation-details">
           <div>
             <dt>返信と日程調整</dt>
             <dd><p><PhraseText text={site.contact.initialConsultation} /></p><p>{formUrl && '自動受付メールの後、'}受付順にメールで返信し、所要時間をお伝えします。</p></dd>
@@ -174,10 +174,6 @@ const outline = [
   .channel > :global(a) { justify-self: end; white-space: nowrap; }
   .intake > ul, .contact-guide ul, .consultation-details ul { padding-inline-start: 1.2rem; }
   .contact-guide p { font-size: var(--type-body); }
-  .consultation-details { max-width: 45rem; margin: 0; }
-  .consultation-details > div { display: grid; grid-template-columns: minmax(8rem, .34fr) minmax(0, 1fr); gap: .2rem 1.2rem; padding-block: .7rem; border-top: var(--row-rule); }
-  .consultation-details dt { font-weight: 700; }
-  .consultation-details dd { margin: 0; color: var(--muted); }
   .consultation-details dd p { margin: 0; }
   .consultation-details dd p + p { margin-top: .65rem; }
   .consultation-details ul { margin: 0; }
@@ -188,6 +184,5 @@ const outline = [
     .contact-prices li { grid-template-columns: 1fr; gap: .3rem; }
     .channel { grid-template-columns: minmax(0, 1fr); }
     .channel > :global(a) { justify-self: start; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: center; }
-    .consultation-details > div { grid-template-columns: 1fr; }
   }
 </style>

@@ -135,12 +135,12 @@ const entity = {
       <ul class="service-links" data-motion-line>
         {servicesInDisplayOrder.map(item => (
           <li>
-            <SiteLink href={servicePath(item.slug)} data-interest-link={`service_${item.slug.replaceAll('-', '_')}`}>
+            <SiteLink class="fact-card" href={servicePath(item.slug)} data-interest-link={`service_${item.slug.replaceAll('-', '_')}`}>
               <h3><PhraseText text={item.concern} /></h3>
               <p class="service-title"><PhraseText text={item.title} /></p>
               {item.prices?.length && <div class="service-rate"><ServicePriceBrief service={item} highlight={item.slug === mainService.slug} /></div>}
-              <div class="service-description"><CaseBrief rows={serviceBriefs[item.slug]} /></div>
               <span class="motion-arrow" aria-hidden="true">→</span>
+              <CaseBrief rows={serviceBriefs[item.slug]} />
             </SiteLink>
           </li>
         ))}
@@ -157,9 +157,9 @@ const entity = {
     <section id="efficiency-practice" class="efficiency-practice" aria-labelledby="efficiency-practice-title">
       <h2 id="efficiency-practice-title">AI業務効率化の導入実績・実践例</h2>
       <p><PhraseText text="AIを使う範囲、人が確認する部分、次の仕事への引き継ぎを一緒に整理します。" /></p>
-      <ul class="efficiency-cases">
+      <ul class="fact-cards efficiency-cases">
         {homeCases.map(work => (
-          <li>
+          <li class="fact-card">
             <p class="case-kind">{work.practiceKind === 'own' ? '自社の実践例' : '企業への支援事例'}</p>
             <h3><SiteLink class="text-link" href={workPath(work)}>{work.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
             {work.brief && <CaseBrief rows={work.brief} />}
@@ -323,30 +323,22 @@ const entity = {
     gap: .4rem .75rem;
     align-content: start;
     min-height: 100%;
-    padding: clamp(1rem, 2vw, 1.45rem);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-group);
     color: var(--text);
     text-decoration: none;
-    box-shadow: var(--shadow-rest);
   }
   .service-links a:is(:hover, :focus-visible) { border-color: var(--accent); box-shadow: var(--shadow-lift); }
   .service-links a:hover h3 { color: var(--accent); text-decoration: underline; }
   .service-links h3 { grid-area: 1 / 1; font-size: var(--type-h3); }
   .service-links p { margin: 0; }
   .service-title { grid-area: 2 / 1; font-size: var(--type-small); font-weight: 650; color: var(--muted); }
-  .service-description { grid-area: 4 / 1 / 5 / 3; font-size: var(--type-body); color: var(--muted); }
-  .service-rate { grid-area: 3 / 1 / 4 / 3; padding: .55rem 0; border-block: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+  .service-links :global(.fact-list) { grid-area: 4 / 1 / 5 / 3; }
+  .service-rate { grid-area: 3 / 1 / 4 / 3; padding-top: .55rem; border-top: var(--row-rule); font-variant-numeric: tabular-nums; }
   .service-links .motion-arrow { grid-area: 1 / 2; color: var(--accent); }
   .section-actions { margin-top: .75rem; }
   .section-actions :global(.text-link) { font-size: var(--type-small); }
 
   .efficiency-practice > p { margin: 0 0 1rem; }
-  .efficiency-cases { display: grid; list-style: none; margin: 0; padding: 0; border-top: var(--row-rule); }
-  .efficiency-cases li { margin: 0; padding-block: .8rem; border-bottom: var(--row-rule); }
   .efficiency-cases h3 { margin: 0; font-size: var(--type-h4); }
-  .efficiency-cases p { margin: .2rem 0 0; color: var(--muted); }
   .efficiency-cases .case-kind { margin: 0 0 .15rem; font-size: var(--type-label); font-weight: 650; color: var(--muted); }
 
   .profile {
@@ -395,7 +387,6 @@ const entity = {
     .home-layout .hero, .home-content > :global(.section-band) { width: 100%; }
     .home-layout > :global(.page-outline) { grid-column: 2; grid-row: 2; margin: 0; top: calc(var(--site-header-height) + 1rem); z-index: auto; padding: .65rem; }
     .home-content { grid-column: 1; grid-row: 2; }
-    .efficiency-cases { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
   }
   @media (min-width: 1200px) {
     .service-links { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -413,7 +404,7 @@ const entity = {
     /* 写真の横の細い列に長文を詰めず、写真の下まで回り込ませる。 */
     .profile { display: flow-root; }
     .profile > :global(img) { float: left; width: clamp(min(5.5rem, 35vw), 26vw, 8rem); margin: .35rem 1rem .5rem 0; }
-    .profile-story > :global(.case-brief), .profile-links { clear: both; }
+    .profile-story > :global(.fact-list), .profile-links { clear: both; }
     .profile-links { margin-top: .65rem; }
     .section-actions, .profile-links, .profile-more ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; }
   }

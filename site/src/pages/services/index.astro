@@ -107,8 +107,8 @@ const entity = {
               <p><PhraseText text={service.agreement.estimate} /></p>
               <SiteLink class="text-link" href={`${servicePath(service.slug)}#agreement`}>見積もりについて <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
             </div>}
-            <ul class="service-cases" aria-label={`${service.title}の実績・実践例`}>
-              {casesFor(service.slug).map(item => <li>
+            <ul class="fact-cards service-cases" aria-label={`${service.title}の実績・実践例`}>
+              {casesFor(service.slug).map(item => <li class="fact-card">
                 <span class="case-label">{item.label}</span>
                 <SiteLink class="text-link" href={item.href}><PhraseText text={item.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
                 {item.brief ? <CaseBrief rows={item.brief} /> : <p><PhraseText text={item.summary} /></p>}
@@ -120,13 +120,13 @@ const entity = {
       <section class="service-entry" aria-labelledby="hyogo">
         <h2 id="hyogo">仕事別の相談例</h2>
         <p><PhraseText text="何度も確認や書き直しが発生する仕事を一つ教えてください。初回は、普段の手順を口頭で説明いただけます。" /></p>
-        <ul class="task-examples">
+        <ul class="fact-cards task-examples">
           {([
             ['議事録を早く作りたい', [['AI', '会議メモから決定事項・担当者・期限を抜き出す'], ['担当者', '元のメモと照らし合わせて共有する']], 'ai-adoption'],
             ['注文の転記を減らしたい', [['AI', '注文メールから品名と数量を読み取る'], ['担当者', '読み取った内容を確認する'], ['自動', '自社の台帳へ登録する']], 'workflows'],
             ['返信の基準をそろえたい', [['研修', '同じ問い合わせへの返信を、それぞれAIで下書き'], ['見直し', '文面を見比べ、送信前に確認することを決める']], 'training'],
             ['見積もりを早く出したい', [['AI', '新旧の依頼文を比べ、変更点を探す'], ['担当者', '図面と照らして材質・数量を確かめ、金額を決める']], 'ai-adoption'],
-          ] as [string, [string, string][], string][]).map(([label, steps, slug]) => <li>
+          ] as [string, [string, string][], string][]).map(([label, steps, slug]) => <li class="fact-card">
             <h3><PhraseText text={label} /></h3>
             <CaseBrief rows={steps} />
             <SiteLink class="text-link" href={servicePath(slug)}>{servicesInDisplayOrder.find(item => item.slug === slug)?.title}を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
@@ -152,10 +152,9 @@ const entity = {
 </Base>
 
 <style>
-  .task-examples { list-style: none; padding: 0; margin: 1rem 0 1.25rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1.5rem; }
-  .task-examples li { margin: 0; border-top: var(--row-rule); padding-top: 1rem; display: flex; flex-direction: column; gap: .65rem; }
-  .task-examples :is(h3, p) { margin: 0; }
-  .task-examples .text-link { margin-top: auto; align-self: flex-start; }
+  .task-examples { margin-bottom: 1.25rem; }
+  .task-examples h3 { margin: 0; }
+  .task-examples .text-link { margin-top: .5rem; align-self: flex-start; }
   .service-index { margin: .8rem 0 0; padding: .35rem var(--card-inline); list-style: none; background: var(--surface); border: var(--card-line); border-radius: var(--card-radius); box-shadow: var(--shadow-rest); }
   .service-index li { margin: 0; }
   .service-index li + li { border-top: var(--row-rule); }
@@ -183,8 +182,6 @@ const entity = {
     .comparison-links { display: grid; }
   }
   .service-concern { color: var(--accent); font-weight: 650; }
-  .service-cases { display: grid; gap: .75rem; margin: 1.25rem 0 0; padding: 0; list-style: none; }
-  .service-cases li { margin: 0; padding-inline-start: .85rem; border-inline-start: 2px solid var(--border); }
   .service-cases .case-label { display: block; color: var(--muted); font-size: var(--type-label); font-weight: 700; }
   .service-cases p { color: var(--muted); font-size: var(--type-small); }
   .service-aside :global(.service-pricing) { margin-top: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16.5rem), 1fr)); }

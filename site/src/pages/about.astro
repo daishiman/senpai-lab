@@ -110,7 +110,7 @@ const entity = {
 
       <section aria-labelledby="business-details">
         <h2 id="business-details">基本情報</h2>
-        <dl class="business-details">
+        <dl class="fact-list fact-list-wide">
           <div><dt>事業名</dt><dd>{site.brand}</dd></div>
           <div><dt>所在地</dt><dd>{locationLabel}</dd></div>
           <div><dt>加盟団体</dt><dd><ProfileAffiliations /></dd></div>
@@ -137,15 +137,11 @@ const entity = {
 
 <style>
   .intro-services { margin: .8rem 0 0; padding-inline-start: 1.2em; color: var(--muted); }
-  .business-details { margin: 0; }
-  .business-details > div { display: grid; grid-template-columns: 8rem minmax(0, 1fr); padding-block: .65rem; gap: .25rem 1rem; border-bottom: 1px solid var(--border); }
   .support-steps { padding-inline-start: 1.5em; margin: 0; }
   .support-steps li { padding-inline-start: .25em; margin-bottom: 1rem; }
   .support-steps li::marker { font-weight: 650; color: var(--accent); }
   .support-steps h3 { font-size: var(--type-h4); margin-bottom: .3rem; }
   .support-steps p { margin: 0 0 .4rem; }
-  dt { font-weight: 650; color: var(--muted); }
-  dd { margin: 0; }
   dd a { display: inline-flex; align-items: center; min-height: 44px; }
   .service-links, .activity-links { margin: 0; padding: 0; list-style: none; }
   .service-links li, .activity-links li { padding-block: .4rem .7rem; margin: 0; }
@@ -154,7 +150,4 @@ const entity = {
   .representative { display: grid; grid-template-columns: min(7rem, 35vw) minmax(0, 1fr); align-items: center; gap: min(1rem, 6vw); }
   .representative h3 { font-size: max(var(--type-h3), 1.5rem); }
   .representative + p { margin-bottom: 0; }
-  @media (max-width: 640px) {
-    .business-details > div { grid-template-columns: minmax(0, 1fr); }
-  }
 </style>

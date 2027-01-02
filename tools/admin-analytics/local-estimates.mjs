@@ -1,9 +1,8 @@
-// ループバック限定の手元確認用。実際の管理・保存ハンドラへテスト用の署名とDBを渡す。
+// ループバック限定の手元確認用。実際の管理ハンドラへテスト用の署名とDBを渡す。
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { Readable } from 'node:stream';
 import { createD1Wrapper, createContactFixtureDb } from './contact-fixture.mjs';
 import { estimateKind } from './estimate-store.mjs';
 
@@ -49,16 +48,6 @@ export function migrateEstimates(db) {
 }
 
 const origin = 'https://senpai-lab.com';
-export async function submitEstimate(req) {
-  const { onRequest } = await import('../../functions/api/ai-estimate.js');
-  const headers = new Headers({Origin:origin, 'Content-Type':req.headers['content-type'] || ''});
-  if (req.headers['content-length']) headers.set('Content-Length', req.headers['content-length']);
-  const method = req.method;
-  const request = new Request(origin + req.url, { method, headers,
-    ...(!['GET','HEAD'].includes(method) ? {body:Readable.toWeb(req), duplex:'half'} : {}),
-  });
-  return (await onRequest({request, env:{ ADMIN_CONTACTS:createD1Wrapper(openEstimates()) }})).status;
-}
 
 let fixture;
 export async function previewAdmin(url) {

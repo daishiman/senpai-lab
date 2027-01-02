@@ -1,9 +1,7 @@
 import { isSample } from '../../site/src/lib/estimate-review.mjs';
-import { tasks, activeMonths, estimate, version } from '../../site/src/lib/ai-estimate.mjs';
-import { isJsonObject } from './contact-http.mjs';
+import { tasks } from '../../site/src/lib/ai-estimate.mjs';
 
 const legacyLifetime = 90 * 86400000;
-const indefinite = 'indefinite';
 // ローカルの月次レポートも旧版の表示期限を守る。
 export function visibleEstimates(db) {
   return db.prepare(`SELECT created, conditions, result FROM estimates
@@ -11,8 +9,6 @@ export function visibleEstimates(db) {
 }
 
 export const pageSize = 20;
-// 集計が短時間の連続投稿で埋まるのを抑える。個人の識別子は収集しない。
-const maxPerMinute = 60;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const columns = 'id, created, version, conditions, result, retention';
 
@@ -20,23 +16,6 @@ export const estimateKinds = ['試算', '実測入力', '参考例'];
 export function estimateKind(data) {
   if (isSample(data)) return '参考例';
   return data.flow?.method === 'measured' ? '実測入力' : '試算';
-}
-
-function calculate(body) {
-  if (!isJsonObject(body) || body.save !== true) return null;
-  // 以前の画面は保存期間を送らない。期限なしは新画面が明示した場合のみ。
-  const explicit = Object.hasOwn(body, 'retention');
-  if (explicit && body.retention !== indefinite) return null;
-  if (Object.keys(body).length !== (explicit ? 5 : 4) ||
-      body.version !== version || typeof body.id !== 'string' || !uuid.test(body.id)) return null;
-  const input = body.input;
-  const options = input?.options;
-  // 現行画面は工程間の回数が共通で、準備期間を除いた4か月を比較する。
-  if (!input?.flow?.basis || typeof input.flow.concern !== 'string' ||
-      !Number.isInteger(input.days) || options?.months !== activeMonths ||
-      options.percent !== 100 || options.tools !== 0) return null;
-  // 工程、補足欄、金額、時間の上限と各階層の許可キーは画面と共通。
-  return estimate(input);
 }
 
 async function batch(db, now, statements) {
@@ -48,30 +27,6 @@ async function batch(db, now, statements) {
     throw new Error('試算のデータベース処理に失敗しました。');
   }
   return replies.slice(1);
-}
-
-export async function saveEstimate(db, body) {
-  const result = calculate(body);
-  if (!result) return 400;
-  if (!db?.prepare || !db.batch) return 503;
-  const now = Date.now();
-  const retention = Object.hasOwn(body, 'retention') ? indefinite : '90d';
-  const conditions = JSON.stringify(body.input);
-  // 同一バッチ内で確定した内容を照合する。再送で保存日時を延長しない。
-  const [, check] = await batch(db, now, [
-    db.prepare(`INSERT INTO estimates (${columns}, kind) SELECT ?, ?, ?, ?, ?, ?, ?
-                WHERE (SELECT COUNT(*) FROM estimates WHERE created > ?) < ?
-                ON CONFLICT(id) DO NOTHING`)
-      .bind(body.id, now, version, conditions, JSON.stringify(result), retention, estimateKind(body.input), now - 60000, maxPerMinute),
-    db.prepare('SELECT version, conditions, retention FROM estimates WHERE id = ?').bind(body.id),
-  ]);
-  // 上限に達しても既存の再送は照合できる。
-  if (check.results.length === 0) return 429;
-  const stored = check.results[0];
-  if (!Number.isInteger(stored?.version) || typeof stored.conditions !== 'string') {
-    throw new Error('試算の保存を確認できません。');
-  }
-  return stored.version === version && stored.retention === retention && stored.conditions === conditions ? 204 : 409;
 }
 
 // 作業コードだけを使い、自由記入をURLや集計キーに含めない。未回答は旧版も含めて別に数える。

@@ -74,7 +74,7 @@
 .estimator .box:has(input:disabled) { background:var(--surface-alt) }
 .estimator .toggle { display:flex; align-items:center; gap:.65rem; min-height:44px; font-size:.95rem }
 .estimator input[type=checkbox] { width:1.2rem;height:1.2rem; margin:0; flex:none; accent-color:var(--accent) }
-.estimator :is(.hint,.caption,.subtle,#status) { color:var(--muted); font-size:.91rem; line-height:1.65; font-weight:400 }
+.estimator :is(.hint,.caption,.subtle) { color:var(--muted); font-size:.91rem; line-height:1.65; font-weight:400 }
 .estimator .text-link { font-size:.98rem; line-height:1.5; padding:.3rem 0; justify-self:start; text-decoration:underline; text-align:start }
 .estimator button { font:inherit; border:0; background:none; color:var(--accent); min-height:44px; font-weight:600; }
 .estimator .action { background:var(--deep); color:var(--accent-text); font-weight:600; line-height:1.65; min-height:52px }
@@ -82,11 +82,6 @@
 .estimator details > summary { min-height:44px; padding:.55rem 0;color:var(--accent) }
 .estimator :is(.commit,details) {padding-block:1rem }
 .estimator details[open] > fieldset { padding:1.25rem 0 0; border:0 }
-.estimator #estimate-save { padding-block: .75rem; border-block:1px solid var(--border) }
-.estimator #save-next:empty { display:none }
-.estimator #save-next { color:var(--accent); font-weight:600 }
-.estimator #status { margin:0 0 .65rem }
-.estimator #status .text-link { display:block; min-height:44px; line-height:2.25 }
 .estimator #calculate { margin-top:1.2rem; width:100% }
 .estimator #issue {color:#963741; font-weight:600}
 .estimator #issue:empty { display:none }
@@ -160,7 +155,7 @@
   .estimator .job .pair:has(select) :is(select,.box){width:100%;margin-top:.3rem}
 }
 @media print{
-  body:has(#estimator) :is(.handoff,.page-outline,.site-header,.site-footer,.social-dock,.breadcrumbs,.buttons,.action,#status,.math-notes,form,#hint,.estimate-intro p){display:none!important}
+  body:has(#estimator) :is(.handoff,.page-outline,.site-header,.site-footer,.social-dock,.breadcrumbs,.buttons,.action,.math-notes,form,#hint,.estimate-intro p){display:none!important}
   .estimate-grid{display:block}
   .estimator .answer-space{position:static;max-height:none;overflow:visible}
   .estimator #result{max-height:none;overflow:visible;padding:0}
@@ -192,8 +187,6 @@
 .estimator #example-note {font-size:1rem;color:var(--accent);font-weight:600}
 .estimator .input-review {margin:.75rem 0;padding:.5rem .9rem}
 .estimator .input-review summary {font-weight:650}
-.estimator #status a {display:block;margin-block:.55rem}
-.estimator #status:has(a) {border:1px solid var(--border);padding:.7rem .9rem;border-radius:var(--radius-control);background:var(--surface)}
 .estimator .job .task-title {overflow-wrap:anywhere}
 .estimator #extended label {display:block;margin-block:.5rem}
 
