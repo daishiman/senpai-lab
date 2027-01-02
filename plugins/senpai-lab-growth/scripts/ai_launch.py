@@ -161,11 +161,18 @@ def gate(agent, *, codex=None, environ=None):
     return record
 
 
+def linked_dirs(root):
+    """非公開の記録と資料がリンクのとき、その実体の場所。作業ツリーの外にあるので、ツリーを禁じるだけでは守れない。"""
+    root = Path(root)
+    found = [(root / name).resolve() for name in ('knowledge/local', 'docs')]
+    return [path for path in found if not path.is_relative_to(root.resolve())]
+
+
 def read_denies(root, others=()):
-    """読ませない場所。利用者の秘密、作業ツリー（実データを含む）、他担当のコピー。"""
+    """読ませない場所。利用者の秘密、作業ツリー（実データを含む）とリンク先の実体、他担当のコピー。"""
     root = Path(root)
     return [*DENY_READ, f'Read(/{root}/knowledge/local/**)', f'Read(/{root}/**)',
-            *(f'Read(/{Path(path)}/**)' for path in others)]
+            *(f'Read(/{Path(path)}/**)' for path in (*linked_dirs(root), *others))]
 
 
 def edit_denies(paths):

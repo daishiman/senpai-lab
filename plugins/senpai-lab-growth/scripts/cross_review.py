@@ -436,7 +436,7 @@ def command(root, agent, phase, folder, ws, tmp=None):
         denied = ['WebFetch', 'WebSearch', 'Bash', *deny_read(root, others)]
         if write:
             # 書き込みの拒否は許可より強い。本物の作業ツリー・他の担当・基準版と統合の作業場所には書かせない。
-            denied += launcher.edit_denies([root, *others, space(run) / 'base', space(run) / 'merged',
+            denied += launcher.edit_denies([root, *launcher.linked_dirs(root), *others, space(run) / 'base', space(run) / 'merged',
                                             space(run) / 'current', space(run) / 'snapshot'])
         return ['claude', '-p', '--output-format', 'json', '--json-schema', schema.read_text(encoding='utf-8'),
                 '--permission-mode', 'acceptEdits' if write else 'default', '--no-session-persistence',
@@ -1146,8 +1146,14 @@ def gate(run):
 
 def evaluation_target(root, run):
     """評価の対象。実行の記録はこのリポジトリの中にあるはずで、外なら分かる文で止める。"""
+    run, root = Path(run), Path(root).resolve()
+    records = runs_dir(root)
     try:
-        run_dir = Path(run).resolve().relative_to(Path(root).resolve()).as_posix()
+        # knowledge/local は共有の置き場へのリンクのことがある。その実体の中だけは、リポジトリの中の名前に読み替える。
+        real = run.resolve()
+        if real.is_relative_to(records.resolve()):
+            real = records / real.relative_to(records.resolve())
+        run_dir = real.relative_to(root).as_posix()
     except ValueError:
         raise SystemExit(f'実行の記録がリポジトリの外にあります（{run}）。'
                          '--run にはこのリポジトリの knowledge/local/cross-review/<実行ID> を指定してください') from None
