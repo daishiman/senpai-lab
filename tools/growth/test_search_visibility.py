@@ -47,7 +47,10 @@ class SearchVisibilityTest(unittest.TestCase):
 
         for missing, www, pages, expected in [
             (404, redirect(301, ORIGIN + '/'), page('follow', 'NoIndex, nofollow'), ['ok']*3),
-            (410, redirect(308, ORIGIN), redirect(302, ORIGIN), ['ok']*3),
+            (410, redirect(308, ORIGIN), redirect(302, ORIGIN), ['ok', 'ok', 'fail']),
+            (404, redirect(301, ORIGIN + '/services/'), redirect(301, ORIGIN + '/?from=pages'), ['ok', 'fail', 'fail']),
+            (404, redirect(301, ORIGIN), page('bingbot: noindex'), ['ok', 'ok', 'fail']),
+            (404, redirect(301, ORIGIN), page('Googlebot: nofollow, noindex'), ['ok']*3),
             (200, page(), page('nosnippet'), ['fail']*3),
             (200, redirect(301, ORIGIN + '.invalid/'), page(), ['fail']*3),
             (404, redirect(302, ORIGIN), redirect(308, ORIGIN), ['ok', 'fail', 'ok']),
