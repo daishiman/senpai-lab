@@ -12,7 +12,11 @@
   {
     "path": "/security-policy/",
     "title": "情報セキュリティ基本方針",
-    "description": "業務資料やデータの適切な管理と、情報セキュリティ上のリスク低減に向けた方針です。"
+    "description": "業務資料やデータの適切な管理と、情報セキュリティ上のリスク低減に向けた方針です。",
+    "titleParts": [
+      "情報セキュリティ",
+      "基本方針"
+    ]
   },
   {
     "path": "/customer-harassment-policy/",

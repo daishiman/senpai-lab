@@ -436,7 +436,7 @@ test('グラフ部品は欠測を線の途切れにし、表で同じ値を確�
   assert.match(meter(Number.NaN, 0, 'x'), /width:0.0%/);
   assert.match(meter(12, 10, 'x'), /width:100.0%/);
   assert.match(delta(5, 5, true), /＝/);
-  assert.match(delta(3, 0, true), /▲<\/span>\+3<small>/);
+  assert.match(delta(3, 0, true), /▲<\/span>\+3<span class="visually-hidden">、増えている<\/span><\/span><small>/);
   assert.match(delta(2, 4, true), /▼<\/span>-2（-50%）/);
   assert.match(sparkline([null, 4, null], 's'), /<circle/);
   assert.equal(average([null, null]), null);
@@ -452,9 +452,16 @@ test('管理のグラフと状態色を共通テーマから参照し、アイ�
   };
   const contrast = (a, b) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
   assert.equal(colors.data, theme.accent);
-  assert.equal(colors.wash, theme.surfaceAlt);
-  assert.equal(colors.context, theme.chartContext);
+  assert.equal(colors.lag, theme.surfaceAlt);
+  assert.equal(colors.surface, theme.surface);
+  assert.equal(colors.grid, theme.border);
+  assert.equal(colors.muted, theme.muted);
   assert.equal(colors.axis, theme.chartContext);
+  const series = lineChart({ title: '日別', days: ['2026-12-01', '2026-12-02'], values: [1, 2], pendingFrom: '2026-12-01' });
+  assert.ok(series.includes(`stroke="${colors.axis}"`));
+  assert.ok(series.includes(`fill="${colors.lag}"`));
+  const bars = rankedBars([{ label: '試算', value: 6, previous: 5 }]);
+  assert.ok(bars.includes(`background:${colors.past}`), '前の期間の目印にグラフの過去色を使う');
   for (const [kind, expected] of Object.entries({ good: theme.accent, warning: theme.warning, serious: theme.serious, critical: theme.danger, neutral: theme.muted })) {
     assert.equal(statuses[kind].color, expected);
     assert.ok(contrast(expected, theme.accentText) >= 4.5, `${kind} のアイコン`);
@@ -462,10 +469,10 @@ test('管理のグラフと状態色を共通テーマから参照し、アイ�
     assert.ok(badge(kind, '状態').includes(`--status:${expected}`));
     assert.ok(badge(kind, '状態').includes(`${statuses[kind].icon}</span>状態`));
   }
-  assert.ok(contrast(colors.context, theme.surfaceAlt) >= 3);
+  assert.ok(contrast(colors.axis, colors.lag) >= 3);
   assert.ok(contrast(colors.data, theme.surfaceAlt) >= 3);
   assert.ok(contrast(theme.text, theme.surfaceAlt) >= 4.5);
-  assert.ok(contrast(theme.muted, theme.surfaceAlt) >= 4.5);
+  assert.ok(contrast(colors.muted, colors.lag) >= 4.5);
 });
 
 test('ページ別の閲覧一覧は名称・値・欠測を区別し、関連記録をまとめる', () => {
@@ -579,7 +586,7 @@ test('狭い画面：表は横スクロールの容器に入り、キーボー�
   assert.ok(narrow.length < css.length);
   assert.match(narrow, /\.table-wrap table\{min-width:0\}/);
   assert.match(narrow, /\.table-wrap :is\(th,td\):not\(\.num\)\{min-width:7\.5em\}/);
-  assert.match(narrow, /\.chart \.axis,\.chart \.ref\{font-size:12px\}/);
+  assert.match(narrow, /\.chart \.axis\{font-size:12px\}/);
   // SVG は容器の幅に合わせて縮む
   assert.match(css, /\.chart svg\{display:block;width:100%;height:auto/);
   // 欄の名前（ページ名）を caption に付け、同じ見出しの表を区別できる

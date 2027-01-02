@@ -1,23 +1,13 @@
 ---
 interface Props {
   count: number
+  from?: number
+  step?: number
+  unit?: string
 }
 
-const { count } = Astro.props
-const formatted = count.toLocaleString('ja-JP')
+// 正しい値はHTMLの文字、途中の値は空の欄の属性に入る。見た目は motion-primitives.css、数え方は lib/count-number.ts。
+const { count, from = 0, step = 1, unit = '' } = Astro.props
 ---
 
-<span class="visible-count" data-count-up={count} style={`min-width: ${formatted.length}ch`}><span data-count-value>{formatted}</span><span data-count-animation aria-hidden="true"></span></span>
-
-<style>
-  .visible-count {
-    display: inline-block;
-    position: relative;
-    color: var(--accent);
-    font-weight: 750;
-    font-variant-numeric: tabular-nums;
-    text-align: end;
-  }
-  [data-counting] [data-count-value] { color: transparent; }
-  [data-count-animation] { position: absolute; inset: 0; pointer-events: none; }
-</style>
+<span data-count-to={count} data-count-from={from} data-count-step={step} data-count-unit={unit}><span data-count-value>{count.toLocaleString('ja-JP')}{unit}</span><span data-count-display aria-hidden="true"></span></span>

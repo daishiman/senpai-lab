@@ -1,12 +1,13 @@
 ---
 import SiteLink from '../../components/SiteLink.astro'
+import ConsultationActions from '../../components/ConsultationActions.astro'
 import ProfileName from "../../components/ProfileName.astro"
 import ProfileInterview from '../../components/ProfileInterview.astro'
 import ChallengeInvitation from '../../components/ChallengeInvitation.astro'
 import PageFaq from '../../components/PageFaq.astro'
 import { getFaqGroup } from '../../data/faq'
-import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import EvidenceDisclosure from '../../components/EvidenceDisclosure.astro'
+import MoreFold from '../../components/MoreFold.astro'
 import PageIntro from '../../components/PageIntro.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
@@ -57,16 +58,16 @@ const entity = {
     <PageIntro slot="intro" title={label} {description} compact />
     <div class="content-column">
       <section id="person" class="profile" aria-labelledby="person-name">
+        <div class="group-head">
+          <p class="eyebrow">{site.brand} 代表</p>
+          <h2 id="person-name"><ProfileName /></h2>
+        </div>
         <div class="identity-row">
           <ProfilePhoto sizes="(max-width: 640px) 25vw, 144px" eager />
-          <div class="identity">
-            <p class="eyebrow">{site.brand} 代表</p>
-            <h2 id="person-name"><ProfileName /></h2>
+          <div class="profile-affiliations">
+            <h3>加盟団体</h3>
+            <ProfileAffiliations />
           </div>
-        </div>
-        <div class="profile-affiliations">
-          <h3>加盟団体</h3>
-          <ProfileAffiliations />
         </div>
         <div class="message">
           <h3>仕事の悩みを、気軽に話せる相手でありたい</h3>
@@ -94,34 +95,37 @@ const entity = {
             <h3><SiteLink class="text-link" href={servicePath(workflows.slug)}>{workflows.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
             <ServicePriceBrief service={workflows} />
             <p><PhraseText text="独自のアプリや業務自動化の仕組みが必要な場合は、設計・開発まで担当します。運送会社で配車表を撮影画像からデータ化するツールを開発しました。自身の業務では議事録作成から共有までの自動化や、SNS原稿づくりの仕組みを構築・改善しています。" /></p>
-            <SiteLink class="text-link" href={workPath('dispatch-sheet-digitization')}>運送会社の配車表データ化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-            <SiteLink class="text-link" href={workPath('minutes-workflow-practice')}>議事録作成・共有の自動化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-            <SiteLink class="text-link" href="/works/practice/#own-tools">自社で開発・活用している仕組み一覧 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           </li>
           <li>
             <h3><SiteLink class="text-link" href={servicePath(adoption.slug)}>{adoption.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
             <ServicePriceBrief service={adoption} />
             <p><PhraseText text="既存のAIやアプリの標準機能を試し、業務手順の見直しだけで改善できるかも確かめます。企業での議事録作成支援では、AI未経験の担当者も使える作成手順を整えました。" /></p>
-            <SiteLink class="text-link" href={workPath('minutes-adoption')}>企業での議事録作成支援 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-            <SiteLink class="text-link" href={aboutPages.approach.url}>仕事の流れから課題を見つける支援方針 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           </li>
           <li>
             <h3><SiteLink class="text-link" href={servicePath(training.slug)}>{training.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
             <ServicePriceBrief service={training} />
             <p><PhraseText text="上場企業でのプロンプト研修などを経験し、参加者によってAIの理解度や知りたいことが異なると学びました。法人研修では、社員が2時間、自分の担当業務に取り組みます。作業中に質問を受け、必要に応じてその場で操作を実演します。" /></p>
-            <SiteLink class="text-link" href={workPath('individual-training')}>仕事の疑問を一人ずつ聞く研修 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           </li>
         </ul>
+        <MoreFold label="支援の実例も見る" join="apart">
+          <ul class="case-links">
+            <li><SiteLink class="text-link" href={workPath('dispatch-sheet-digitization')}>運送会社の配車表データ化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></li>
+            <li><SiteLink class="text-link" href={workPath('minutes-workflow-practice')}>議事録作成・共有の自動化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></li>
+            <li><SiteLink class="text-link" href="/works/practice/#own-tools">自社で開発・活用している仕組み一覧 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></li>
+            <li><SiteLink class="text-link" href={workPath('minutes-adoption')}>企業での議事録作成支援 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></li>
+            <li><SiteLink class="text-link" href={workPath('individual-training')}>仕事の疑問を一人ずつ聞く研修 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></li>
+            <li><SiteLink class="text-link" href={aboutPages.approach.url}>仕事の流れから課題を見つける支援方針 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></li>
+          </ul>
+        </MoreFold>
       </section>
 
       <section aria-labelledby="principles-title">
         <h2 id="principles-title">支援で大切にすること</h2>
         <p><PhraseText text="大切にしているのは、日々の業務で抱えている問題や課題を解決できる仕組みをつくることです。" /></p>
         <p><PhraseText text="現場の仕事を聞き、何を改善したいのかを明確にします。AIやアプリ、Excel、既存の業務手順などを組み合わせ、実際に課題が解決できる方法を選びます。使った結果を確かめ、担当者が継続できるよう改善します。" /></p>
-        <p><PhraseText text="私が直接お会いする時間を大切にしているのは、何気ない会話の中で、仕事の悩みを聞けることがあるからです。お店を訪ねて普段の作業を見せていただくと、打ち合わせに参加していない従業員の方とも話が広がります。" /></p>
-        <EvidenceLinks references={['youtube-direct-meeting']} />
-        <EvidenceDisclosure label="業務の課題解決を大切にする理由" references={['youtube-method', 'youtube-hearing']} />
         <SiteLink class="text-link" href={aboutPages.approach.url}>支援方針を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <EvidenceDisclosure label="直接お会いする時間を大切にする理由" description="私が直接お会いする時間を大切にしているのは、何気ない会話の中で、仕事の悩みを聞けることがあるからです。お店を訪ねて普段の作業を見せていただくと、打ち合わせに参加していない従業員の方とも話が広がります。" references={['youtube-direct-meeting']} />
+        <EvidenceDisclosure label="業務の課題解決を大切にする理由" references={['youtube-method', 'youtube-hearing']} />
       </section>
 
       <section aria-labelledby="challenge-title">
@@ -149,25 +153,21 @@ const entity = {
       </section>
 
       <PageFaq />
-      <section aria-labelledby="consultation">
+      <section class="group-card-action" aria-labelledby="consultation">
         <h2 id="consultation">ご相談</h2>
         <p><PhraseText text="見直したい業務やAIの使い方について、仕事の状況からお聞かせください。" /></p>
-        <div class="consultation-links">
-          <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <ConsultationActions>
           <SiteLink class="text-link" href={aboutPages.overview.url}>事業概要を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-        </div>
+        </ConsultationActions>
       </section>
     </div>
   </OutlineLayout>
 </Base>
 
 <style>
-  .identity-row { display: grid; grid-template-columns: clamp(6rem, 24vw, 9rem) minmax(0, 1fr); gap: clamp(1rem, 3vw, 1.7rem); align-items: center; }
-  .profile-affiliations { margin-top: 1.1rem; }
+  .identity-row { display: grid; grid-template-columns: clamp(min(6rem, 35vw), 24vw, 9rem) minmax(0, 1fr); gap: min(clamp(1rem, 3vw, 1.7rem), 6vw); align-items: center; }
   .profile-affiliations h3 { margin: 0 0 .1rem; font-size: var(--type-h4); }
   .message { margin-top: 1.1rem; }
-  .identity .eyebrow { margin-bottom: .6rem; line-height: 1.5; }
-  .identity h2 { margin-bottom: 0; }
   .career { margin: 0; }
   .career > div { padding-block: .65rem; border-bottom: 1px solid var(--border); }
   .career dt { font-weight: 700; }
@@ -175,10 +175,10 @@ const entity = {
   .areas { list-style: none; margin: 0; padding: 0; }
   .areas li { margin: 0; padding-block: .4rem .7rem; }
   .areas li + li { border-top: 1px solid var(--border); }
-  .areas li > :global(.text-link) { display: flex; width: fit-content; }
+  .case-links { list-style: none; margin: 0; padding: 0; }
+  .case-links li { margin: 0; }
+  .case-links li + li { border-top: var(--row-rule); }
+  .case-links :global(.text-link) { display: flex; justify-content: space-between; gap: .8rem; padding-block: .55rem; }
   .areas p { margin: 0; }
-  .consultation-links { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1.1rem; }
-  @media (max-width: 640px) {
-    .identity h2 { font-size: var(--type-h2); }
-  }
+  .areas li > p { margin-block-start: .5rem; }
 </style>

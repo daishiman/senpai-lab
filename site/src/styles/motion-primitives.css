@@ -1,45 +1,76 @@
+/* 動きの時間は役割で5つ、緩急は2つだけ。部品には秒数や曲線を直接書かない。
+   quick＝押す・触れる、open＝開く・閉じる・切り替える、enter＝位置に収まる、emphasis＝強調の一文、lag＝続けて並ぶものの間隔。
+   ease＝その場で変わるもの、settle＝入ってきて止まるもの。色・枠・影は動かさず、すぐに切り替える。 */
 :root {
   --motion-quick: 160ms;
-  --motion-entry: 240ms;
-  --motion-entry-lag: 60ms;
-  --motion-reveal: 260ms;
-  --motion-panel: 220ms;
-  --motion-photo: 260ms;
-  --motion-line: 300ms;
-  --motion-count: 520ms;
-  --motion-band: 300ms;
-  --motion-flow: 240ms;
-  --motion-ease: cubic-bezier(.2, .72, .28, 1);
+  --motion-open: 240ms;
+  --motion-enter: 320ms;
+  --motion-emphasis: 600ms;
+  --motion-lag: 60ms;
+  --motion-ease: cubic-bezier(.4, 0, .6, 1);
+  --motion-settle: cubic-bezier(.2, .8, .3, 1);
 }
 
-.motion-arrow { transition: transform var(--motion-quick) var(--motion-ease); }
-:is(.action, .motion-action) { transition: background-color var(--motion-quick) ease, transform var(--motion-quick) var(--motion-ease); }
+/* リンクの末尾の矢印。SiteLink.astroが自動でこの名前を付ける。 */
+.motion-arrow { display: inline-block; transition: transform var(--motion-quick) var(--motion-ease); }
+.action { transition: transform var(--motion-quick) var(--motion-ease); }
 
-a:focus-visible .motion-arrow { transform: translateX(3px); }
+:is(a, button):focus-visible .motion-arrow { transform: translateX(3px); }
 @media (hover: hover) and (pointer: fine) {
-  a:hover .motion-arrow { transform: translateX(3px); }
-  :is(.action, .motion-action):hover { transform: translateY(-1px); }
+  :is(a, button):hover .motion-arrow { transform: translateX(3px); }
 }
-:is(.action, .motion-action):active { transform: translateY(1px); }
+/* 押している間だけ、わずかに沈む。触れただけでは位置を変えない。 */
+.action:active { transform: scale(.98); }
 
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-text-entry-settled]) [data-text-motion="arrive"] {
-    animation: title-arrive var(--motion-entry) var(--motion-ease);
+    animation: title-arrive var(--motion-open) var(--motion-settle);
   }
   :root:not([data-text-entry-settled]) [data-text-motion="stagger"] > .motion-phrase {
-    animation: phrase-arrive var(--motion-entry) var(--motion-ease) backwards;
+    animation: phrase-arrive var(--motion-open) var(--motion-settle) backwards;
   }
   :root:not([data-text-entry-settled]) [data-text-motion="stagger"] > .motion-phrase + .motion-phrase {
-    animation-delay: var(--motion-entry-lag);
+    animation-delay: var(--motion-lag);
   }
-  [data-motion-band][data-revealed] { animation: reveal-band var(--motion-band) var(--motion-ease); }
-  [data-revealed] [data-motion-line]::before { animation: draw-line var(--motion-line) var(--motion-ease); }
+  [data-revealed] [data-motion-line]::before { animation: draw-line var(--motion-enter) var(--motion-settle); }
   /* 既存の手順のつながりを強調する。本文・番号・矢印は常時表示する。 */
   [data-motion-flow-step][data-revealed]::before {
     transform-origin: top center;
-    animation: flow-connector var(--motion-flow) var(--motion-ease);
+    animation: flow-connector var(--motion-open) var(--motion-settle);
   }
-  details[open][data-motion-disclose] > :not(summary) { animation: disclose-content var(--motion-reveal) var(--motion-ease); }
+  details[open][data-motion-disclose] > :not(summary) { animation: disclose-content var(--motion-open) var(--motion-settle); }
+  /* 強調する数字と一文。種類と理由はdata/emphasis-motion.ts、数え方はlib/count-number.ts。 */
+  [data-landed] { animation: number-land var(--motion-enter) var(--motion-settle); }
+  [data-key-wait] { translate: var(--phrase-start); }
+  :root:not([data-text-entry-settled]) [data-key-phrase="entry"]:not([data-key-wait], [data-revealed]) {
+    animation: key-phrase var(--motion-emphasis) var(--motion-settle) var(--motion-open) backwards;
+  }
+  [data-key-phrase][data-revealed] { animation: key-phrase var(--motion-emphasis) var(--motion-settle); }
+}
+
+/* 正しい値は常に文字として残し、動いている間だけ上に途中の値を重ねる。 */
+[data-count-to] { display: inline-block; position: relative; font-variant-numeric: tabular-nums; white-space: nowrap; transform-origin: left bottom; }
+[data-count-display] { position: absolute; inset: 0 auto auto 0; pointer-events: none; transform-origin: left 80%; }
+[data-count-display]::after { content: attr(data-shown); }
+[data-counting] > [data-count-value] { opacity: 0; }
+
+[data-key-phrase] { --phrase-start: -.75rem; display: block; }
+
+@media print {
+  [data-count-display] { display: none; }
+  [data-counting] > [data-count-value] { opacity: 1; }
+  [data-key-wait] { translate: none; }
+}
+
+@keyframes number-land {
+  from { scale: 1.05; }
+  to { scale: 1; }
+}
+
+/* 左から緩やかに入り、行き過ぎずに止まる。 */
+@keyframes key-phrase {
+  from { translate: var(--phrase-start); }
+  to { translate: 0; }
 }
 
 @keyframes title-arrive {
@@ -52,11 +83,6 @@ a:focus-visible .motion-arrow { transform: translateX(3px); }
   to { transform: none; }
 }
 
-@keyframes reveal-band {
-  from { background-color: color-mix(in srgb, var(--band-color) 72%, var(--band-enter-color)); }
-  to { background-color: var(--band-color); }
-}
-
 @keyframes draw-line {
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
@@ -67,23 +93,19 @@ a:focus-visible .motion-arrow { transform: translateX(3px); }
   to { scale: 1 1; }
 }
 
+/* 開いた中身は、押した行の側（上）から下りてくる。 */
 @keyframes disclose-content {
-  from { transform: translateY(4px); }
+  from { transform: translateY(-4px); }
   to { transform: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-quick: 0ms;
-    --motion-entry: 0ms;
-    --motion-entry-lag: 0ms;
-    --motion-reveal: 0ms;
-    --motion-panel: 0ms;
-    --motion-photo: 0ms;
-    --motion-line: 0ms;
-    --motion-count: 0ms;
-    --motion-band: 0ms;
-    --motion-flow: 0ms;
+    --motion-open: 0ms;
+    --motion-enter: 0ms;
+    --motion-emphasis: 0ms;
+    --motion-lag: 0ms;
   }
-  :is(.action, .motion-action):is(:hover, :active), a:is(:hover, :focus-visible) .motion-arrow { transform: none; }
+  .action:active, :is(a, button):is(:hover, :focus-visible) .motion-arrow { transform: none; }
 }

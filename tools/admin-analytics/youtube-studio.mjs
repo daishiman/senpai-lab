@@ -504,14 +504,14 @@ export const studioScript = String.raw`(function youtubeStudio() {
   init().catch(()=>msg('企画を読み込めません。ファイル形式と保存設定をご確認ください。'));
 })();`;
 
-export const studioCss = String.raw`#studioYt{color:#142f3c;font:15px/1.68 system-ui,"Hiragino Sans","Yu Gothic",sans-serif;min-width:0;overflow-wrap:anywhere;--yt:#01675d;--mut:#506875;--edge:#d9e2e2}
+export const studioCss = String.raw`#studioYt{color:var(--ink,#192d36);font:15px/1.68 system-ui,"Hiragino Sans","Yu Gothic",sans-serif;min-width:0;overflow-wrap:anywhere;--yt:var(--accent,#1d6055);--yt-dark:var(--accent-hover,#12443b);--mut:var(--muted,#4c5f5b);--edge:var(--border,#d5e3de);--soft:var(--alt,#edf7f3)}
 #studioYt *{box-sizing:border-box;letter-spacing:normal}
 #studioYt [hidden]{display:none!important}
 #studioYt :where(p,h2,h3,h4){margin:0 0 .55rem;line-height:1.55}#studioYt h2{font-size:22px}#studioYt p{font-size:15px}#studioYt h3{font-size:17px}
-#studioYt :is(input,select,button){font:inherit;color:inherit;min-height:39px;border-radius:7px;border:1px solid #bccdcc;background:white;min-width:0;text-align:left;padding:7px 11px;cursor:pointer}
-#studioYt :is(button:hover,.chosen){background:#e1f4ed;border-color:var(--yt);color:#055245}
+#studioYt :is(input,select,button){font:inherit;color:inherit;min-height:39px;border-radius:8px;border:1px solid var(--edge);background:white;min-width:0;text-align:left;padding:7px 11px;cursor:pointer}
+#studioYt :is(button:hover,.chosen){background:var(--soft);border-color:var(--yt);color:var(--yt-dark)}
 #studioYt .call{background:var(--yt);color:white;border-color:var(--yt);font-weight:700}
-#studioYt .call:hover{background:#004b46;color:white}
+#studioYt .call:hover{background:var(--yt-dark);color:white}
 #studioYt [disabled]{opacity:.55}
 #studioYt :focus-visible{outline:3px solid #d18b2f;outline-offset:3px}
 #studioYt a{color:var(--yt)}
@@ -523,7 +523,7 @@ export const studioCss = String.raw`#studioYt{color:#142f3c;font:15px/1.68 syste
 #studioYt .moreFilters{grid-column:1/-1;border:0;padding:0;margin:3px 0}
 #studioYt .moreFilters summary{color:var(--yt);width:fit-content;font-size:14px;cursor:pointer}
 #studioYt .moreFilters .pan{margin-top:10px;padding:0}
-#studioYt .workflow{background:#f2f8f6;border:1px solid #c9e2db;border-radius:10px;padding:15px;margin:14px 0}
+#studioYt .workflow{background:var(--soft);border:1px solid var(--edge);border-radius:10px;padding:15px;margin:14px 0}
 #studioYt .workflow h3{font-size:14px;color:var(--yt);margin:0 0 5px}
 #studioYt .workflow h3:not(:first-child){margin-top:14px}
 #studioYt .workflow p{font-size:16px;font-weight:650;margin:0}
@@ -533,7 +533,7 @@ export const studioCss = String.raw`#studioYt{color:#142f3c;font:15px/1.68 syste
 #studioYt .yt-guide li{display:grid;grid-template-columns:9em minmax(0,1fr);align-items:baseline;gap:2px 12px;padding:9px 12px}
 #studioYt .yt-guide li+li{border-top:1px solid var(--edge)}
 #studioYt .yt-guide li strong{color:var(--yt);font-size:14px}
-#studioYt .yt-guide li:first-child{background:#e1f3ee;font-weight:650}
+#studioYt .yt-guide li:first-child{background:var(--soft);font-weight:650}
 #studioYt .yt-guide li:last-child{background:#fff6e5}
 #studioYt .yt-guide li:last-child strong{color:#805009}
 @media(max-width:1100px){#studioYt .yt-guide li{grid-template-columns:minmax(0,1fr)}}
@@ -545,34 +545,34 @@ export const studioCss = String.raw`#studioYt{color:#142f3c;font:15px/1.68 syste
 #studioYt .process li::marker{font-weight:700;color:var(--yt)}
 #studioYt .workflow details{padding:9px 12px;background:white;margin:12px 0 0;font-size:14px}
 #studioYt .workflow details ol{margin-top:8px}
-#studioYt .note,#studioYt small{color:var(--mut);font-size:13px}
+#studioYt .note,#studioYt small{color:var(--mut);font-size:.875rem}
 #studioYt #yt-sums{font-weight:600}
 #studioYt #yt-filters{margin-top:14px}
 #studioYt fieldset{margin:12px 0;padding:12px;border:1px solid var(--edge);border-radius:8px;min-width:0}#studioYt legend{font-weight:700}#studioYt .pan{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;padding-bottom:15px;margin:0}
-#studioYt .pan label,#studioYt .nums label{display:grid;gap:4px;color:var(--mut);font-size:13px;font-weight:600}
-#studioYt :is(input,select){width:100%;font-size:15px;color:#1c3742;font-weight:400}
+#studioYt .pan label,#studioYt .nums label{display:grid;gap:4px;color:var(--mut);font-size:.875rem;font-weight:600}
+#studioYt :is(input,select){width:100%;font-size:15px;color:var(--ink,#192d36);font-weight:400}
 #studioYt .moreFilters .pan{grid-template-columns:repeat(3,minmax(0,1fr))}
 #studioYt .split{display:grid;grid-template-columns:minmax(255px,39%) minmax(0,1fr);gap:15px;align-items:start;margin-top:12px}
 #studioYt .trace{overflow:auto;max-height:74vh;padding:0 6px 0 0}
 #studioYt .entry{display:block;margin:0 0 7px;width:100%;padding:12px;line-height:1.45}
 #studioYt .entry b{display:block;margin:5px 0 6px;line-height:1.52}
 #studioYt .itemHead{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px}
-#studioYt .flag{display:inline-block;font-size:13px;font-weight:700;line-height:1.6;padding:2px 8px;border-radius:5px;background:#e4f5ef;color:#075347}
+#studioYt .flag{display:inline-block;font-size:.875rem;font-weight:700;line-height:1.6;padding:2px 8px;border-radius:5px;background:var(--soft);color:var(--yt-dark)}
 #studioYt .entry.recorded{background:#f0f2f4;border-color:#c7cfd6;color:#384956}
 #studioYt .recorded .flag{background:#dce1e6;color:#263a48}
 #studioYt .entry.chosen{box-shadow:inset 4px 0 var(--yt);border-color:var(--yt)}
 #studioYt .entry:hover{border-color:var(--yt)}
 #studioYt .entry small{display:block}
-#studioYt .sheet,#studioYt .panbox{background:white;border:1px solid var(--edge);padding:18px;border-radius:12px;margin:0}
+#studioYt .sheet,#studioYt .panbox{background:white;border:1px solid var(--block-line,var(--edge));padding:18px;border-radius:16px;margin:0;box-shadow:var(--shadow-rest,none)}
 #studioYt .sheet{max-height:74vh;overflow:auto;scrollbar-gutter:stable}
 #studioYt .tick{display:flex;padding:11px 14px;align-items:center;gap:9px;background:#e6eaee;border:1px solid #b6c4ce;border-radius:9px;font-weight:700;cursor:pointer}
-#studioYt .tick:not(:has(:checked)){background:#fff;border-color:#bdcecd}
-#studioYt .tick input{height:21px;width:21px;accent-color:#006253;margin:0;min-height:0;cursor:pointer}
+#studioYt .tick:not(:has(:checked)){background:#fff;border-color:var(--edge)}
+#studioYt .tick input{height:21px;width:21px;accent-color:var(--yt);margin:0;min-height:0;cursor:pointer}
 #studioYt .sheet>div+div{margin-top:12px}
 #studioYt .tip{border-left:4px solid #ce8823;background:#fff6dd;padding:12px 16px;border-radius:4px;font-size:14px;margin:8px 0}
 #studioYt .who{margin-top:4px}
 #studioYt .nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-#studioYt .timebox{background:#f5f9f7;padding:12px;border-radius:8px;border:1px solid #c7ded7;margin-top:15px}
+#studioYt .timebox{background:var(--soft);padding:12px;border-radius:8px;border:1px solid var(--edge);margin-top:15px}
 #studioYt .green{color:var(--yt);font-weight:700}
 #studioYt .qr{padding:13px 0;border-top:1px solid var(--edge)}
 #studioYt .qr p{white-space:pre-wrap}
@@ -590,7 +590,7 @@ export const studioCss = String.raw`#studioYt{color:#142f3c;font:15px/1.68 syste
  #studioYt .pan{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
  #studioYt .moreFilters .pan{grid-template-columns:repeat(2,minmax(0,1fr))}
  #studioYt .top .row{display:grid;grid-template-columns:auto 1fr 1fr;width:100%}
- #studioYt .top button{text-align:center;padding:7px 5px;font-size:13px}
+ #studioYt .top button{text-align:center;padding:7px 5px;font-size:.875rem}
  #studioYt .yt-controls{flex-direction:column}
  #studioYt .yt-controls .row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
  #studioYt .yt-controls button{text-align:center;font-size:14px;padding:6px 4px}
@@ -612,7 +612,7 @@ export const studioCss = String.raw`#studioYt{color:#142f3c;font:15px/1.68 syste
 #studioYt .cue h4{font-size:18px;font-weight:750;line-height:1.5;margin:0 0 5px;color:var(--yt);text-wrap:pretty}
 #studioYt .cue .textarr{padding-left:1.32em;margin:0;font-size:17px;line-height:1.7}
 #studioYt .cue li::marker{color:var(--yt)}
-#studioYt .cue:nth-of-type(4),#studioYt .cue:nth-of-type(10){padding:14px;border-left:4px solid var(--yt);border-top:none;background:#edf6f3;color:#153d39}
+#studioYt .cue:nth-of-type(4),#studioYt .cue:nth-of-type(10){padding:14px;border-left:4px solid var(--yt);border-top:none;background:var(--soft);color:var(--yt-dark)}
 #studioYt .cue:nth-of-type(10) li{font-weight:700}
 #studioYt .cue li{padding:2px 0}
 #studioYt .staffNotes{margin-top:18px}

@@ -3,12 +3,10 @@ import SiteLink from '../../components/SiteLink.astro'
 import ChallengeInvitation from '../../components/ChallengeInvitation.astro'
 import ActivityRecord from '../../components/ActivityRecord.astro'
 import EvidenceLinks from '../../components/EvidenceLinks.astro'
-import FaqSection from '../../components/FaqSection.astro'
+import PageFaq from '../../components/PageFaq.astro'
 import PageIntro from '../../components/PageIntro.astro'
-import MotionHeading from '../../components/MotionHeading.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
-import { getFaqGroup } from '../../data/faq'
 import { currentChallenge, hyogoAiEntity, hyogoAiLabel, hyogoTalkPhoto, works } from '../../data/works'
 import { articlePath } from '../../data/articles'
 import Base from '../../layouts/Base.astro'
@@ -18,7 +16,6 @@ const searchTitle = `${hyogoAiLabel}｜明石のAI交流会・参加案内`
 const description = `仕事でAIを使っていて困ったことを地域で気軽に聞けるように、万壽本大嗣が仲間と立ち上げた${hyogoAiLabel}。兵庫県明石市でのAI交流会の開催記録、参加方法、今後の活動を紹介します。`
 const entity = { '@context': 'https://schema.org', ...hyogoAiEntity }
 const events = works.filter(work => work.group === 'hyogo-ai')
-const faq = getFaqGroup('/works/hyogo-ai/') ?? getFaqGroup('/works/')
 const outline = [
   { href: '#community', label: '交流会の概要・今後の開催' },
   ...events.map(work => ({ href: `#${work.id}`, label: work.title })),
@@ -37,8 +34,8 @@ const outline = [
     <div class="content-column">
 
       <section id="community" class="content-split challenge-content" aria-labelledby="join-hyogo">
+        <div class="group-head"><h2 id="join-hyogo">明石でAIを学び、相談できる仲間と出会う</h2></div>
         <div>
-          <MotionHeading as="h2" motion="reveal" id="join-hyogo">明石でAIを学び、相談できる仲間と出会う</MotionHeading>
           <p><PhraseText text={currentChallenge.introduction} /></p>
           <p><PhraseText text="仕事でAIを使う方、これから活用したい方、学生の方まで歓迎します。活用事例を聞き、参加者同士で質問や情報交換ができます。" /></p>
           <SiteLink class="action" href={currentChallenge.groupUrl}>今後の開催・参加案内（Peatix） <span aria-hidden="true">↗</span></SiteLink>
@@ -57,13 +54,16 @@ const outline = [
         <EvidenceLinks references={currentChallenge.references} />
       </section>
 
-      {faq && <FaqSection group={faq} title="よくある質問" />}
+      <PageFaq />
+      <section class="group-card-action" aria-labelledby="consultation">
+      <h2 id="consultation">参加のご案内・ご相談</h2>
       <p class="consultation-services">交流会で学んだAIを、会社での確認・共有と次の仕事へつなげたい方は、<SiteLink class="text-link" href="/services/ai-adoption/" data-interest-link="service_ai_adoption">AI導入・業務改善支援</SiteLink>や<SiteLink class="text-link" href="/services/workflows/" data-interest-link="service_workflows">AI業務自動化支援</SiteLink>の内容をご覧ください。</p>
       <div class="bottom-actions">
         <SiteLink class="action" href={currentChallenge.groupUrl}>今後の開催・参加案内（Peatix） <span aria-hidden="true">↗</span></SiteLink>
         <SiteLink class="text-link" href="/contact/">仕事のAI活用について無料相談 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href="/works/">活動の概要に戻る</SiteLink>
       </div>
+      </section>
     </div>
   </OutlineLayout>
 </Base>

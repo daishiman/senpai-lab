@@ -18,6 +18,7 @@ import { currentChallenge, hyogoAiEntity, workPath, works } from '../../data/wor
 import { faqHash } from '../../lib/faq-anchor'
 import { getFaqGroup } from '../../data/faq'
 import Base from '../../layouts/Base.astro'
+import { splitTitle } from '../../lib/phrase-text'
 import { canonicalUrl, pageOverrides, person, servicePath, site } from '../../lib/site-data'
 import { youtubeExternalLink, youtubeVideo } from '../../lib/youtube'
 
@@ -27,7 +28,7 @@ export function getStaticPaths() {
 
 type Props = InferGetStaticPropsType<typeof getStaticPaths>
 const { article } = Astro.props
-const [mainTitle, ...titleDetail] = article.title.split('｜')
+const { title: mainTitle, subtitle } = splitTitle(article.title)
 const indexedSections = article.sections.map((section, index) => ({ section, index }))
 // 部門別の具体例を早く見つけられる順にする。既存の目次ID・計測IDは元の番号を使う。
 const displaySections = article.slug === 'ai-business-efficiency-examples'
@@ -83,7 +84,7 @@ const originals = (article.showOriginals ? citations : []).map(source => {
   const video = youtubeVideo(source.url)
   return {
     channel: video ? 'youtube' as const : source.url.startsWith('https://note.com/') ? 'note' as const : undefined,
-    title: source.originalTitle ?? source.label.split('｜').slice(1).join('｜'),
+    title: source.originalTitle ?? splitTitle(source.label).subtitle,
     url: video ? videoStart(video.id) : sourceUrl(source.url),
     publishedAt: source.publishedAt,
   }
@@ -143,10 +144,10 @@ const entity = {
     <Fragment slot="intro">
     <p class="eyebrow reading-topic">{article.topic}</p>
     <header class="intro">
-      <h1><PhraseText text={mainTitle} />{titleDetail.length > 0 && <span class="reading-subtitle"><span class="visually-hidden">｜</span><PhraseText text={titleDetail.join('｜')} /></span>}</h1>
+      <h1><PhraseText text={mainTitle} />{subtitle && <span class="reading-subtitle"><span class="visually-hidden">｜</span><PhraseText text={subtitle} /></span>}</h1>
       <p class="reading-lede"><PhraseText text={article.description} /></p>
       {pageOverrides[articlePath(article.slug)]?.intro && <p><PhraseText text={pageOverrides[articlePath(article.slug)]!.intro!} /></p>}
-      {article.coreMessage && <p class="reading-core"><span>この記事で伝えたいこと</span><PhraseText text={article.coreMessage} /></p>}
+      {article.coreMessage && <p class="reading-core"><span>この記事で伝えたいこと</span><PhraseText text={article.coreMessage} emphasis="core" /></p>}
       {article.slug === 'ai-business-efficiency-examples' && <nav class="reading-quick" aria-label="先に確認したい業務効率化の例">
         <SiteLink href="#article-section-1" data-interest-link="article_toc">企業での支援事例 ↓</SiteLink>
         <SiteLink href="#article-section-3" data-interest-link="article_toc">部門別の自動化の具体例 ↓</SiteLink>
@@ -160,6 +161,7 @@ const entity = {
     </header>
     </Fragment>
     <div class="content-column reading-body">
+      <div class="group-card">
       {sectionEvidence.map(({ section, index, inline, remaining }) => (
         <section aria-labelledby={`article-section-${index + 1}`} data-interest-section={`article_part_${index + 1}`}>
           <h2 id={`article-section-${index + 1}`}><PhraseText text={section.title} /></h2>
@@ -189,8 +191,9 @@ const entity = {
         <h2 id="article-originals">この記事のもとになった動画・note</h2>
         {originalGroups.map(group => <PublishingEntries {...group} />)}
       </section>}
+      </div>
       {faq && <FaqSection group={faq} includeSource={url => includeLink(url, true)} title="よくある質問" />}
-      <section class="reading-consultation" aria-labelledby="article-consultation">
+      <section class="group-card-action" aria-labelledby="article-consultation">
         <h2 id="article-consultation">自分の場合を相談してみる</h2>
         {serviceLinks.length ? <>
           <p><PhraseText text={site.workflowPrinciple} /></p>
@@ -199,7 +202,7 @@ const entity = {
             {serviceLinks.map(link => <li><SiteLink class="text-link" href={link.href} data-interest-link={link.interest}><PhraseText text={link.label} /> <span aria-hidden="true">→</span></SiteLink></li>)}
           </ul>
         </> : <p>AIの使い方や、日々の仕事で気になることをお聞かせください。</p>}
-        <div class="reading-consultation-actions">
+        <div class="bottom-actions">
           <FormConsultationLink />
           <SiteLink class="text-link" href="/contact/" data-interest-link="article_contact" data-journey="consultation">初回無料相談のご案内 <span aria-hidden="true">→</span></SiteLink>
         </div>
@@ -221,9 +224,9 @@ const entity = {
       {(question || relatedWork || otherLinks.length > 0) && <section aria-labelledby="article-next">
         <h2 id="article-next">サービス・活動の関連情報</h2>
         <ul>
-          {relatedPath && question && <li><SiteLink href={`${relatedPath}${faqHash(question.id)}`}>{question.question}</SiteLink></li>}
-          {relatedWork && <li><SiteLink href={relatedWorkPath}>活動記録{relatedWork.photos?.length ? '・写真' : ''}を見る</SiteLink></li>}
-          {otherLinks.map(link => <li><SiteLink href={link.href}>{link.label}</SiteLink></li>)}
+          {relatedPath && question && <li><SiteLink class="text-link" href={`${relatedPath}${faqHash(question.id)}`}>{question.question}</SiteLink></li>}
+          {relatedWork && <li><SiteLink class="text-link" href={relatedWorkPath}>活動記録{relatedWork.photos?.length ? '・写真' : ''}を見る</SiteLink></li>}
+          {otherLinks.map(link => <li><SiteLink class="text-link" href={link.href}>{link.label}</SiteLink></li>)}
         </ul>
       </section>}
     </div>
@@ -233,16 +236,17 @@ const entity = {
 <style>
   :global(.reading.content-split.with-outline) { padding-top: clamp(.9rem, 2.5vw, 2rem); }
   .reading-topic { margin: 0 0 .65rem; }
-  .intro { min-width: 0; width: min(100%, calc(var(--reading-column) + var(--content-inset))); padding-top: 0; }
+  .intro { min-width: 0; width: min(100%, var(--reading-column)); padding-top: 0; }
   .intro h1 { font-size: clamp(1.85rem, 3.2vw, 2.65rem); line-height: 1.4; }
   .reading-subtitle { display: block; margin-top: .25rem; font-size: .76em; font-weight: 500; }
   .reading-lede { line-height: 1.75; }
   .reading-core {
     margin-top: 1rem;
     padding: .85rem 1rem;
-    border-left: 3px solid var(--accent);
-    border-radius: .5rem;
-    background: var(--surface-alt);
+    border-radius: var(--radius-group);
+    background: var(--surface);
+    box-shadow: var(--shadow-rest);
+    color: var(--text);
     font-weight: 700;
     line-height: 1.7;
   }
@@ -253,7 +257,6 @@ const entity = {
   .reading-choices a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem; align-items: baseline; padding-block: .4rem; border-bottom: var(--row-rule); text-decoration: none; }
   .reading-choices a span { color: var(--muted); font-weight: 400; }
   .reading-choices a strong { text-decoration: underline; }
-  .reading-body section { padding-block: clamp(1.8rem, 3.5vw, 3rem); }
   .reading-body section p { font-size: var(--type-body); line-height: 1.8; }
   /* 段落の間を文の間よりはっきり空けて、話のまとまりを見分けやすくする。 */
   .reading-body section[data-interest-section] > p + p { margin-top: 1.6em; }
@@ -274,8 +277,6 @@ const entity = {
   .article-originals { container-type: inline-size; }
   .article-originals :global(.publishing-entries) { margin-bottom: 0; }
   .article-originals :global(.publishing-entries + .publishing-entries li:first-child) { border-top: 0; }
-  .reading-consultation { background: var(--surface-alt); padding-inline: var(--space-card); border-radius: .75rem; margin-block: 1rem; }
-  .reading-consultation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.25rem; margin-top: .6rem; }
   .next-readings { list-style: none; padding: 0; margin: 0; }
   .next-readings li + li { border-top: var(--row-rule); }
   .next-readings a { display: block; padding-block: .9rem; text-decoration: none; }
@@ -287,7 +288,7 @@ const entity = {
   .reading-table caption { text-align: start; color: var(--muted); font-size: var(--type-small); margin-bottom: .65rem; }
   .reading-table th, .reading-table td { text-align: start; padding: .9rem clamp(.6rem, 1.5vw, 1rem); border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
   .reading-table th:first-child { width: 31%; }
-  .reading-table thead { color: var(--text); background: var(--surface-alt); }
+  .reading-table thead { color: var(--text); border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); }
   .reading-table tbody th { color: var(--accent); font-weight: 650; }
   .reading-body h2 { font-size: clamp(1.4rem, 2.1vw, 1.85rem); margin-bottom: 1rem; line-height: 1.45; scroll-margin-top: 1.25rem; }
   @media (max-width: 600px) {

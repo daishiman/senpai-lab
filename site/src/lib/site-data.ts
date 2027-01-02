@@ -76,7 +76,8 @@ const service = z.object({
   slug,
   concern: text,
   guideDescription: text,
-  areaSupport: text,
+  // 対面で相談できる範囲と、一緒に確かめること。サービスごとに違う文にし、市名の一覧は並べない。
+  areaSupport: z.array(text).length(2),
   supportReadings: z.array(slug).refine(ids => new Set(ids).size === ids.length, '支援内容の関連する読みものが重複しています。').default([]),
   comparison: z.object({
     development: z.enum(['開発あり', '開発なし']),
@@ -92,9 +93,9 @@ const service = z.object({
   supportItems: z.array(z.object({ title: text, description: text })).min(1),
   prices: z.array(servicePrice).min(1).optional(),
   scenarios: z.array(text).min(1),
-  example: z.object({ title: text, description: text, readingSlug: slug.optional(), steps: z.array(z.object({ title: text, description: text })).min(2).optional() }).optional(),
-  examples: z.array(z.object({ title: text, description: text, readingSlug: slug.optional(), steps: z.array(z.object({kind: z.enum(workflowKinds), text})).min(2).optional() })).optional(),
-  additionalExamples: z.array(z.object({ title: text, description: text, readingSlug: slug.optional(), steps: z.array(z.object({ title: text, description: text })).min(2).optional() })).optional(),
+  example: z.object({ id: slug.optional(), title: text, description: text, readingSlug: slug.optional(), steps: z.array(z.object({ title: text, description: text })).min(2).optional() }).optional(),
+  examples: z.array(z.object({ id: slug.optional(), title: text, description: text, readingSlug: slug.optional(), steps: z.array(z.object({kind: z.enum(workflowKinds), text})).min(2).optional() })).optional(),
+  additionalExamples: z.array(z.object({ id: slug.optional(), title: text, description: text, readingSlug: slug.optional(), steps: z.array(z.object({ title: text, description: text })).min(2).optional() })).optional(),
   approach: z.array(z.object({ period: text.optional(), title: text, description: z.union([text, z.array(text).min(1)]) })).min(1),
   agreement: z.object({ deliverables: z.union([text, z.array(text).min(1)]), estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional(), sharedPlanSupport: text.optional(), deliveryNote: text.optional() }),
 })
@@ -117,7 +118,7 @@ export function sharedMinimumMonths(prices: ServicePrice[]) {
 }
 
 // 代表本人のアカウントだけを持つ。Peatixはグループ（団体）のページなので works.ts で管理する。
-export const personalProfileIds = ['youtube', 'standfm', 'note', 'x', 'facebook', 'threads', 'instagram', 'linkedin'] as const
+const personalProfileIds = ['youtube', 'standfm', 'note', 'x', 'facebook', 'threads', 'instagram', 'linkedin'] as const
 export type PersonalProfileId = typeof personalProfileIds[number]
 const profileHosts: Record<PersonalProfileId, string[]> = {
   youtube: ['www.youtube.com'],
@@ -150,8 +151,7 @@ export const site = z.object({
       title: text,
       places: z.array(z.object({ name: text, type: z.enum(['City', 'AdministrativeArea', 'Country']), area: text })).min(1),
       description: text,
-    })).length(3),
-    serviceAreaNote: text,
+    })).length(2),
     activity: text,
     affiliations: z.array(z.object({
       name: text,
@@ -213,10 +213,13 @@ export const analyticsId = !site.preview && configuredMeasurementId
   : undefined
 
 const color = z.string().regex(/^#[0-9a-f]{6}$/i)
-export const palette = z.object({
+// 一覧にない色を黙って捨てると、ボタンや題名が無色になっても気づけない。theme.jsonとの食い違いはビルドを止める。
+export const palette = z.strictObject({
   page: color,
   surface: color,
   surfaceAlt: color,
+  wash: color,
+  deep: color,
   text: color,
   muted: color,
   accent: color,
@@ -234,10 +237,6 @@ export const operationSummary = `${site.operationSupport.available}月額の目�
 export function servicePath(slug: string) {
   return `/services/${slug}/`
 }
-
-export const serviceNavLinks = servicesInDisplayOrder.map(item => ({
-  href: servicePath(item.slug), label: item.title.replace(/^AI(?:による|の)?/, ''),
-}))
 
 const dateFormat = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'long', timeZone: 'Asia/Tokyo' })
 
@@ -263,6 +262,23 @@ export const profilePhoto = {
 }
 
 export const locationLabel = `${site.profile.location.region}${site.profile.location.locality}`
+
+// 対面相談・支援の案内で使う地域の書き方。題名と見出しはこの言葉にそろえる（scripts/region-names.test.mjs が確かめる）。
+// 活動・実績の記録には使わず、実際に行った場所を書く。
+export const visitRegion = '明石・神戸など兵庫県'
+
+// 市名の一覧を載せるのは、トップの対応エリアと問い合わせの2か所だけにする。ほかのページからはリンクで案内する。
+// 対面は選べる方法として案内し、「伺います」と約束する書き方はしない。
+export const [workplaceVisit, onlineConsultation] = site.profile.serviceAreas
+const visitRequest = 'ご希望の場所と日時をもとに、移動時間を確認して日程を調整します。'
+export const otherVisitAreas = `ほかの地域で対面をご希望の場合もご相談ください。${visitRequest}`
+// 移動に時間がかかる市は主な地域に並べず、日程を調整する地域として名前を残す。
+export const arrangedVisitAreas = `伊丹市など、ここにない地域で対面をご希望の場合もご相談ください。${visitRequest}`
+
+// 対面で相談できる地域とオンライン相談の範囲を、画面と同じ設定から構造化データへ出力する。
+export const areasServed = site.profile.serviceAreas.flatMap(area =>
+  area.places.map(place => ({ '@type': place.type, name: place.area })),
+)
 
 export const person = {
   '@type': 'Person',

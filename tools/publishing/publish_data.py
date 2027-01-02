@@ -71,7 +71,7 @@ def _publish_data(data_path, previous, candidate, report_dir, images=(), fetch_i
             chrome = Path('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')
             if chrome.is_file():
                 browser.extend(['--chrome', str(chrome)])
-            subprocess.run(browser, cwd=ROOT, check=True, timeout=300)
+            subprocess.run(browser, cwd=ROOT, check=True, timeout=400)
             node = [*npm[:-1], 'node'] if npm[0] == 'volta' else ['node']
             fingerprint = subprocess.check_output([*node, 'scripts/build-fingerprint.mjs'], cwd=ROOT / 'site', text=True, timeout=20).strip()
             if data_path.read_text() != candidate or json.loads((staging / 'build-info.json').read_text())['sourceFingerprint'] != fingerprint:

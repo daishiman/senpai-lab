@@ -2,6 +2,7 @@
 """同じ静的ビルドを一時的なローカルサーバーで配信し、実ブラウザーで検査する。"""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -39,7 +40,8 @@ class InspectionServer(ThreadingHTTPServer):
 
 def inspect(script, arguments):
     try:
-        result = subprocess.run([sys.executable, str(DIRECTORY / script), *arguments], timeout=120)
+        # ふだんは約3分で終わる。自動公開と監視は全体を400秒で打ち切るので、それより先に、どの点検が終わらないかを伝えて止める。
+        result = subprocess.run([sys.executable, str(DIRECTORY / script), *arguments], timeout=360)
         return result.returncode
     except subprocess.TimeoutExpired:
         print(f"{script} が時間超過しました。", file=sys.stderr)
@@ -70,7 +72,7 @@ def main():
         parser.error("静的HTMLがありません。先にサイトをビルドしてください。")
     output = options.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    for name in ("result.json", "animation-result.json", "summary.json"):
+    for name in ("result.json", "animation-result.json", "readability-result.json", "ページ別の確認表.md", "summary.json"):
         (output / name).unlink(missing_ok=True)
 
     handler = partial(QuietHandler, directory=str(dist))
@@ -82,19 +84,28 @@ def main():
             arguments = ["--url", origin, "--output", str(output)]
             if options.chrome:
                 arguments += ["--chrome", options.chrome]
-            layout = inspect("ブラウザー点検.py", [*arguments, "--dist", str(dist)])
-            animation = inspect("アニメーション点検.py", arguments)
+            # 動きの点検は実時間で待つので長い。止まった画面の寸法を測る2つを、その間に順に済ませる。
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                running = pool.submit(inspect, "アニメーション点検.py", arguments)
+                layout = inspect("ブラウザー点検.py", [*arguments, "--dist", str(dist)])
+                readability = inspect("見やすさ点検.py", [*arguments, "--dist", str(dist)])
+                animation = running.result()
         finally:
             server.shutdown()
             thread.join()
 
     pages = read_report(output / "result.json").get("pages", [])
     motion = read_report(output / "animation-result.json")
+    measurements = read_report(output / "readability-result.json")
+    rows = measurements.get("pages", [])
     summary = {
-        "status": "ok" if layout == animation == 0 else "fail",
+        "status": "ok" if layout == animation == readability == 0 and measurements.get("status") == "ok" else "fail",
         "layout": {"exit_code": layout, "pages": len({row["page"] for row in pages}), "conditions": len(pages)},
         "animation": {"exit_code": animation, "conditions": len(motion.get("conditions", [])),
                       "routes": motion.get("routes", []), "auxiliary_checks": motion.get("auxiliary_checks", [])},
+        "readability": {"exit_code": readability, "pages": len({row["page"] for row in rows}),
+                        "conditions": len(rows), "errors": measurements.get("errors", []),
+                        "review": "ページ別の確認表.md"},
     }
     (output / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"全体のブラウザー検査: {'合格' if summary['status'] == 'ok' else '不合格'}", flush=True)

@@ -1,5 +1,6 @@
 ---
 import BriefIntake from '../components/BriefIntake.astro'
+import ExtraCosts from '../components/ExtraCosts.astro'
 import SiteLink from '../components/SiteLink.astro'
 import FormConsultationLink from '../components/FormConsultationLink.astro'
 import FaqSection from '../components/FaqSection.astro'
@@ -11,13 +12,17 @@ import ServicePricing from '../components/ServicePricing.astro'
 import ServicePriceBrief from '../components/ServicePriceBrief.astro'
 import { faqGroups } from '../data/faq'
 import Base from '../layouts/Base.astro'
-import { operationSummary, servicesInDisplayOrder, site } from '../lib/site-data'
+import { arrangedVisitAreas, onlineConsultation, servicesInDisplayOrder, site, visitRegion, workplaceVisit } from '../lib/site-data'
 
-const description = '初回相談は無料です。受信時に返信案を用意し、担当者の承認後に自動で返信したい、導入したAIが職場で使われないなど、お困りの仕事を一つお聞かせください。既存ツールの設定や手順の見直し、独自システム・アプリの開発、実務に合わせたAIの使い方相談・研修をご案内します。'
+const description = '初回相談は無料です。兵庫県内と大阪市周辺は対面でのご相談ができ、オンラインは全国から承ります。AIで減らしたい手作業や、導入後に使われなくなったツールなど、お困りの仕事を一つお聞かせください。'
 const { formUrl, preparation } = site.contact
-const [nearby, byRequest] = site.profile.serviceAreas.map(group =>
-  group.places.filter(place => place.type === 'City' && place.name === place.area).map(place => place.name).join('・')
-)
+// 文ごとに、対面で相談できる地域・当日に確かめること・ほかの地域・オンラインの順で読めるようにする。
+const visitGuide = [
+  workplaceVisit.description,
+  '対面では、普段の作業を一緒に見ながら、どこに時間がかかるかを確かめます。たとえば日報を二度入力している場合は、元の日報と集計表を見比べます。',
+  arrangedVisitAreas,
+  onlineConsultation.description,
+]
 const intro = '相談前にサービスを決める必要はありません。今あるAIやツールの設定で改善できる部分と、新しい機能の開発が必要な部分を分けて、費用の目安をお伝えします。'
 const preparationTitle = '相談前の準備（任意）'
 const pricedServices = servicesInDisplayOrder.filter(service => service.prices?.length)
@@ -26,27 +31,38 @@ const consultationSteps = [
   { title: '内容を確認する', description: 'メールで返信します。' },
   { title: '面談の日程を調整する', description: '候補日時をもとに面談日を調整します。' },
 ]
+const supportStages = [
+  { title: '初回相談', description: '普段の手順と、ご希望の成果・時期を伺います。' },
+  { title: '契約前', description: '支援の方向性と費用をご案内します。両方の支援が必要な場合は、今の機能でできる範囲と開発する範囲を分けます。' },
+  { title: '契約後', description: '業務の詳細を伺い、対象業務・必要な対応・試用方法・確認基準などを一緒に具体化します。' },
+  { title: '導入後', description: '調整や継続支援もご相談いただけます。' },
+]
 
 const outline = [
   { href: '#intake-title', label: 'お問い合わせ窓口' },
   { href: '#consultation-flow', label: '相談の流れ' },
   { href: '#before-contact', label: preparationTitle },
   { href: '#consultation-conditions', label: '初回無料相談のご案内' },
+  { href: '#visit-area', label: '対応エリア' },
+  { href: '#support-stages', label: '支援の範囲と費用' },
 ]
 ---
 
-<Base title="初回無料相談" description={description} layout="wide">
-  <OutlineLayout links={outline}>
+<Base title="初回無料相談" searchTitle={`AI導入・業務改善の初回無料相談｜${visitRegion}と大阪市周辺`} description={description} layout="wide">
+  <OutlineLayout links={outline} sideNews={false}>
     <PageIntro slot="intro" title="初回無料相談" description={intro}>
       {formUrl && <FormConsultationLink interest="contact_form_intro" />}
       <ul class="contact-quick">
         {formUrl && <li>面談の候補日時も入力可能</li>}
         <li>受付順にメールで返信</li>
       </ul>
-      <SiteLink class="text-link contact-prepare" href="#before-contact">{preparationTitle} ↓</SiteLink>
+      <div class="link-row contact-prepare">
+        <SiteLink class="text-link" href="#before-contact">{preparationTitle} <span aria-hidden="true">↓</span></SiteLink>
+        <SiteLink class="text-link" href="#visit-area">対応エリア <span aria-hidden="true">↓</span></SiteLink>
+      </div>
     </PageIntro>
     <div class="content-column">
-      <section class="intake" aria-labelledby="intake-title" data-interest-section="contact_options">
+      <section class="intake group-card-action" aria-labelledby="intake-title" data-interest-section="contact_options">
         <h2 id="intake-title">お問い合わせ窓口</h2>
         <p><PhraseText text="AIが職場で定着しないなど、困っている仕事を一つお聞かせください。企業規模や役職を問わず、地域活動や協業のご連絡も歓迎します。" /></p>
         {formUrl && (
@@ -58,7 +74,7 @@ const outline = [
             <FormConsultationLink interest="contact_form" />
           </div>
         )}
-        <p class="brief-jump"><SiteLink class="text-link" href="/ai-cost/">日報の作成から共有まで、手順を選んで試算・相談する →</SiteLink></p>
+        <p class="brief-jump"><SiteLink class="text-link" href="/ai-cost/">日報の作成から共有まで、手順を選んで試算・相談する <span aria-hidden="true">→</span></SiteLink></p>
         {site.preview && (
           <BriefIntake />
         )}
@@ -76,6 +92,7 @@ const outline = [
           <ul>{preparation.map(item => <li><PhraseText text={item} /></li>)}</ul>
           <p><PhraseText text="日報や報告書なら、提出先、判断する人、次の予定や作業もお聞かせください。" /></p>
           <p><PhraseText text={"具体例では個人名や取引先名を伏せてください。"} /></p>
+          <SiteLink class="text-link" href="/services/#hyogo">議事録・転記・返信の相談例を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         </section>
       </div>
 
@@ -87,34 +104,36 @@ const outline = [
             <dd><p><PhraseText text={site.contact.initialConsultation} /></p><p>{formUrl && '自動受付メールの後、'}受付順にメールで返信し、所要時間をお伝えします。</p></dd>
           </div>
           <div id="visit-area">
-            <dt>訪問エリアとオンライン相談</dt>
+            <dt>対応エリア</dt>
             <dd>
-              <p><PhraseText text="兵庫県明石市を拠点に、県内と大阪市周辺の職場へ伺います。AI導入や業務改善について、オンラインなら全国からご相談いただけます。" /></p>
-              <p><PhraseText text={`${nearby}では、普段の作業を一緒に見ながら、どこに時間がかかるかを確かめます。たとえば日報を二度入力している場合は、元の日報と集計表を見比べます。`} /></p>
-              <p><PhraseText text={`${byRequest}など阪神間への訪問は事前に日程を調整します。芦屋市や高砂市、播磨町などへの訪問も、明石からの移動時間とご希望の日程を確認し、伺えるかどうかをお返事します。`} /></p>
-              <SiteLink class="text-link" href="/services/#hyogo">兵庫県内の業種別の相談例を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+              <p class="visit-places">{workplaceVisit.places.map(place => <span>{place.name}</span>)}</p>
+              <ul>{visitGuide.map(text => <li><PhraseText {text} /></li>)}</ul>
             </dd>
           </div>
           <div>
-            <dt>面談の候補日時と訪問先</dt>
+            <dt>対面の場所と候補日時</dt>
             <dd>
-              <p><PhraseText text={site.contact.schedule.candidateInstruction + site.contact.schedule.locationInstruction} /></p>
-            </dd>
-          </div>
-          <div>
-            <dt>支援の範囲と費用</dt>
-            <dd>
-              <p>プラグインやスキルなどを自社用に開発する場合は、<SiteLink href="/services/workflows/">AI業務自動化支援</SiteLink>です。<br />開発せず、既存のAIや業務ツールを活用する場合は、<SiteLink href="/services/ai-adoption/">AI導入・業務改善支援</SiteLink>です。</p>
-              <p><PhraseText text="最初に、普段の手順とご希望の時期を伺います。両方が必要な場合は、今の機能でできる範囲と開発する範囲を分け、契約前に費用をご案内します。" /></p>
-              <SiteLink class="text-link" href="/services/#service-difference">日報の例で2つの支援を比べる <span aria-hidden="true">→</span></SiteLink>
+              <ul>
+                <li><PhraseText text={site.contact.schedule.candidateInstruction} /></li>
+                <li><PhraseText text={site.contact.schedule.locationInstruction} /></li>
+              </ul>
             </dd>
           </div>
         </dl>
+      </section>
+
+      <section aria-labelledby="support-stages">
+        <h2 id="support-stages">支援の範囲と費用</h2>
+        <ul class="support-choice">
+          <li>プラグインやスキルなどを自社用に開発する場合は、<SiteLink href="/services/workflows/">AI業務自動化支援</SiteLink>です。</li>
+          <li>開発せず、既存のAIや業務ツールを活用する場合は、<SiteLink href="/services/ai-adoption/">AI導入・業務改善支援</SiteLink>です。</li>
+        </ul>
+        <SiteLink class="text-link" href="/services/#service-difference">日報の例で2つの支援を比べる <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <ServiceFlow steps={supportStages} label="相談から導入後までの支援の範囲" />
         {pricedServices.length > 0 && (
           <>
             <ul class="contact-prices" aria-label="支援サービスの料金の目安">{pricedServices.map(service => <li><strong>{service.title}</strong><ServicePriceBrief {service} showLabel={false} /></li>)}</ul>
-            <p><PhraseText text={site.toolPolicy.usageFeeNote} /></p>
-            <p><PhraseText text={operationSummary + site.operationSupport.extra} /></p>
+            <ExtraCosts />
             <details class="related-sources" data-motion-disclosure>
               <summary>各サービスの見積もり・契約条件の詳細を見る</summary>
               {pricedServices.map(service => <ServicePricing {service} compact />)}
@@ -123,9 +142,10 @@ const outline = [
         )}
       </section>
 
-      <FaqSection group={faqGroups['/contact/']} title="よくある質問" />
-      <SiteLink class="text-link" href="/faq/">質問を分野別に探す <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-      {formUrl && <p class="contact-final"><FormConsultationLink interest="contact_form_final" /></p>}
+      <FaqSection group={faqGroups['/contact/']} title="よくある質問">
+        <SiteLink class="text-link" href="/faq/">質問を分野別に探す <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+      </FaqSection>
+      {formUrl && <div class="bottom-actions"><FormConsultationLink interest="contact_form_final" /></div>}
     </div>
   </OutlineLayout>
 </Base>
@@ -142,34 +162,32 @@ const outline = [
 </script>
 
 <style>
-  .contact-quick { display: flex; flex-wrap: wrap; gap: .25rem 1.2rem; margin: .8rem 0 0; padding-inline-start: 1.2em; font-size: var(--type-small); }
+  .contact-quick { display: flex; flex-wrap: wrap; gap: .25rem 2rem; margin: .8rem 0 0; padding-inline-start: 1.2em; font-size: var(--type-small); }
   .contact-quick li { margin: 0; }
   .contact-prepare { font-size: var(--type-small); }
   .contact-prices { list-style: none; margin: var(--space-group) 0 .5rem; padding: 0; border-top: var(--row-rule); }
   .contact-prices li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .45rem 1rem; align-items: baseline; margin: 0; padding-block: .75rem; border-bottom: var(--row-rule); }
-  .contact-final { margin-top: .6rem; }
-  .intake { margin-bottom: var(--space-group); padding: var(--space-card); border: 1px solid var(--border); border-radius: 1rem; background: var(--surface-alt); }
   .intake h2 { margin-bottom: .7rem; }
+  .intake .subtle :global(a) { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
   .channel { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .7rem 1.1rem; padding-block: var(--space-group); }
   .channel p { margin: .25rem 0 0; }
-  .channel > a { justify-self: end; white-space: nowrap; }
-  .contact-guide section { padding-block: var(--space-group); }
-  .contact-guide section:first-child { padding-top: 0; border-top: 0; }
-  .contact-guide h2 { font-size: var(--type-panel-title); margin-bottom: .65rem; }
-  .contact-guide ul { padding-inline-start: 1.2rem; }
+  .channel > :global(a) { justify-self: end; white-space: nowrap; }
+  .intake > ul, .contact-guide ul, .consultation-details ul { padding-inline-start: 1.2rem; }
   .contact-guide p { font-size: var(--type-body); }
   .consultation-details { max-width: 45rem; margin: 0; }
   .consultation-details > div { display: grid; grid-template-columns: minmax(8rem, .34fr) minmax(0, 1fr); gap: .2rem 1.2rem; padding-block: .7rem; border-top: var(--row-rule); }
-  #visit-area { scroll-margin-top: 1rem; }
   .consultation-details dt { font-weight: 700; }
   .consultation-details dd { margin: 0; color: var(--muted); }
   .consultation-details dd p { margin: 0; }
-  .consultation-details dd p + p, .consultation-details dd .text-link { margin-top: .65rem; }
+  .consultation-details dd p + p { margin-top: .65rem; }
+  .consultation-details ul { margin: 0; }
+  .consultation-details dd .visit-places { display: flex; flex-wrap: wrap; gap: 0 1rem; margin-bottom: .4rem; color: var(--text); font-weight: 650; }
+  .support-choice { margin: 0 0 .4rem; padding-inline-start: 1.2rem; word-break: auto-phrase; }
   @media (max-width: 639px) {
     .contact-quick { display: grid; gap: .15rem; }
     .contact-prices li { grid-template-columns: 1fr; gap: .3rem; }
     .channel { grid-template-columns: minmax(0, 1fr); }
-    .channel > a { justify-self: start; }
+    .channel > :global(a) { justify-self: start; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: center; }
     .consultation-details > div { grid-template-columns: 1fr; }
   }
 </style>

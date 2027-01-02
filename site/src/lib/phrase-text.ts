@@ -6,6 +6,12 @@ export function sentenceSegments(text: string): string[] {
   return text.split(/(?<=。)(?![」』）】。])/u)
 }
 
+/** 題名を「｜」の前（主題）と後ろ（副題）に分ける。「｜」がなければ副題は空になる。 */
+export function splitTitle(text: string) {
+  const [title, ...rest] = text.split('｜')
+  return { title, subtitle: rest.join('｜') }
+}
+
 const words = new Intl.Segmenter('ja', { granularity: 'word' })
 
 /** 日本語の文節候補を使い、単語の内部にある候補は結合する。原文は変更しない。 */

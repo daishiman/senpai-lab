@@ -1,17 +1,17 @@
 ---
 import SiteLink from '../components/SiteLink.astro'
 import ProfileName from "../components/ProfileName.astro"
+import ConsultationActions from '../components/ConsultationActions.astro'
 import PageFaq from '../components/PageFaq.astro'
 import { getFaqGroup } from '../data/faq'
 import PageIntro from '../components/PageIntro.astro'
-import MotionHeading from '../components/MotionHeading.astro'
 import OutlineLayout from '../components/OutlineLayout.astro'
 import PhraseText from '../components/PhraseText.astro'
 import ProfilePhoto from '../components/ProfilePhoto.astro'
 import ProfileAffiliations from '../components/ProfileAffiliations.astro'
 import { hyogoAiLabel, hyogoAiPath, workPath } from '../data/works'
 import Base from '../layouts/Base.astro'
-import { aboutPages, canonicalUrl, locationLabel, person, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
+import { aboutPages, canonicalUrl, locationLabel, person, servicePath, servicesInDisplayOrder, site, visitRegion } from '../lib/site-data'
 
 const { overview, approach, representative } = aboutPages
 const description = site.profile.description
@@ -19,7 +19,7 @@ const faq = getFaqGroup(Astro.url.pathname)
 const outline = [
   { href: '#who-we-support', label: 'このような仕事の課題から' },
   { href: '#how-we-support', label: '支援の進め方' },
-  { href: '#our-services', label: '3つの支援' },
+  { href: '#our-services', label: 'AI導入・開発・研修の違い' },
   { href: '#our-activities', label: '実践と地域の活動' },
   { href: '#more-about', label: '代表' },
   { href: '#business-details', label: '基本情報' },
@@ -35,9 +35,15 @@ const entity = {
 }
 ---
 
-<Base title={overview.label} searchTitle="事業概要｜明石・兵庫のAI活用・業務改善支援" {description} {entity} layout="wide">
+<Base title={overview.label} searchTitle={`事業概要｜${visitRegion}のAI活用・業務改善支援`} {description} {entity} layout="wide">
   <OutlineLayout label="このページの内容" links={outline}>
-    <PageIntro slot="intro" title={overview.label} {description} textMotion="arrive" compact />
+    <PageIntro slot="intro" title={overview.label} description="兵庫県明石市を拠点に、神戸をはじめ県内各地と大阪市周辺で、企業のAI導入と業務効率化を支援します。" textMotion="arrive" compact>
+      <ul class="intro-services">
+        <li><PhraseText text="入力や連絡、次の担当者への引き継ぎを自動化する仕組みの開発" /></li>
+        <li><PhraseText text="導入したAIが現場で使われないときの、手順や設定の見直し" /></li>
+        <li><PhraseText text="社員の実務に合わせたAI活用の相談・研修" /></li>
+      </ul>
+    </PageIntro>
     <div class="content-column">
       <section aria-labelledby="who-we-support">
         <h2 id="who-we-support">このような仕事の課題から</h2>
@@ -49,7 +55,7 @@ const entity = {
       </section>
 
       <section aria-labelledby="how-we-support">
-        <MotionHeading as="h2" motion="reveal" id="how-we-support">支援の進め方</MotionHeading>
+        <h2 id="how-we-support">支援の進め方</h2>
         <ol class="support-steps">
           <li><h3>仕事の流れと課題を確認する</h3><p><PhraseText text="現場の業務の問題や課題を解決できる仕組みをつくることを大切にしています。" /></p><p><PhraseText text={site.workflowPrinciple} /></p></li>
           <li><h3>課題に合う方法を選ぶ</h3><p><PhraseText text="既存のAIやアプリ、作業手順の見直しから課題に合う方法を選び、独自の機能が必要な場合はシステム・アプリや自動化の仕組みを開発します。" /></p></li>
@@ -59,7 +65,7 @@ const entity = {
       </section>
 
       <section aria-labelledby="our-services">
-        <h2 id="our-services">3つの支援</h2>
+        <h2 id="our-services">AI導入・開発・研修の違い</h2>
         <ul class="service-links">
           {servicesInDisplayOrder.map(service => (
             <li>
@@ -68,7 +74,7 @@ const entity = {
             </li>
           ))}
         </ul>
-        <SiteLink class="text-link" href="/services/">AI導入・業務自動化・研修の違いと料金を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href="/services/">AI導入・業務自動化・研修の支援範囲と料金を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </section>
 
       <section aria-labelledby="our-activities">
@@ -108,27 +114,31 @@ const entity = {
           <div><dt>事業名</dt><dd>{site.brand}</dd></div>
           <div><dt>所在地</dt><dd>{locationLabel}</dd></div>
           <div><dt>加盟団体</dt><dd><ProfileAffiliations /></dd></div>
-          {site.profile.serviceArea && <div><dt>活動地域</dt><dd><PhraseText text={site.profile.serviceArea} /></dd></div>}
           <div>
-            <dt>ご相談</dt>
-            <dd>対面・オンライン</dd>
+            <dt>対面相談</dt>
+            <dd>
+              <p><PhraseText text="兵庫県内と大阪市周辺の方は、対面でもご相談いただけます。" /></p>
+              <SiteLink class="text-link" href="/contact/#visit-area">対応エリアと申し込み方法を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+            </dd>
           </div>
+          <div><dt>オンライン相談</dt><dd>全国からご相談いただけます。</dd></div>
         </dl>
       </section>
 
       <PageFaq />
-      <section aria-labelledby="consultation">
+      <section class="group-card-action" aria-labelledby="consultation">
         <h2 id="consultation">ご相談</h2>
-        <p><PhraseText text="どの業務から改善すればよいか分からない場合も、普段の仕事や困っていることをお聞かせください。" /></p>
-        <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <p><PhraseText text="兵庫県内でAI導入や業務改善を検討している方は、普段の仕事で何に時間がかかるかをお聞かせください。どの支援を依頼するかは、相談の中で一緒に考えます。" /></p>
+        <ConsultationActions />
       </section>
     </div>
   </OutlineLayout>
 </Base>
 
 <style>
+  .intro-services { margin: .8rem 0 0; padding-inline-start: 1.2em; color: var(--muted); }
   .business-details { margin: 0; }
-  .business-details > div { display: grid; grid-template-columns: minmax(5rem, 7rem) minmax(0, 1fr); padding-block: .65rem; gap: .25rem 1rem; border-bottom: 1px solid var(--border); }
+  .business-details > div { display: grid; grid-template-columns: 8rem minmax(0, 1fr); padding-block: .65rem; gap: .25rem 1rem; border-bottom: 1px solid var(--border); }
   .support-steps { padding-inline-start: 1.5em; margin: 0; }
   .support-steps li { padding-inline-start: .25em; margin-bottom: 1rem; }
   .support-steps li::marker { font-weight: 650; color: var(--accent); }
@@ -141,7 +151,7 @@ const entity = {
   .service-links li, .activity-links li { padding-block: .4rem .7rem; margin: 0; }
   .service-links li + li, .activity-links li + li { border-top: 1px solid var(--border); }
   .service-links p, .activity-links p { margin: 0; color: var(--muted); }
-  .representative { display: grid; grid-template-columns: 7rem minmax(0, 1fr); align-items: center; gap: 1rem; }
+  .representative { display: grid; grid-template-columns: min(7rem, 35vw) minmax(0, 1fr); align-items: center; gap: min(1rem, 6vw); }
   .representative h3 { font-size: max(var(--type-h3), 1.5rem); }
   .representative + p { margin-bottom: 0; }
   @media (max-width: 640px) {

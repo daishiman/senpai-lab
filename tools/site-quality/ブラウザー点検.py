@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeout
+from 寸法判定 import DIMENSIONS
 
 OUTLINE_POLICY = json.loads((Path(__file__).resolve().parents[2] / "site/src/data/outline-policy.json").read_text(encoding="utf-8"))
 
@@ -26,6 +27,9 @@ FIXED_BARS = """() => {
   const style = getComputedStyle(document.documentElement);
   const headerHeight = style.getPropertyValue('--site-header-height');
   const scrollPaddingTop = style.scrollPaddingTop;
+  // ページ内移動の上端は、ヘッダーに加えて、スクロール中に残る題名（無い画面では0）か面が上がる距離の大きいほうを空ける。
+  const rem = name => (parseFloat(style.getPropertyValue(name)) || 0) * parseFloat(style.fontSize);
+  const keptAbove = Math.max(rem('--pin-height'), rem('--card-rise'));
   const scrollPaddingBottom = style.scrollPaddingBottom;
   const bodyPaddingBottom = getComputedStyle(document.body).paddingBottom;
   const headerPosition = headerElement && getComputedStyle(headerElement).position;
@@ -45,12 +49,12 @@ FIXED_BARS = """() => {
       : ['auto', '0px'].includes(scrollPaddingBottom) && dock.top >= header.bottom && dock.bottom <= innerHeight
         && dock.left >= frameRight && dock.right <= header.right + 1);
   const ok = !!header && !!footer && ['sticky', 'fixed'].includes(headerPosition) && header.top >= -1
-    && header.bottom < innerHeight && Math.abs(parseFloat(scrollPaddingTop) - header.height) <= 1
+    && header.bottom < innerHeight && Math.abs(parseFloat(scrollPaddingTop) - header.height - keptAbove) <= 1
     && !footerOverlay && !document.querySelector('.fixed-footer') && dockOK
     && ['/faq/', '/privacy/', '/contact/'].every(path => footerLinks.includes(path))
     && !!footerElement.querySelector('a[href="/contact/"][data-interest-link="footer_contact"]');
   return {ok, header: header?.toJSON(), footer: footer?.toJSON(), dock: dock?.toJSON(), dockForm, dockOK, frameRight,
-          headerHeight, headerPosition, footerPosition, dockPosition, scrollPaddingTop, scrollPaddingBottom,
+          headerHeight, headerPosition, footerPosition, dockPosition, scrollPaddingTop, keptAbove, scrollPaddingBottom,
           bodyPaddingBottom, footerOverlay, viewportHeight: innerHeight};
 }"""
 
@@ -94,6 +98,7 @@ async def inspect(browser, options, route, width, limiter):
             response = await page.goto(options.url + route, wait_until="load")
             await page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
             result = await page.evaluate("""({outlineCount, consultationExpected}) => {
+              """ + DIMENSIONS + """
               const resources = performance.getEntriesByType('resource');
               const navigation = performance.getEntriesByType('navigation')[0];
               const heading = document.querySelector('main h1');
@@ -108,6 +113,9 @@ async def inspect(browser, options, route, width, limiter):
                 if (!intro?.querySelector('h1') || !body || !navigation) return false;
                 const anchors = [...navigation.querySelectorAll('a')].map(link => link.getAttribute('href'));
                 if (!anchors.length || new Set(anchors).size !== anchors.length || anchors.some(anchor => !anchor?.startsWith('#') || !body.contains(document.getElementById(decodeURIComponent(anchor.slice(1)))))) return false;
+                // 携帯の検索ページでは、固定バーの選択欄が目次の役目をするため、目次は出さない。
+                const picker = document.querySelector('html[data-find-ready] .find-bar select');
+                if (getComputedStyle(outline).display === 'none') return innerWidth < 1024 && !!picker?.checkVisibility({ checkVisibilityCSS: true });
                 const top = outline.getBoundingClientRect();
                 const start = intro.getBoundingClientRect();
                 const consultations = [...outline.querySelectorAll('[data-interest-link="outline_contact"]')];
@@ -135,9 +143,18 @@ async def inspect(browser, options, route, width, limiter):
                 headingCount: document.querySelectorAll('main h1').length,
                 headingOffset,
                 outlineLayoutOK,
-                // 初回の計測設定は開いて選択肢を示す。本文・目次・メニューは初期展開しない。
-                initialOpen: document.querySelectorAll('details[open]:not(footer > #analytics-settings[data-analytics])').length,
-                horizontalOverflow: document.documentElement.scrollWidth > innerWidth,
+                // 初回の計測設定は開いて選択肢を示す。本文・メニューは初期展開しない。
+                initialOpen: document.querySelectorAll('details[open]:not(footer > #analytics-settings[data-analytics], .page-outline > details)').length,
+                // 目次は本文の横に並ぶ幅だけ最初から開く。
+                outlineOpenOK: outlines.every(outline => outline.querySelector(':scope > details').open === (innerWidth >= 1024)),
+                // 右の列の新着は、本文で紹介済みの記事・動画を繰り返さない。
+                repeatedNews: (() => {
+                  // 再生位置だけが違う動画も同じものとして数える。
+                  const key = ({ href }) => new URL(href).host + new URL(href).pathname;
+                  const shown = new Set([...document.querySelectorAll('main .content-column a[href]')].map(key)).add(location.host + location.pathname);
+                  return [...document.querySelectorAll('[data-side-news] a[href]')].map(key).filter(href => shown.has(href));
+                })(),
+                horizontalOverflow: overflow > 0,
                 cardOverflow: [...document.querySelectorAll('.price-card, .price-amount, .service-section-content, .question-heading')]
                   .filter(element => element.checkVisibility({checkVisibilityCSS: true}) && element.scrollWidth > element.clientWidth + 1)
                   .map(element => element.className),
@@ -146,8 +163,7 @@ async def inspect(browser, options, route, width, limiter):
                 smallControls: [...document.querySelectorAll('nav a, nav summary, main .action, main button, main summary')]
                   .filter(element => {
                     if (!element.checkVisibility({ checkVisibilityCSS: true })) return false;
-                    const bounds = element.getBoundingClientRect();
-                    return bounds.height < 44 || bounds.width < 44;
+                    return tooSmall(element.getBoundingClientRect());
                   })
                   .map(element => element.textContent.trim()),
                 initialImageBytes: resources.filter(resource => resource.initiatorType === 'img')
@@ -259,9 +275,17 @@ async def inspect(browser, options, route, width, limiter):
                 const children = [...panel.children].filter(el => el.getClientRects().length);
                 const frame = panel.getBoundingClientRect();
                 const label = panel.id || panel.className || 'details';
+                const framed = element => ['Top','Right','Bottom','Left'].every(side => parseFloat(getComputedStyle(element)['border'+side+'Width']) >= 1);
+                // 面がまるごと開閉するときは、四辺がそろう親の面の枠を外枠とみなし、枠を二重に求めない。
+                const card = panel.parentElement;
+                const outer = card.getBoundingClientRect();
+                // スクロール中だけ重ねて出す題名（.pin-track）は、面の中身として数えない。
+                const fillsCard = card.querySelectorAll(':scope > :not(.pin-track)').length === 1 && framed(card) &&
+                  ['top','right','bottom','left'].every(side => Math.abs(outer[side] - frame[side]) <= 2);
+                // 「続きを見る」は中のカードが枠を持つので外枠を重ねず、代わりにボタン自身の四辺の枠と文字を必須にする。
+                const moreButton = panel.matches('.more-fold') && header && framed(header) && Boolean(header.innerText.trim());
                 groupCount++;
-                if (!header || header.getBoundingClientRect().height < 43.9 ||
-                    ['Top','Right','Bottom','Left'].some(side => parseFloat(style['border'+side+'Width']) < 1)) {
+                if (!header || header.getBoundingClientRect().height < 43.9 || !(framed(panel) || fillsCard || moreButton)) {
                   groupIssues.push(label + ' 開閉見出しまたは外枠');
                 }
                 if (style.display === 'contents' ||
@@ -327,12 +351,12 @@ def main():
     failures = [
         row for row in results
         if (row["status"] != 200 or row["headingCount"] != 1 or row["headingOffset"] is None or row["headingOffset"] > 2 or row["horizontalOverflow"]
-            or row["groupIssues"] or row["cardOverflow"] or row["longProse"] or row["unbrokenSentences"] or row["sentenceGaps"] or row["smallControls"] or not row["fixedBarsOK"] or row["initialOpen"] or not row["outlineLayoutOK"] or row["errors"])
+            or row["groupIssues"] or row["cardOverflow"] or row["longProse"] or row["unbrokenSentences"] or row["sentenceGaps"] or row["smallControls"] or not row["fixedBarsOK"] or row["initialOpen"] or not row["outlineOpenOK"] or row["repeatedNews"] or not row["outlineLayoutOK"] or row["errors"])
     ]
     for row in failures:
         print(f'{row["page"]} {row["width"]}px HTTP={row["status"]} 見出し={row["headingCount"]} 左端差={row["headingOffset"]} '
               f'横はみ出し={row["horizontalOverflow"]} まとまり={row["groupIssues"]} カード超過={row["cardOverflow"]} 本文幅超過={row["longProse"]} 文の連続={row["unbrokenSentences"]} 余分な空行={row["sentenceGaps"]} 操作領域が小さい項目={row["smallControls"]} '
-              f'固定ヘッダー・SNS欄・通常フッター={row["fixedBarsOK"]} 初期展開={row["initialOpen"]} 目次配置={row["outlineLayoutOK"]} エラー={row["errors"]}')
+              f'固定ヘッダー・SNS欄・通常フッター={row["fixedBarsOK"]} 初期展開={row["initialOpen"]} 目次の開閉={row["outlineOpenOK"]} 新着の重複={row["repeatedNews"]} 目次配置={row["outlineLayoutOK"]} エラー={row["errors"]}')
         if not row["fixedBarsOK"]:
             print(f'ヘッダー・SNS欄・フッター実測 {row["fixedBars"]}')
     print(f"{len(routes)}ページ・{len(options.widths)}幅を確認。要確認 {len(failures)}件。")

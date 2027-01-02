@@ -1,9 +1,12 @@
 // 管理者画面の骨格。本文と statusHtml は親が組み立てたHTMLをそのまま入れる。
 // それ以外はすべてエスケープする。画面遷移はリンクで行う。表の並べ替えは固定の共通処理が担う。
-import { escape } from './charts.mjs';
+import { escape, signalGuide, statuses } from './charts.mjs';
 import { reviewBadge } from './review-panel.mjs';
-import theme from '../../site/src/data/theme.json' with { type: 'json' };
 import site from '../../site/src/data/site.json' with { type: 'json' };
+
+// 公開サイトと同じロゴ。画像が出ない環境でも、代わりの文字でサイト名を読める。
+export const brandMark = '/images/senpai-lab-mark.svg?v=20261220';
+export const brandLogo = `<img class="admin-logo-mark" src="${brandMark}" width="23" height="28" alt=""><img class="admin-logo-text" src="/images/senpai-lab-wordmark-small.svg?v=20270102" width="109" height="21" alt="${escape(site.brand)}">`;
 
 const GROUPS = ['今日と施策', '推移と増減', '検索とクリック', '閲覧と相談', '記事と稼働'];
 
@@ -154,14 +157,11 @@ export function renderAdminShell({ view, heading, description, updatedLabel, mod
   const kicker = current ? `<p class="admin-kicker">${escape(current.group)}</p>` : '';
   // 「HPへ戻る」は見た目でブランドの隣（狭い画面）または直下（広い画面）にあるため、
   // フォーカスの順序もブランドの次、メニューの前に置く。
-  return `<div class="admin-shell"><a class="admin-skip" href="#admin-content">本文へ</a><aside class="admin-sidebar"><p class="admin-brand"><a href="/admin/analytics/?view=overview">${escape(site.brand)}</a><span>管理者画面</span></p><p class="admin-side-foot"><a href="/">HPへ戻る</a>${emailLogin ? '<br><a href="/admin/login/?logout=1">ログアウト</a>' : ''}</p><nav class="admin-nav-wide" aria-label="管理ページ">${navigation(view, false, counts, sections)}</nav><details class="admin-mobile-menu"><summary>管理メニュー <span>${escape(current?.label ?? '今日の要点')}</span>${reviewBadge(total)}</summary><nav aria-label="管理ページ">${navigation(view, true, counts, sections)}</nav></details></aside><div class="admin-workspace"><header class="admin-header">${kicker}<h1>${title}</h1>${lead ? `<p class="admin-lead">${lead}</p>` : ''}${updated || modeHtml ? `<div class="admin-meta">${updated}${html(modeHtml)}</div>` : ''}${html(statusHtml)}${reviews?.unavailable?.length ? '<p class="muted" role="status">一部の確認状態を取得できません。</p>' : ''}${reviews?.invalid ? `<p class="muted" role="status">確認対象の形式エラー ${reviews.invalid}件。取得できた項目を表示しています。</p>` : ''}${reviews?.syncFailed ? '<p class="muted" role="status">確認待ちの新規保存に失敗しました。既存の確認待ちを表示しています。</p>' : ''}</header><main id="admin-content" class="view-${escape(current?.id ?? 'overview')}">${html(body)}</main></div></div>`;
+  return `<div class="admin-shell"><a class="admin-skip" href="#admin-content">本文へ</a><aside class="admin-sidebar"><p class="admin-brand"><a href="/admin/analytics/?view=overview">${brandLogo}</a><span>管理者画面</span></p><p class="admin-side-foot"><a href="/">HPへ戻る</a>${emailLogin ? '<br><a href="/admin/login/?logout=1">ログアウト</a>' : ''}</p><nav class="admin-nav-wide" aria-label="管理ページ">${navigation(view, false, counts, sections)}</nav><details class="admin-mobile-menu"><summary>管理メニュー <span>${escape(current?.label ?? '今日の要点')}</span>${reviewBadge(total)}</summary><nav aria-label="管理ページ">${navigation(view, true, counts, sections)}</nav></details></aside><div class="admin-workspace"><header class="admin-header">${kicker}<h1>${title}</h1>${lead ? `<p class="admin-lead">${lead}</p>` : ''}${updated || modeHtml ? `<div class="admin-meta">${updated}${html(modeHtml)}</div>` : ''}${html(statusHtml)}${reviews?.unavailable?.length ? '<p class="muted" role="status">一部の確認状態を取得できません。</p>' : ''}${reviews?.invalid ? `<p class="muted" role="status">確認対象の形式エラー ${reviews.invalid}件。取得できた項目を表示しています。</p>` : ''}${reviews?.syncFailed ? '<p class="muted" role="status">確認待ちの新規保存に失敗しました。既存の確認待ちを表示しています。</p>' : ''}${/class="signal signal-|tile-(?:up|flat|watch|down)/.test(html(body)) ? signalGuide() : ''}</header><main id="admin-content" class="view-${escape(current?.id ?? 'overview')}">${html(body)}</main></div></div>`;
 }
 
 export const adminLayoutStyles = `
 .admin-shell{
-  --page:${theme.page};--surface:${theme.surface};--alt:${theme.surfaceAlt};--ink:${theme.text};--muted:${theme.muted};
-  --accent:${theme.accent};--accent-hover:${theme.accentHover};--on-accent:${theme.accentText};--border:${theme.border};
-  --warning:${theme.warning};--danger:${theme.danger};
   color-scheme:light;background:var(--page);color:var(--ink);
   font-family:system-ui,-apple-system,"Hiragino Sans",Meiryo,sans-serif;
   font-size:16px;line-height:1.6;min-height:100vh;position:relative
@@ -185,8 +185,8 @@ export const adminLayoutStyles = `
   background:var(--surface);border-bottom:1px solid var(--border);
   padding:12px max(16px,env(safe-area-inset-right)) 16px max(16px,env(safe-area-inset-left))
 }
-.admin-brand{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin:0 0 8px}
-.admin-brand a{font-weight:700;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
+.admin-brand{flex-wrap:wrap;margin:0 0 8px}
+.admin-brand a{gap:8px;font-weight:700;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
 .admin-brand span{color:var(--muted);font-size:.875rem}
 .admin-group{border-top:1px solid var(--border)}
 .admin-group > summary{
@@ -212,22 +212,20 @@ export const adminLayoutStyles = `
 }
 .admin-workspace main{padding-top:0;padding-bottom:max(28px,env(safe-area-inset-bottom))}
 .admin-header{border-bottom:0;padding-bottom:16px}
-.admin-kicker{margin:0 0 2px;color:var(--muted);font-size:.8125rem;font-weight:650}
+.admin-kicker{margin:0 0 2px;color:var(--muted);font-size:.875rem;font-weight:650}
 .admin-header h1{margin:0;font-size:clamp(1.55rem,2.3vw,2rem);line-height:1.35;font-weight:750}
 .admin-lead{max-width:55rem;margin:4px 0 0;color:var(--muted);font-size:.9375rem}
 .admin-meta{display:flex;align-items:center;gap:4px 16px;flex-wrap:wrap;margin-top:8px}
-.admin-updated{margin:0;color:var(--muted);font-size:.8125rem;font-variant-numeric:tabular-nums}
+.admin-updated{margin:0;color:var(--muted);font-size:.875rem;font-variant-numeric:tabular-nums}
 .admin-header .notice{font-size:.875rem;margin:8px 0 0}
 .admin-workspace :where(.num,.tile-value,.metric strong,.delta,.bar-value){font-variant-numeric:tabular-nums lining-nums}
 .admin-workspace :where(h2,h3,h4,h5){line-height:1.4;font-weight:700}
-.admin-workspace h2{font-size:1.25rem;margin:0 0 .6rem}.admin-workspace section section{margin:16px 0}.admin-workspace main>section{margin:0;padding:20px 0 24px;border:0;border-top:1px solid var(--border);border-radius:0;min-width:0}
+.admin-workspace h2{font-size:1.25rem;margin:0 0 .6rem}.admin-workspace section section{margin:16px 0}
 .admin-workspace h3{font-size:1.25rem;margin:1rem 0 .45rem}
 .admin-workspace h4{font-size:1.125rem;margin:.8rem 0 .4rem}
 .admin-workspace h5{font-size:.9375rem;margin:.75rem 0 .35rem}
 .admin-workspace p.muted,.admin-workspace .data-empty{font-size:.875rem;color:var(--muted);line-height:1.6}
-.admin-workspace .table-wrap table{font-size:.875rem}
 .admin-workspace .table-wrap th,.admin-workspace .table-wrap td{padding:.65rem .65rem;vertical-align:top}
-.admin-workspace .table-wrap thead th{font-size:.8125rem;line-height:1.45;color:var(--muted);font-weight:700}
 .admin-workspace .table-wrap tbody .num{font-size:.9375rem;font-weight:600;color:var(--ink)}
 .admin-workspace .more>summary{font-size:.9375rem;min-height:40px;padding-block:8px}
 .admin-workspace :where(img,svg,table){max-width:100%}
@@ -238,7 +236,7 @@ export const adminLayoutStyles = `
     min-height:100vh
   }
   .admin-header,.admin-workspace main{padding-left:clamp(20px,3vw,32px);padding-right:clamp(20px,3vw,32px)}
-  .admin-nav-wide{display:block}.admin-mobile-menu{display:none}.admin-group > ul{display:grid;padding-bottom:5px}.group-name{font-size:12px;font-weight:700;color:var(--muted);margin:8px 4px 2px}.admin-group a{min-height:34px;padding:5px 10px;font-size:15px}
+  .admin-nav-wide{display:block}.admin-mobile-menu{display:none}.admin-group > ul{display:grid;padding-bottom:5px}.group-name{font-size:.875rem;font-weight:700;color:var(--muted);margin:8px 4px 2px}.admin-group a{min-height:34px;padding:5px 10px;font-size:15px}
   .admin-group > summary{min-height:32px;padding-top:12px;color:var(--muted);font-size:.875rem;cursor:default}
   .admin-group > summary::-webkit-details-marker{display:none}
   .admin-group > summary::marker{content:""}
@@ -252,13 +250,13 @@ export const adminLayoutStyles = `
 
 // 数字・補足・操作を近づけ、本文を同じ左端から読めるようにする。
 export const adminReadingStyles = `
-.admin-meta :is(.local-mode,.preview-mode){display:inline-flex;align-items:center;margin:0;padding:3px 8px;border-radius:4px;font-size:.8125rem;line-height:1.5;font-weight:650}
+.admin-meta :is(.local-mode,.preview-mode){display:inline-flex;align-items:center;margin:0;padding:3px 8px;border-radius:4px;font-size:.875rem;line-height:1.5;font-weight:650}
 .admin-meta .local-mode{background:var(--alt);color:var(--accent)}
-.admin-meta .preview-mode{background:color-mix(in srgb,var(--warning) 8%,var(--surface));color:var(--warning);border:1px solid var(--warning)}
-.admin-comparison{margin-top:8px;padding:5px 10px;background:var(--alt);border-radius:4px;font-size:.875rem;color:var(--ink)}
+.admin-meta .preview-mode{background:${statuses.warning.face};color:var(--warning);border:1px solid var(--warning)}
+.admin-comparison{margin-top:8px;padding:5px 10px;font-size:.875rem;color:var(--ink)}
 .admin-comparison summary{cursor:pointer;font-weight:650;padding-block:4px}
 .admin-comparison p{margin:6px 0}
-.operation-alert{margin:12px 0;padding:12px 14px;background:color-mix(in srgb,var(--warning) 8%,var(--surface));border-inline-start:4px solid var(--warning);border-radius:4px}
+.operation-alert{margin:12px 0;padding:12px 14px;background:${statuses.warning.face};border-inline-start:4px solid var(--warning);border-radius:4px}
 .operation-alert>strong{color:var(--warning);font-size:1rem}
 .operation-alert p{margin:4px 0 0;line-height:1.6}
 .operation-alert a{display:inline-flex;align-items:center;min-height:44px}
@@ -267,13 +265,6 @@ export const adminReadingStyles = `
 .admin-workspace .panel-top{align-items:baseline;gap:4px 16px;justify-content:flex-start;margin-bottom:8px}
 .admin-workspace .panel-top>a{font-size:.875rem;display:inline-flex;align-items:center;min-height:32px;overflow-wrap:anywhere}
 .admin-workspace .panel-top h2{margin:0 0 4px}
-.admin-workspace .tiles{gap:0;margin:10px 0 8px;border-block:1px solid var(--border);grid-template-columns:repeat(auto-fit,minmax(min(144px,100%),1fr))}
-.admin-workspace .tile{min-width:0;gap:4px;padding:12px 14px 12px 0;border:0;border-radius:0;background:transparent;overflow-wrap:anywhere}
-.admin-workspace .tile-label{font-size:.875rem;line-height:1.5;word-break:auto-phrase}
-.admin-workspace .tile-value{font-size:clamp(1.6rem,2.3vw,2rem);font-weight:750}
-.admin-workspace .tile .spark{height:24px;margin-top:2px;max-width:180px}
-.admin-workspace .chart{border:0;border-radius:0;padding:10px 0}
-.admin-workspace .notice{border-left:0;border-radius:4px;padding:10px 12px}
 .admin-workspace .split{gap:24px}
 .admin-workspace .page-summary .split{grid-template-columns:1fr;gap:0}
 .admin-workspace .page-summary .split>div{padding-top:8px}
@@ -281,19 +272,17 @@ export const adminReadingStyles = `
 .admin-workspace .page-summary .split p{margin:0}
 .admin-workspace .page-summary .split .fact-points{margin:0}
 .admin-workspace .page-summary .split>div+div{margin-top:12px;padding-top:12px;border-top:1px solid var(--border)}
-.page-summary .tile-label{min-height:3em}
+.page-summary .tile-label,.overview-focus .tile-label{min-height:3em}
 .admin-workspace .overview-contacts{padding-block:14px 16px}
 .overview-contact-counts{display:flex;flex-wrap:wrap;gap:4px 28px;margin:0 0 4px;align-items:baseline}
 .overview-contact-counts>div{display:flex;align-items:baseline;gap:8px}
 .overview-contact-counts dt{font-size:.875rem;color:var(--muted)}
 .overview-contact-counts dd{margin:0;font-size:1.5rem;font-weight:750;line-height:1.4;font-variant-numeric:tabular-nums}
-.overview-contact-counts small{font-size:.75rem;font-weight:500;margin-left:2px}
+.overview-contact-counts small{font-weight:500;margin-left:2px}
 .overview-contacts>p{margin:4px 0 0}
-.overview-focus .tile:first-child .tile-value{color:var(--accent)}
-.overview-focus .tile-label{min-height:3em}
 .overview-focus .overview-period{margin:0}
 .admin-workspace .overview-focus .panel-top{margin-bottom:3px}
-.overview-priority .hero{padding:14px 16px;margin-top:8px;background:var(--alt);border:0;border-radius:6px}
+.overview-priority .hero{padding:14px 16px;margin-top:8px;background:var(--surface);border:1px solid var(--border);border-inline-start:4px solid var(--accent);border-radius:10px}
 .overview-priority .hero-label{display:none}
 .overview-priority .hero h3{margin:0 0 6px}
 .overview-priority .hero .priority{background:var(--surface)}
@@ -328,32 +317,23 @@ export const adminReadingStyles = `
     .admin-workspace .overview-focus .tiles :is(.spark,.spark-empty){grid-row:3}
   }
 }
-@media(min-width:1100px){.overview-focus .tiles{grid-template-columns:repeat(5,minmax(0,1fr))}}
 @media(max-width:650px){
-  .admin-workspace main>section{padding:16px 0 20px}
-  .admin-workspace .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .admin-workspace .tile{padding:10px 8px 10px 0}
-  .admin-workspace .overview-focus .tiles{grid-template-columns:1fr}
-  .overview-focus .tile{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:2px 10px;align-items:baseline;border-bottom:1px solid var(--border)}
-  .overview-focus .tile:last-child{border-bottom:0}
+  .overview-focus .tile{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:2px 10px;align-items:baseline}
   .overview-focus .tile-label{min-height:0;grid-column:1;grid-row:1/span 2}
   .overview-focus .tile-value{grid-column:2;grid-row:1}
   .overview-focus .tile .delta{grid-column:2;grid-row:2}
   .overview-focus .tile .spark,.overview-focus .tile .spark-empty{grid-column:2;grid-row:3}
-  .overview-focus .tile .spark{height:16px}
-  .overview-focus .tile .delta{font-size:.8125rem;gap:2px}
-  .overview-focus .tile{padding-block:8px}
+  .admin-workspace .overview-focus .tile .spark{height:16px}
+  .overview-focus .tile .delta{font-size:.875rem;gap:2px}
   .overview-contact-counts{gap:8px 14px}
   .overview-contact-counts>div{display:grid;gap:0;min-width:0}
-  .overview-contact-counts dt{font-size:.8125rem}
   .overview-priority .hero{padding:12px}
   .overview-priority .hero-body{grid-template-columns:auto minmax(0,1fr);gap:8px}
   .overview-priority .hero .priority{min-width:42px;padding:6px}
   .overview-priority .hero .priority strong{font-size:24px}
   .admin-workspace .contact-toolbar a{font-size:.875rem;padding-inline:10px}
-  .admin-workspace .contact-overview .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}
-  .contact-overview .tile-label{min-height:3em}
-  .contact-overview .tile .delta{font-size:.75rem}
+  /* 増減の札が隣の枠へはみ出さないよう、比較のある件数だけを1行に広げる。 */
+  .admin-workspace .contact-overview .tiles>.tile:first-child{grid-column:1/-1}
   .admin-workspace .contact-records .contact-filters{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px}
   .admin-workspace .contact-records .contact-filters :is(label,select,input){min-width:0;width:100%}
   /* 比較項目の多い表では、狭い画面で各行の項目名と値を同時に読めるようにする。 */
@@ -363,6 +343,6 @@ export const adminReadingStyles = `
   .admin-workspace .stacked-table tbody :is(th,td){min-width:0;border:0;padding:0;overflow-wrap:anywhere;white-space:normal;text-align:left}
   .admin-workspace .stacked-table tbody th{grid-column:1/-1;font-size:.9375rem;font-weight:700}
   .admin-workspace .stacked-table tbody td:not(.num){grid-column:1/-1}
-  .admin-workspace .stacked-table tbody td::before{content:attr(data-column-label);display:block;color:var(--muted);font-size:.75rem;font-weight:500;line-height:1.45;margin-bottom:2px;word-break:auto-phrase}
+  .admin-workspace .stacked-table tbody td::before{content:attr(data-column-label);display:block;color:var(--muted);font-size:.875rem;font-weight:500;line-height:1.45;margin-bottom:2px;word-break:auto-phrase}
 }
 `;

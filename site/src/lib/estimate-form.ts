@@ -2,6 +2,7 @@ import { workCalendar } from './working-days.mjs'
 import { formatDifference, duration as time, taskName, inputReview, formatRuns,
   format as fmt, wholeYen as yen, yen as unitYen, stepTime as seconds, assumption, timeChange, changeLabel } from './estimate-review.mjs'
 import { handoff } from './estimate-contact.mjs'
+import { playCount } from './count-number'
 import { activeMonths, trialMonths, setupMonths, projectedMinutes, exampleFrequency, volumeFor, frequencyFromTotal, workloadIssue, estimate, tasksInGroup, tasks, version, sampleMethod, flows, quoteExamples, quoteRoles, maxSteps } from './ai-estimate.mjs'
 
 const panel = document.querySelector<HTMLElement>('#estimator')!
@@ -36,6 +37,7 @@ let lastQuote = 'normal'
 const priority = get<HTMLSelectElement>('select[name=target]')
 const focus = get<HTMLSelectElement>('select[name=focus]')
 const method = input('method')
+const planField = get<HTMLSelectElement>('select[name=plan]')
 const templates = Array.from(form.querySelectorAll<HTMLButtonElement>('[data-preset]'))
 function toggleDetail(field: HTMLInputElement, visible: boolean) {
   field.disabled = !visible
@@ -577,7 +579,9 @@ function explainThreshold(data: Params, sum: Totals, output: HTMLElement) {
   output.append(details)
   output = details
   show('AI利用料', yen(sum.monthlyAI))
-  show('支援料', yen(info.cost - sum.monthlyAI))
+  // どのサービスの料金で計算したかを、結果だけを見ても分かるようにする。
+  const planName = planField.selectedOptions[0]?.dataset.name
+  show('支援料' + (planName ? `（${planName}）` : ''), yen(info.cost - sum.monthlyAI))
   show('時間差 × 時給', yen(gross))
   show('月額と釣り合う短縮時間', '1回 約' + seconds(info.equalMinutes))
   const available = sum.oldUnit === null ? Infinity : sum.oldMinutes / sum.volume
@@ -638,6 +642,22 @@ function render(data: Params, sum: Totals) {
   line('p', assumption(flow.method), 'caption')
   line('p', monthlyTimeLabel(minutes),'lead')
   line('strong', time(minutes), minutes < 0 ? 'huge loss' : 'huge')
+  // 時間が短くなる結果だけ、0から積み上げて見せる（data/emphasis-motion.tsのresult）。増える結果は動かさない。
+  if (minutes >= 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const answer = output.lastElementChild!
+    const answerNumber = document.createElement('span')
+    const value = document.createElement('span')
+    const display = document.createElement('span')
+    answerNumber.dataset.countTo = String(minutes)
+    value.dataset.countValue = ''
+    value.textContent = answer.textContent
+    display.dataset.countDisplay = ''
+    display.ariaHidden = 'true'
+    answerNumber.append(value, display)
+    answer.replaceChildren(answerNumber)
+    const about = Number.isInteger(minutes) ? '' : '約'
+    playCount(answerNumber, { from: 0, to: Math.round(minutes), step: minutes < 60 ? 1 : minutes < 600 ? 5 : 60, format: value => about + time(value) })
+  }
   line('p', '1人1日平均 ' + seconds(minutes / people / days) + (minutes > 0 ? '短縮' : minutes < 0 ? '増加' : 'の差'))
   if (oldUnit !== null) stat('月の合計時間',time(sum.oldMinutes) + ' → ' + time(sum.newMinutes))
   if (!get('#repeat-note').hidden) line('p',get('#repeat-note').textContent!, 'notice')
@@ -964,7 +984,14 @@ if (localMode) {
   get('#save-purpose').innerText = '入力内容と結果をこのパソコンに期限を設けずに保存します。\nこのパソコンの管理画面で確認できます。'
 }
 form.noValidate = true
-const startWithQuote = new URLSearchParams(location.search).get('example') === 'quote'
+const startParams = new URLSearchParams(location.search)
+// サービスのページから来たときは、そのサービスの料金で始める。「日報の例に戻す」を押しても同じ料金に戻る。
+const startPlan = [...planField.options].find(option => option.dataset.service && option.dataset.service === startParams.get('plan'))
+if (startPlan) {
+  for (const option of planField.options) option.defaultSelected = option === startPlan
+  startPlan.selected = true
+}
+const startWithQuote = startParams.get('example') === 'quote'
 preset(startWithQuote ? 'quote' : 'daily')
 refresh()
 calc.disabled = false

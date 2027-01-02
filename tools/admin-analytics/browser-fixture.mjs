@@ -64,9 +64,26 @@ if (localData && existsSync(localHistory)) {
   historyDb = new DatabaseSync(localHistory, {readOnly:true});
 } else if (!localData) {
   historyDb = new DatabaseSync(':memory:');
-  for (const name of ['0001_analytics_history.sql', '0002_operation_runs.sql', '0003_monitor_history_indexes.sql']) {
+  for (const name of ['0001_analytics_history.sql', '0002_operation_runs.sql', '0003_monitor_history_indexes.sql', '0004_regional_ai_checks.sql', '0005_youtube_plans.sql']) {
     historyDb.exec(readFileSync(new URL('../../migrations/analytics/'+name, import.meta.url),'utf8'));
   }
+  // 地域別のAI引用。引用あり・掲載なし・判定保留・未記録の見え方を確かめる架空の手動記録。
+  (demo?.regional_ai.prompts ?? []).forEach((prompt, i) => {
+    const outcome = ['cited', 'absent', 'unclear', null, 'named'][i % 5];
+    if (outcome) historyDb.prepare('INSERT INTO regional_ai_checks VALUES(?,?,?,?,?,?)')
+      .run(prompt.id, i % 2 ? 'gemini-web' : 'chatgpt-web', '2026-12-28', outcome, outcome === 'cited' ? '/' : null, '2026-12-28T09:00:00Z');
+  });
+  // YouTube収録の一覧・台本・収録済みの見え方を確かめる架空の台本。
+  const workflow = {problem:'受付票を見ながら同じ内容を台帳へ打ち直している（確認用）',connections:['受付票','表計算の台帳','社内チャット'],
+    steps:['受付票を読み取る','台帳の下書きを作る','担当者が確かめて登録する'],
+    agent:['元の帳票は変えない','受付票が届いたとき','日付・品名・数量','内容ごとに担当へ','人が確かめてから登録','登録した日時を残す','担当者へ質問する']};
+  const plans = [
+    {id:'T01',title:'受付票の転記を減らす（確認用）',jobs:['総務・庶務'],industry:['倉庫'],theme:'転記',script:'',workflow,
+      notes:[['最初に伝えること',['転記の時間を測る','どこで止まるかを見る']],['仕事の流れ',['受付票を読み取る','担当者が確かめる']],['まとめ',['小さく試す']]]},
+    {id:'T02',title:'議事録の下書きを早く回す（確認用）',jobs:['営業'],industry:['製造'],theme:'議事録',script:'会議のあとに何を残すか',refdate:'2026-12-20'},
+    {id:'T03',title:'問い合わせの振り分け（確認用）',jobs:['営業'],industry:['倉庫','製造'],theme:'問い合わせ',script:'最初の返事を早くする',refdate:'2026-12-21'},
+  ];
+  for (const plan of plans) historyDb.prepare('INSERT INTO youtube_plans VALUES(?,?,?)').run(plan.id,JSON.stringify(plan),Number(plan.id==='T03'));
   const observed = '2026-12-22T16:00:00+09:00';
   const record = {origin:'https://senpai-lab.com', checked_at:observed, reports:{pages:{
     status:'ok', timezone:'Asia/Tokyo', state:'provisional', start:'2026-12-20', end:'2026-12-22',
@@ -149,6 +166,13 @@ const server = http.createServer(async (incoming, outgoing) => {
     if (url.pathname === '/') {
       outgoing.writeHead(302, { Location: (preview || localData) ? `http://127.0.0.1:${sitePort}/` : '/admin/analytics/' });
       outgoing.end();
+      return;
+    }
+    // 本番では公開サイトのファイルとして配られるロゴ。見本でも同じ見た目で確かめる。
+    const logo = url.pathname.match(/^\/images\/(senpai-lab-(?:mark|wordmark(?:-small)?)\.svg)$/);
+    if (logo) {
+      outgoing.writeHead(200, { 'Content-Type':'image/svg+xml' });
+      outgoing.end(readFileSync(new URL('../../site/public/images/' + logo[1], import.meta.url)));
       return;
     }
     const headers = new Headers();

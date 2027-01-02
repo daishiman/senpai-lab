@@ -1,6 +1,7 @@
 ---
 import SiteLink from './SiteLink.astro'
 import ActivityPhoto from './ActivityPhoto.astro'
+import EvidenceDisclosure from './EvidenceDisclosure.astro'
 import EvidenceLinks from './EvidenceLinks.astro'
 import PhraseText from './PhraseText.astro'
 import { articleLink } from '../data/articles'
@@ -10,10 +11,11 @@ import { formatSiteDate, servicePath, site } from '../lib/site-data'
 interface Props {
   work: Work
   heading?: 'h2' | 'h3'
+  /** 「確認した変化」に動きを付ける。事例が並ぶページでは1件目だけに使う。 */
+  highlight?: boolean
 }
 
-const { work, heading: Heading = 'h2' } = Astro.props
-const ReferenceHeading = Heading === 'h2' ? 'h3' : 'h4'
+const { work, heading: Heading = 'h2', highlight = false } = Astro.props
 const hasPhotos = Boolean(work.photos?.length)
 const services = site.services.filter(service => work.services.includes(service.slug))
 const summary = work.description ?? work.details?.context
@@ -21,15 +23,18 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
 ---
 
 <section id={work.id} class="activity-record" aria-labelledby={`${work.id}-title`}>
-  <p class="eyebrow">
-    {work.category}
-    {work.date && <time datetime={work.date}>{formatSiteDate(work.date)}</time>}
-  </p>
-  <Heading class="record-title" id={`${work.id}-title`}><PhraseText text={work.title} /></Heading>
+  {/* 章の見出しのときは帯にし、ほかの章の中の小見出し（h3）のときは文字だけにする。 */}
+  <div class:list={{ 'group-head': Heading === 'h2' }}>
+    <p class="eyebrow">
+      {work.category}
+      {work.date && <time datetime={work.date}>{formatSiteDate(work.date)}</time>}
+    </p>
+    <Heading class="record-title" id={`${work.id}-title`}><PhraseText text={work.title} /></Heading>
+  </div>
   <div class:list={['record-grid', { 'content-split': hasPhotos }]}>
     <div class="record-copy">
       {summary && <p><PhraseText text={summary} /></p>}
-      {work.details?.outcome && <div class="record-outcome"><strong>確認した変化</strong><p><PhraseText text={work.details.outcome} /></p></div>}
+      {work.details?.outcome && <div class="record-outcome"><strong>確認した変化</strong><p><PhraseText text={work.details.outcome} emphasis={highlight ? 'change' : undefined} /></p>{work.details.outcomeNote && <p class="record-note"><PhraseText text={work.details.outcomeNote} /></p>}</div>}
       {reading && <p><SiteLink class="text-link" href={reading.href}><PhraseText text={reading.label} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>}
       {work.details && (
         <details class="related-sources" data-motion-disclosure>
@@ -40,9 +45,11 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
           </dl>
         </details>
       )}
-      {work.references.length > 0 && (
-        <div class="record-references">
-          <ReferenceHeading>関連する発信</ReferenceHeading>
+      {/* 1件を主役にするページでは発信も並べ、一覧（h3）では件名と成果を読みやすいように畳む。 */}
+      {work.references.length > 0 && (Heading === 'h3'
+        ? <EvidenceDisclosure label="関連する発信を見る" references={work.references} />
+        : <div class="record-references">
+          <h3>関連する発信</h3>
           <EvidenceLinks references={work.references} />
         </div>
       )}
@@ -64,15 +71,15 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
 
 <style>
   .activity-record { scroll-margin-top: 1rem; }
-  :global(.section-nav) + .activity-record { border-top: 0; padding-block-start: 1rem; }
-  .activity-record .record-title { max-width: var(--reading-column); margin-bottom: .9rem; }
+  .record-title:is(h3) { max-width: var(--reading-column); margin-bottom: .9rem; }
   .activity-record time { margin-inline-start: .75rem; font-weight: 400; }
   .record-copy > p:first-child { margin-top: 0; }
-  .record-outcome { margin-block: .6rem; padding: .8rem 1rem; background: var(--surface-alt); border-radius: .4rem; }
+  .record-outcome { margin-block: .6rem; padding: .8rem 1rem; background: var(--surface-alt); border-radius: var(--radius-control); }
   .record-outcome strong { font-size: var(--type-small); color: var(--accent); }
   .record-outcome p { margin: .25rem 0 0; }
+  .record-outcome .record-note { color: var(--muted); font-size: var(--type-small); }
   .record-photos { display: grid; gap: 1rem; }
-  .record-references :is(h3, h4) { margin: 0 0 .35rem; font-size: var(--type-h4); }
+  .record-references h3 {margin: 0 0 .35rem; font-size: var(--type-h4); }
   .record-copy .record-references { margin-top: 1.1rem; }
   .case-details { margin: 0 0 .75rem; }
   .case-details dt { font-weight: 700; }

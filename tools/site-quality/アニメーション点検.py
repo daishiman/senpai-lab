@@ -3,21 +3,25 @@
 
 import argparse
 import json
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
 
+SITE = json.loads((Path(__file__).resolve().parents[2] / "site/src/data/site.json").read_text(encoding="utf-8"))
+SHIFT_Y = "element => Number.parseFloat(getComputedStyle(element).translate.split(' ')[1] ?? 0)"
+
+
 PROBE = """() => {
-  const probe = window.motionProbe = { css: [], headings: [], headingProperties: {}, counts: {} };
+  const probe = window.motionProbe = { css: [], scripted: [], counts: {}, together: [] };
   for (const type of ['animationstart', 'transitionrun']) {
     document.addEventListener(type, event => {
       probe.css.push({
         name: event.animationName ?? event.propertyName,
         target: event.target.tagName,
         pseudo: event.pseudoElement,
-        consultation: event.target.matches('[data-motion-cta]'),
         textMotion: event.target.closest('[data-text-motion]')?.dataset.textMotion ?? null,
         phrase: event.target.matches('.motion-phrase')
       });
@@ -25,50 +29,54 @@ PROBE = """() => {
   }
   const animate = Element.prototype.animate;
   Element.prototype.animate = function (frames, options) {
-    if (this.tagName === 'H2') {
-      const heading = this.id || this.textContent.trim();
-      probe.headings.push(heading);
-      const properties = Object.keys(Array.isArray(frames) ? frames[0] : frames)
-        .filter(key => !['offset', 'easing', 'composite'].includes(key));
-      (probe.headingProperties[heading] ??= []).push(...properties);
-    }
+    // 見出しの動きはCSSだけに任せる。JavaScriptからも動かすと、二重に動いて読み込む量も増える。
+    if (['H1', 'H2'].includes(this.tagName)) probe.scripted.push(this.id || this.textContent.trim());
     return animate.call(this, frames, options);
   };
   function sample() {
-    for (const number of document.querySelectorAll('[data-count-up]')) {
-      const key = number.dataset.countUp;
+    const moving = [];
+    for (const number of document.querySelectorAll('[data-count-to]')) {
+      const key = number.dataset.countTo;
       // HTMLの解析途中では、親の属性が先に作られ、数値を表示する子要素はまだ存在しないことがある。
-      const animation = number.querySelector('[data-count-animation]');
+      const animation = number.querySelector('[data-count-display]');
       const valueElement = number.querySelector('[data-count-value]');
       if (!animation || !valueElement) continue;
       const values = probe.counts[key] ??= [];
-      const value = animation.textContent || valueElement.textContent;
-      if (!values.includes(value)) values.push(value);
+      const value = number.hasAttribute('data-counting') ? animation.dataset.shown : valueElement.textContent;
+      if (values.at(-1) !== value) {
+        // 画面の外で開始の額へ替わる瞬間は、動きに数えない。
+        if (values.length && values.at(-1) !== valueElement.textContent) moving.push(key);
+        values.push(value);
+      }
     }
+    // 数字どうしだけでなく、一文と数字も同時に動かさない。終わり際の1割は、描画の遅れの分として見逃す。
+    if (moving.length) for (const phrase of document.querySelectorAll('[data-key-phrase]')) {
+      for (const { currentTime, effect } of phrase.getAnimations()) {
+        if (currentTime !== null && currentTime < effect.getComputedTiming().endTime * .9) moving.push('一文');
+      }
+    }
+    if (moving.length > 1) probe.together.push(moving);
     requestAnimationFrame(sample);
   }
   requestAnimationFrame(sample);
 }"""
 
 
+# ページの題名（h1）が、読み込みの直後に入ってくる形。章の見出しはscroll-motion.cssが全ページ共通で動かす。
 TEXT_MOTION = {
-    "/": ("stagger", ("services-title", "efficiency-practice-title", "reading", "next-step")),
-    "/services/": ("arrive", ()),
-    "/services/ai-adoption/": ("stagger", ("support", "approach")),
-    "/services/training/": ("stagger", ("support", "approach")),
-    "/services/workflows/": ("stagger", ("support", "approach")),
-    "/about/": ("arrive", ("how-we-support",)),
-    "/about/approach/": ("arrive", ("trial-title", "continue-title")),
-    "/works/": ("arrive", ()),
-    "/works/akashi-ai-lab/": ("stagger", ("lab-format-title",)),
-    "/works/hyogo-ai/": ("stagger", ("join-hyogo",)),
-    "/works/practice/": ("arrive", ()),
+    "/": "stagger",
+    "/services/": "arrive",
+    "/services/ai-adoption/": "stagger",
+    "/services/training/": "stagger",
+    "/services/workflows/": "stagger",
+    "/about/": "arrive",
+    "/about/approach/": "arrive",
+    "/works/": "arrive",
+    "/works/akashi-ai-lab/": "stagger",
+    "/works/hyogo-ai/": "stagger",
+    "/works/practice/": "arrive",
 }
 TEXT_ENTRY_ANIMATIONS = {"title-arrive", "phrase-arrive", "text-arrive", "item-arrive"}
-
-
-def motion_resource(page):
-    return page.evaluate("performance.getEntriesByType('resource').some(r => /mini[._-]/.test(r.name))")
 
 
 def probe(page):
@@ -81,6 +89,29 @@ def wait_css(page, name):
 
 def render_frames(page):
     page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))")
+
+
+def settle(target):
+    """位置が8回の描画で続けて変わらなくなるまで待つ。決まった秒数で待つと、速いPCでは長すぎ、混んだPCでは足りない。"""
+    target.evaluate("""element => new Promise((resolve, reject) => {
+      let last = null, same = 0, frames = 0;
+      const look = () => {
+        const top = Math.round(element.getBoundingClientRect().top);
+        same = top === last ? same + 1 : 0;
+        last = top;
+        if (same >= 8) resolve();
+        else if (++frames > 300) reject(new Error('位置が落ち着かない: ' + element.textContent.trim().slice(0, 30)));
+        else requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    })""")
+
+
+def press_in_place(page, button):
+    """人がマウスで押すのと同じに、画面を送らず見えている場所を押す。clickは固定の部品でも画面を送ることがある。"""
+    box = button.bounding_box()
+    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    render_frames(page)
 
 
 def text_entry_events(page):
@@ -96,7 +127,7 @@ def published_routes(page, origin):
 
 
 def check_text_markers(page, route):
-    entry, reveals = TEXT_MOTION.get(route, (None, ()))
+    entry = TEXT_MOTION.get(route)
     main = page.locator('main')
     heading = main.locator('h1')
     expect(heading).to_have_count(1)
@@ -107,7 +138,7 @@ def check_text_markers(page, route):
     }))''')
     if entry:
         assert markers.pop(0) == {"tag": "H1", "motion": entry, "id": heading.get_attribute('id') or ""}, (route, markers)
-    assert markers == [{"tag": "H2", "motion": "reveal", "id": id_} for id_ in reveals], (route, markers)
+    assert not markers, (route, "題名のほかに読み込み直後の動きが付いている", markers)
     phrases = heading.locator(':scope > .motion-phrase')
     assert phrases.count() == (2 if entry == "stagger" else 0), route
     assert heading.evaluate('''element => [element, ...element.querySelectorAll('.motion-phrase')].every(part => {
@@ -137,10 +168,15 @@ def check_link_contract(page, route):
 def check_text_contract(page, origin, report, original_text, routes=None):
     # 実際の公開ページ一覧から毎回対象を取り直し、新しく追加された記事・規約にも静的表示の契約を適用する。
     for route in routes if routes is not None else published_routes(page, origin):
-        entry, reveals = TEXT_MOTION.get(route, (None, ()))
+        entry = TEXT_MOTION.get(route)
         page.goto(origin + route, wait_until="domcontentloaded")
         check_text_markers(page, route)
         check_link_contract(page, route)
+        for name, selector in (("数字", "[data-count-to]"), ("一文", "[data-key-phrase]")):
+            assert page.locator(selector).count() <= 2, f"動かす{name}は1ページに2か所まで（site/src/data/emphasis-motion.ts）: {route}"
+        assert page.locator('.faq-section').evaluate_all('''sections => sections.every(section =>
+          [...section.querySelectorAll('.question')].filter(item => !item.closest('.more-fold')).length <= 5)'''), \
+            f"最初に見せる質問は5件まで（site/src/data/first-view.ts）: {route}"
         original_text[route] = page.locator('main h1, main h2').all_text_contents()
         if entry == "stagger":
             page.wait_for_function("window.motionProbe.css.filter(event => event.name === 'phrase-arrive').length >= 2")
@@ -158,42 +194,19 @@ def check_text_contract(page, origin, report, original_text, routes=None):
         else:
             render_frames(page)
             assert not text_entry_events(page), (route, text_entry_events(page))
-        assert not motion_resource(page), f"初期表示でMotionを取得している: {route}"
 
-        # 初期画面に含まれない見出しは、見出しそのものへ到達して初めて動く。
-        pending = page.locator('main h2[data-text-motion="reveal"]').evaluate_all('''headings => {
-          const header = document.querySelector('.site-header').offsetHeight;
-          const edge = Math.min(112, Math.floor(Math.max(0, innerHeight - header) / 5));
-          return headings.filter(heading => heading.getBoundingClientRect().top >= innerHeight - edge)
-            .map(heading => heading.id);
-        }''')
-        for id_ in pending:
-            page.locator(f'#{id_}').evaluate("element => element.scrollIntoView({block:'center',behavior:'instant'})")
-            page.wait_for_function("id => window.motionProbe.headings.includes(id)", arg=id_)
-
-        # 静止すべき見出しも本文の途中まで移動して確認する。
-        static_heading = page.locator('main h2:not([data-text-motion])').evaluate_all('''headings => {
-          return headings.findIndex(heading => heading.getClientRects().length && !heading.closest('dialog')
-            && heading.getBoundingClientRect().top >= innerHeight);
-        }''')
-        if static_heading >= 0:
-            page.locator('main h2:not([data-text-motion])').nth(static_heading).evaluate(
-                "element => element.scrollIntoView({block:'center',behavior:'instant'})")
-        page.evaluate("scrollTo({top:document.body.scrollHeight,behavior:'instant'})")
-        render_frames(page)
-        if pending:
-            page.evaluate("scrollTo({top:0,behavior:'instant'})")
+        # 章の見出しまで読み進め、ページの端まで行って戻っても、題名の動きは増えない。
+        heading = page.locator('main h2').evaluate_all('''headings => headings.findIndex(heading => heading.getClientRects().length
+          && !heading.closest('dialog') && heading.getBoundingClientRect().top >= innerHeight)''')
+        if heading >= 0:
+            page.locator('main h2').nth(heading).evaluate("element => element.scrollIntoView({block:'center',behavior:'instant'})")
             render_frames(page)
-            page.locator(f'#{pending[-1]}').evaluate("element => element.scrollIntoView({block:'center',behavior:'instant'})")
+        for place in ("document.body.scrollHeight", "0"):
+            page.evaluate(f"scrollTo({{top:{place},behavior:'instant'}})")
             render_frames(page)
-        actual = list(dict.fromkeys(probe(page)["headings"]))
-        assert set(pending).issubset(actual) and set(actual).issubset(reveals), (route, pending, actual)
-        # 文字のコントラストを保つため、移動だけが一度始まることを確認する。
-        for properties in probe(page)["headingProperties"].values():
-            assert properties == ["transform"], (route, properties)
-        assert bool(actual) == motion_resource(page), (route, actual)
+        assert not probe(page)["scripted"], (route, "見出しをJavaScriptで動かしている", probe(page)["scripted"])
         assert len(text_entry_events(page)) == (2 if entry == "stagger" else 1 if entry else 0), (route, text_entry_events(page))
-        report.append({"route": route, "entry": entry, "revealed": actual, "viewport": page.viewport_size})
+        report.append({"route": route, "entry": entry, "viewport": page.viewport_size})
 
 
 def check_text_without_javascript(page, origin, original_text):
@@ -204,9 +217,6 @@ def check_text_without_javascript(page, origin, original_text):
         check_text_markers(page, route)
         check_link_contract(page, route)
         assert page.locator('main h1, main h2').all_text_contents() == headings, route
-        assert page.locator('[data-motion-cta]').evaluate_all('''buttons => buttons.every(button =>
-          button.href && button.getClientRects().length && getComputedStyle(button, '::after').animationName === 'none'
-        )'''), route
         page.emulate_media(reduced_motion="reduce")
         assert page.locator('main').evaluate('''element => {
           const heading = element.querySelector('h1');
@@ -214,7 +224,6 @@ def check_text_without_javascript(page, origin, original_text):
             && Array.from(element.querySelectorAll('h1, h2, .motion-phrase')).every(part =>
               getComputedStyle(part).animationName === 'none');
         }'''), route
-        assert not motion_resource(page), route
 
 
 def wait_active_element(page, locator):
@@ -236,15 +245,15 @@ def wait_active_element(page, locator):
 
 
 def visible_count(page, value, reduce):
-    number = page.locator(f'[data-count-up="{value}"]').first
+    number = page.locator(f'[data-count-to="{value}"]').first
     number.evaluate("(element) => element.scrollIntoView({block:'center',behavior:'instant'})")
     if reduce:
         render_frames(page)
     else:
-        page.wait_for_function("value => window.motionProbe.counts[value]?.length > 1", arg=str(value))
+        page.wait_for_function("value => window.motionProbe.counts[value]?.length > 2", arg=str(value))
     page.wait_for_function("""value => {
-      const number = document.querySelector(`[data-count-up="${value}"]`);
-      return !number.hasAttribute('data-counting') && !number.querySelector('[data-count-animation]').textContent;
+      const number = document.querySelector(`[data-count-to="${value}"]`);
+      return !number.hasAttribute('data-counting') && !number.querySelector('[data-count-display]').dataset.shown;
     }""", arg=str(value))
     assert number.inner_text() == str(value)
     assert not number.evaluate("element => element.hasAttribute('data-counting')")
@@ -257,21 +266,13 @@ def check_home(page, origin, reduce):
         assert page.locator('.hero h1 span').first.evaluate("element => getComputedStyle(element).animationName === 'none'")
     else:
         wait_css(page, "phrase-arrive")
-    assert not motion_resource(page), "初期表示でMotionを取得している"
     assert page.locator('[data-display-photo]').nth(1).get_attribute("src") is None
     services = page.locator('#services')
     services.evaluate("(element) => element.scrollIntoView({block:'start',behavior:'instant'})")
-    visible_count(page, 3, reduce)
-    if reduce:
-        assert not motion_resource(page)
-        assert probe(page)["counts"].get("3") == ["3"]
-        assert not probe(page)["headings"]
-    else:
-        wait_css(page, "reveal-band")
+    render_frames(page)
+    if not reduce:
         wait_css(page, "draw-line")
-        page.wait_for_function("window.motionProbe.headings.length > 0")
-        assert motion_resource(page)
-        assert len(probe(page)["counts"]["3"]) > 1, probe(page)
+    assert not probe(page)["scripted"], "見出しをJavaScriptで動かしている"
 
     page.locator('[data-open-guide]').click()
     dialog = page.locator('#service-guide-dialog')
@@ -314,6 +315,335 @@ def check_home(page, origin, reduce):
     expect(photo).to_have_attribute("data-active", "", timeout=10000)
 
 
+def check_scroll_motion(page, origin, reduce):
+    """スクロールに合わせた動き（scroll-motion.css）が、軽い指定だけで動き、軽減設定で止まり、移動先を隠さないこと。"""
+    for route in ("/", "/services/", "/articles/"):
+        page.goto(origin + route, wait_until="load")
+        render_frames(page)
+        motions = page.evaluate("""() => document.getAnimations()
+          .filter(a => /^(card-rise|item-rise|title-rise|photo-near|pin-read)$/.test(a.animationName ?? ''))
+          .map(a => ({
+            name: a.animationName, clock: a.timeline instanceof DocumentTimeline,
+            properties: [...new Set(a.effect.getKeyframes().flatMap(Object.keys))]
+              .filter(key => !['offset', 'computedOffset', 'easing', 'composite'].includes(key))
+          }))""")
+        if reduce:
+            assert not motions, (route, motions)
+            moved = page.locator('main :is(section, .section-band, .group-card, .service-links > li, .title-text, .group-head > *, section > p)').evaluate_all(
+                "items => items.filter(item => getComputedStyle(item).translate !== 'none').map(item => item.outerHTML.slice(0, 80))")
+            assert not moved, (route, moved)
+            continue
+        names = {motion["name"] for motion in motions}
+        expected = {"/": {"card-rise", "item-rise", "photo-near"}, "/services/": {"card-rise", "item-rise"}, "/articles/": {"card-rise"}}[route]
+        # 見出しの文字の動きは、見出しのあるどのページにも付く。
+        expected = expected | {"title-rise"}
+        # 読み進みの線は題名を固定する画面だけに出る。トップとサービス一覧の狭い画面では、目次の帯がその役目をする。
+        if page.locator(".pin-track").evaluate_all("items => items.some(item => getComputedStyle(item).display !== 'none')"):
+            expected = expected | {"pin-read"}
+        else:
+            assert page.viewport_size["width"] < 1024 and route != "/articles/", (route, page.viewport_size)
+        assert expected <= names, (route, names)
+        for motion in motions:
+            # 位置と大きさだけなら、文字の並べ直しや塗り直しが起きない。
+            assert set(motion["properties"]) <= {"translate", "scale"}, (route, motion)
+            # すべてスクロールに合わせて動く。時間で動き続けるものを作らない。
+            assert not motion["clock"], (route, motion)
+
+    page.goto(origin + "/", wait_until="load")
+    card = page.locator('.section-band:has(#reading)')
+    if not reduce:
+        card.evaluate("element => scrollTo({top: scrollY + element.getBoundingClientRect().top - innerHeight, behavior: 'instant'})")
+        render_frames(page)
+        assert card.evaluate(SHIFT_Y) > 8, "画面の下端から入る面が動いていない"
+    card.evaluate("element => element.scrollIntoView({block: 'start', behavior: 'instant'})")
+    render_frames(page)
+    assert card.evaluate(SHIFT_Y) == 0, "読む位置に来た面が止まっていない"
+    check_text_motion(page, origin, reduce)
+
+    # サービス一覧・活動・明石AIラボは、面と一緒に上がる題名そのものが移動先になる。
+    for route in ("/", "/faq/", "/services/", "/works/", "/works/akashi-ai-lab/"):
+        check_outline_targets(page, origin + route)
+
+
+def check_text_motion(page, origin, reduce):
+    """見出しの文字が、画面の下端では下がり、読む位置では止まること。淡い緑の行と、読む文章は動かないこと。"""
+    page.goto(origin + "/about/profile/", wait_until="load")
+    render_frames(page)
+    title = page.locator('h2#principles-title')
+    words = title.locator(':scope > .title-text')
+    expect(words).to_have_count(1)
+    paragraph = page.locator('section:has(> h2#principles-title) > p').first
+    for target, mark in ((words, "見出しの文字"), (paragraph, "段落")):
+        target.evaluate("element => scrollTo({top: scrollY + element.getBoundingClientRect().top - innerHeight + 48, behavior: 'instant'})")
+        render_frames(page)
+        moved = target.evaluate(SHIFT_Y)
+        assert (moved > 4) if target is words and not reduce else (moved == 0), (mark, moved)
+        assert title.evaluate(SHIFT_Y) == 0, "見出しの淡い緑の行が動いている"
+        # 低い画面では、中央に来たとき動き終わる直前になる。1px未満は目に見えないので、残りがないことは画面の上で確かめる。
+        for block, rest in (("center", 1), ("start", .001)):
+            target.evaluate("(element, block) => element.scrollIntoView({block, behavior: 'instant'})", block)
+            render_frames(page)
+            left = target.evaluate(SHIFT_Y)
+            assert abs(left) < rest, (mark, block, left, "読む位置で止まっていない")
+
+
+def check_key_numbers(page, origin, reduce):
+    """料金は上から下がって正しい額で一度だけ止まり、上がらないこと。HTMLの文字は常に正しい額であること。"""
+    yen = lambda text: int(re.sub(r"\D", "", text))
+    for route in ("/", "/services/", "/services/workflows/", "/services/ai-adoption/", "/services/training/"):
+        page.goto(origin + route, wait_until="load")
+        # 冒頭の一文が動き終わってから数字を見る。順番待ちは別に確かめる。
+        numbers = page.locator('main [data-count-to][data-count-unit^="円"]')
+        assert numbers.count() == (2 if route in ("/services/workflows/", "/services/ai-adoption/") else 1), route
+        for number in numbers.all():
+            goal = number.get_attribute("data-count-to")
+            amount = number.evaluate("element => element.textContent")
+            assert yen(amount) == int(goal), (route, amount, "HTMLの金額が違う")
+            for _ in range(2):
+                number.evaluate("element => element.scrollIntoView({block: 'center', behavior: 'instant'})")
+                render_frames(page)
+                if not reduce:
+                    page.wait_for_function("goal => window.motionProbe.counts[goal].length > 3 && !document.querySelector(`[data-count-to='${goal}']`).hasAttribute('data-counting')", arg=goal)
+                assert number.evaluate("element => element.textContent") == amount, (route, "動きの途中の額が文字として残っている")
+                page.evaluate("scrollTo({top: 0, behavior: 'instant'})")
+                render_frames(page)
+            shown = probe(page)["counts"][goal]
+            # 読み込みの直後に画面の外で開始の額へ替わる。その前の1回だけは、見えない場所の正しい額が記録される。
+            values = [yen(text) for text in shown]
+            moved = values[1:] if values[0] == int(goal) else values
+            if reduce:
+                assert shown == [amount], (route, shown)
+            else:
+                assert moved[0] == int(number.get_attribute("data-count-from")) and moved[-1] == int(goal), (route, values)
+                assert moved == sorted(set(moved), reverse=True), (route, values, "料金が上がって見える")
+        assert not probe(page)["together"], (route, "複数の数字が同時に動いている")
+
+    if reduce:
+        return
+    # 一文が動き始めた直後に料金まで送っても、一文が止まってから数え始める。
+    page.goto(origin + "/services/workflows/", wait_until="load")
+    page.locator("main [data-key-phrase]").first.evaluate("element => element.scrollIntoView({block: 'center', behavior: 'instant'})")
+    wait_css(page, "key-phrase")
+    number = page.locator('main [data-count-to][data-count-unit^="円"]').first
+    number.evaluate("element => element.scrollIntoView({block: 'center', behavior: 'instant'})")
+    page.wait_for_function("element => element.hasAttribute('data-landed')", arg=number.element_handle())
+    assert not probe(page)["together"], ("一文と料金が同時に動いている", probe(page)["together"])
+    # 下端に少しだけ見えたまま止まっても、開始の額（100万円など）を残さない。
+    page.goto(origin + "/services/ai-adoption/", wait_until="load")
+    number = page.locator('main [data-count-to][data-count-unit^="円"]').last
+    place = """element => {
+      const dock = [...document.querySelectorAll('body *')].filter(item => getComputedStyle(item).position === 'fixed' && item.getClientRects().length)
+        .map(item => item.getBoundingClientRect()).filter(box => box.width > innerWidth * .9 && box.top > innerHeight / 2);
+      const edge = Math.min(innerHeight, ...dock.map(box => box.top)), box = element.getBoundingClientRect();
+      scrollTo({top: scrollY + box.top + box.height * .3 - edge, behavior: 'instant'});
+    }"""
+    number.evaluate(place)
+    page.wait_for_function("element => !element.hasAttribute('data-counting') && element.hasAttribute('data-landed')", arg=number.element_handle())
+    assert number.locator("[data-count-display]").get_attribute("data-shown") is None
+
+
+def check_estimate_plan(page, origin):
+    """サービスの料金から試算へ進むと、そのサービスの支援料が選ばれ、入力を戻しても変わらないこと。"""
+    plan = page.locator("select[name=plan]")
+    monthly = {service["slug"]: str(price["amount"]) for service in SITE["services"]
+               for price in service.get("prices", []) if price["unit"] == "month"}
+    for query, slug, name in (("?plan=workflows", "workflows", "業務自動化"), ("?plan=ai-adoption", "ai-adoption", "導入"),
+                              ("?plan=unknown", "ai-adoption", "導入"), ("", "ai-adoption", "導入")):
+        amount = monthly[slug]
+        page.goto(origin + "/ai-cost/" + query, wait_until="load")
+        expect(plan).to_have_value(amount)
+        expect(plan.locator("option:checked")).to_have_attribute("data-service", slug)
+        assert name in plan.locator("option:checked").text_content(), query
+        plan.select_option("0")
+        # 入力を変えたあとは「消して戻しますか？」と確かめられる。ここでは「はい」を選ぶ。
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator("form:has(select[name=plan])").evaluate("form => form.reset()")
+        expect(plan).to_have_value(amount)
+        expect(plan.locator("option:checked")).to_have_attribute("data-service", slug)
+    page.goto(origin + "/services/workflows/", wait_until="load")
+    assert page.locator('main a[href="/ai-cost/?plan=workflows"]').count(), "料金の欄から試算へのリンクがない"
+
+
+def check_key_phrases(page, origin, reduce):
+    """要点の一文は横から一度だけ入り、最後は元の位置で止まること。軽減設定では最初から止まっていること。"""
+    place = "element => {const style = getComputedStyle(element); return [style.translate, style.scale, style.opacity]}"
+    still = (["none", "none", "1"], ["0px", "1", "1"])
+    for route in ("/", "/services/workflows/", "/works/practice/", "/articles/find-the-first-task/"):
+        page.goto(origin + route, wait_until="load")
+        phrase = page.locator("main [data-key-phrase]").first
+        played = "() => window.motionProbe.css.filter(event => event.name === 'key-phrase').length"
+        for _ in range(2):
+            phrase.evaluate("element => element.scrollIntoView({block: 'center', behavior: 'instant'})")
+            render_frames(page)
+            if not reduce:
+                page.wait_for_function(f"({played})() === 1")
+                page.wait_for_function("() => !document.querySelector('main [data-key-phrase]').getAnimations().length")
+            assert phrase.evaluate(place) in still, (route, phrase.evaluate(place))
+            page.evaluate("scrollTo({top: 0, behavior: 'instant'})")
+            render_frames(page)
+        assert page.evaluate(played) == (0 if reduce else 1), (route, "一文の動きが一度だけでない")
+
+
+def check_folds(page, origin):
+    """続きは前の項目からそのまま並び、「閉じる」は続きの下にあること。閉じると前の項目とボタンが見えること。"""
+    for route in ("/services/workflows/", "/services/ai-adoption/", "/works/practice/", "/works/publishing/", "/about/profile/"):
+        page.goto(origin + route, wait_until="load")
+        folds = page.locator("main details.more-fold")
+        assert folds.count(), route
+        close_names = set()
+        for fold in folds.all():
+            button = fold.locator(":scope > summary")
+            button.click()
+            # 続きがいくつもあるページで、読み上げでもどれを閉じるボタンか分かること。
+            close_names.add(name := button.inner_text().strip())
+            assert re.fullmatch(r".+を\s*閉じる", name), (route, name)
+            # 件数を書いたボタンは、開いた先に同じ数の項目があること。
+            shown = re.search(r"（(\d+)件）", button.locator(".more-label").text_content())
+            items = fold.locator(":scope > .more-body").evaluate("body => (body.querySelector(':scope > :is(ul, ol, div)') ?? body).children.length")
+            assert not shown or int(shown[1]) == items, (route, name, items)
+            # 下からせり上がる途中の位置を測らないよう、動き終わる高さまで送る。
+            fold.evaluate("element => scrollTo({top: element.getBoundingClientRect().top + scrollY - innerHeight * .3, behavior: 'instant'})")
+            render_frames(page)
+            # 開いた中身が上から下りてくる間も、位置を測らない。
+            fold.evaluate("""element => Promise.all(element.querySelector(':scope > .more-body').getAnimations()
+              .filter(motion => motion.timeline === document.timeline).map(motion => motion.finished))""")
+            place = fold.evaluate("""element => {
+              const box = item => item.getBoundingClientRect();
+              const body = box(element.querySelector(':scope > .more-body')), button = box(element.querySelector(':scope > summary'));
+              return {before: body.top - box(element.previousElementSibling).bottom, after: button.top - body.bottom, end: box(element).bottom - button.bottom};
+            }""")
+            assert -1 <= place["before"] <= 33 and 8 <= place["after"] <= 40 and abs(place["end"]) <= 1, (route, place)
+            button.focus()
+            page.keyboard.press("Enter")
+            render_frames(page)
+            closed = fold.evaluate("""element => {
+              const button = element.querySelector(':scope > summary').getBoundingClientRect();
+              return {open: element.open, top: button.top, bottom: button.bottom, before: element.previousElementSibling.getBoundingClientRect().bottom, height: innerHeight};
+            }""")
+            assert not closed["open"] and 0 < closed["before"] < closed["top"] and closed["bottom"] <= closed["height"], (route, closed)
+            # キーボードで開いたときは、下へ動くボタンではなく続きの先頭へ移る。
+            page.keyboard.press("Enter")
+            render_frames(page)
+            opened = fold.evaluate("""element => {
+              const body = element.querySelector(':scope > .more-body');
+              return {open: element.open, focus: document.activeElement === body, top: body.getBoundingClientRect().top, height: innerHeight};
+            }""")
+            assert opened["open"] and opened["focus"] and 0 < opened["top"] < opened["height"], (route, opened)
+            button.focus()
+            page.keyboard.press("Enter")
+            render_frames(page)
+        assert len(close_names) == folds.count(), (route, "閉じるボタンの読み上げ名が重なっている", close_names)
+
+    # 途中で切れた共有URLでも、ボタンは使える。
+    page.goto(origin + "/services/workflows/#%E3%81", wait_until="load")
+    fold = page.locator("main details.more-fold").first
+    fold.locator(":scope > summary").focus()
+    page.keyboard.press("Enter")
+    expect(fold.locator(":scope > .more-body")).to_be_focused()
+
+    # 支援を選び分ける案内から、行き先の想定例が開いた状態で見える。
+    page.goto(origin + "/services/ai-adoption/", wait_until="load")
+    page.locator("main .example-next a").click()
+    expect(page).to_have_url(origin + "/services/workflows/#example-fax-order")
+    example = page.locator("#example-fax-order")
+    expect(example).to_have_attribute("open", "")
+    expect(example.locator(":scope > summary")).to_be_in_viewport()
+
+    # FAQ一覧でも6件目以降は「続き」に入る。共有URLで来たときは分野と続きの両方が開く。
+    page.goto(origin + "/faq/", wait_until="load")
+    later = page.locator(".faq-category .more-fold [data-faq-id]").first
+    target = later.get_attribute("id")
+    page.goto("about:blank")
+    page.goto(f"{origin}/faq/#{target}", wait_until="load")
+    expect(page.locator(f"#{target}")).to_have_attribute("open", "")
+    expect(page.locator(f"#{target} > summary")).to_be_in_viewport()
+
+
+# 目次移動と共有リンクは上部3分の1に残る欄を測る。本文の読める範囲では検索欄の位置を限定しない。
+STICKY_BOTTOM = """
+  const stickyBottom = (bars, topLimit = innerHeight / 3) => Math.max(...bars
+    .filter(bar => bar && getComputedStyle(bar).position === 'sticky')
+    .map(bar => bar.getBoundingClientRect())
+    .filter(box => box.top < topLimit)
+    .map(box => box.bottom));
+"""
+
+
+def check_outline_targets(page, url):
+    """動きの途中で位置が変わっても、目次から移動した見出しが、ヘッダー・目次・検索バーに隠れないこと。"""
+    page.goto(url, wait_until="load")
+    targets = page.locator('[data-page-outline] nav a[href^="#"]').evaluate_all("links => [...new Set(links.map(link => link.hash))]")
+    assert targets, url
+    for target in targets:
+        page.evaluate("scrollTo({top: 0, behavior: 'instant'})")
+        render_frames(page)
+        page.evaluate("hash => [...document.querySelectorAll('[data-page-outline] nav a')].find(link => link.hash === hash).click()", target)
+        render_frames(page)
+        position = page.evaluate("""hash => {
+          """ + STICKY_BOTTOM + """
+          const place = document.getElementById(decodeURIComponent(hash.slice(1)));
+          const heading = place.matches('h2, h3, summary') ? place : place.querySelector('h2, h3, summary') ?? place;
+          const bars = ['.site-header', '[data-find-bar]', ...(innerWidth < 1024 ? ['[data-page-outline]'] : [])]
+            .map(name => document.querySelector(name));
+          const end = scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+          return {top: heading.getBoundingClientRect().top, fixed: stickyBottom(bars), height: innerHeight, end};
+        }""", target)
+        assert position["top"] >= position["fixed"] - 1, (url, target, position)
+        assert position["end"] or position["top"] <= position["fixed"] + position["height"] * .3, (url, target, position)
+
+
+def check_targets_below_pinned_title(page, origin):
+    """共有URLと関連質問で開いた文章が、上に残る題名・検索バー・ヘッダーの下に隠れないこと。"""
+    hidden_by = """element => {
+      """ + STICKY_BOTTOM + """
+      const box = element.getBoundingClientRect();
+      const bars = [...document.querySelectorAll('.site-header, .find-bar, .pinned-title[data-stuck]')]
+        .filter(bar => bar.getClientRects().length);
+      return Math.round(stickyBottom(bars) - box.top);
+    }"""
+    for route, selector in (("/faq/", "details[data-faq-id]"), ("/works/practice/", "main article[id], details[data-faq-id]"),
+                            ("/services/workflows/", "details[data-faq-id]"), ("/works/hyogo-ai/", "details[data-faq-id]")):
+        page.goto(origin + route, wait_until="load")
+        targets = page.locator(selector).evaluate_all("items => items.filter(item => item.id).slice(0, 8).map(item => item.id)")
+        assert targets, route
+        for target in targets:
+            page.goto("about:blank")
+            page.goto(f"{origin}{route}#{target}", wait_until="load")
+            heading = page.locator(f'[id="{target}"] :is(summary, h2, h3, h4)').first
+            settle(heading)
+            covered = heading.evaluate(hidden_by)
+            assert covered <= 1, (route, target, covered)
+
+    # 目次で選んだ章が、着いた後に「いまの章」として示されること。余白だけを変えると1つ前の章になる。
+    page.goto(origin + "/articles/", wait_until="load")
+    article = page.locator('main a[href^="/articles/"]').first.get_attribute("href").split("#")[0]
+    for route in (article, "/services/workflows/"):
+        page.goto(origin + route, wait_until="load")
+        links = page.locator('[data-page-outline] nav a[href^="#"]')
+        for index in range(links.count()):
+            page.evaluate("scrollTo({top: 0, behavior: 'instant'})")
+            render_frames(page)
+            links.nth(index).evaluate("link => link.click()")
+            expect(links.nth(index)).to_have_attribute("aria-current", re.compile(".+"))
+
+    # 分野をまたぐ関連質問では、移動を始めた時点で行き先の面がまだ上がりきっていない。
+    page.goto(origin + "/faq/", wait_until="load")
+    first = page.locator('details[data-faq-id="first-task"]')
+    first.evaluate("""item => {
+      for (let fold = item.parentElement; fold; fold = fold.parentElement) if (fold.tagName === 'DETAILS') fold.open = true;
+      item.querySelector('summary').click();
+    }""")
+    link = first.locator('a[data-suggest][href^="#"]').first
+    suggested = link.get_attribute("data-suggest")
+    link.click()
+    question = page.locator(f'details[data-faq-id="{suggested}"]')
+    expect(question).to_have_js_property("open", True)
+    opened = question.locator(':scope > summary')
+    settle(opened)
+    covered = opened.evaluate(hidden_by)
+    assert covered <= 1, ("関連質問", suggested, covered)
+
+
 def check_sections(page, origin, reduce):
     page.goto(origin + "/services/workflows/", wait_until="load")
     page.locator('#agreement').evaluate("(element) => element.scrollIntoView({block:'center',behavior:'instant'})")
@@ -321,6 +651,11 @@ def check_sections(page, origin, reduce):
     assert not any(event["name"] == "reveal-rule" for event in probe(page)["css"])
     examples = page.locator('details.workflow-example')
     assert examples.count() >= 3
+    # 最初に見せる例は3件まで。残りは「ほかの想定例も見る」を押すと、その場で続きが並ぶ。
+    assert page.locator('details.workflow-example:visible').count() == 3
+    fold = page.locator('details.more-fold:has(details.workflow-example)')
+    fold.locator(':scope > summary').click()
+    expect(examples.last).to_be_visible()
     for example in examples.all():
         expect(example.locator('summary')).to_contain_text('想定例')
         if not example.evaluate("element => element.open"):
@@ -335,7 +670,7 @@ def check_sections(page, origin, reduce):
         page.goto(origin + route, wait_until="load")
         check_flow_motion(page, reduce)
     page.goto(origin + "/articles/", wait_until="load")
-    page.locator('.article-list li').last.evaluate("(element) => element.scrollIntoView({block:'center',behavior:'instant'})")
+    page.locator('.article-list > li').last.evaluate("(element) => element.scrollIntoView({block:'center',behavior:'instant'})")
     render_frames(page)
     assert not any(event["name"] in {"reveal-rule", "flow-connector"} for event in probe(page)["css"])
     page.goto(origin + "/articles/find-the-first-task/", wait_until="load")
@@ -393,8 +728,7 @@ def check_sections(page, origin, reduce):
         else:
             assert len(probe(page)["counts"]["120"]) > 1, probe(page)
         if reduce:
-            assert not motion_resource(page)
-            assert not probe(page)["headings"]
+            assert not probe(page)["scripted"]
             assert not probe(page)["css"]
 
 
@@ -426,40 +760,34 @@ def check_flow_motion(page, reduce):
 
 
 def check_motion_changes(page, origin):
-    # 最初から軽減する場合も、解除後にまだ読んでいない箇所で演出が動く。
+    # 軽減中に通り過ぎた線は解除しても引き直さず、章の見出しはスクロールに合わせた動きへ戻る。
     page.emulate_media(reduced_motion="reduce")
     page.goto(origin + "/", wait_until="load")
-    visible_count(page, 3, True)
-    assert not motion_resource(page) and not probe(page)["headings"]
-    page.emulate_media(reduced_motion="no-preference")
+    page.locator('#services').evaluate("element => element.scrollIntoView({block:'start',behavior:'instant'})")
     render_frames(page)
-    assert not motion_resource(page), "軽減中に通過したセクションが再演出された"
-    assert not text_entry_events(page), "軽減設定解除後に冒頭見出しが再演出された"
-
-    page.locator('#next-step').evaluate("element => element.scrollIntoView({block:'center',behavior:'instant'})")
-    page.wait_for_function("window.motionProbe.headings.includes('next-step')")
-    page.emulate_media(reduced_motion="reduce")
-    page.wait_for_function("!document.querySelector('[data-revealed]') && !document.querySelector('#next-step').getAnimations().length")
-    before = probe(page)
+    title_motions = "() => document.getAnimations().filter(animation => animation.animationName === 'title-rise').length"
+    for _ in range(2):
+        assert page.evaluate(title_motions) == 0, "軽減設定で見出しの動きが残っている"
+        page.emulate_media(reduced_motion="no-preference")
+        render_frames(page)
+        assert page.evaluate(title_motions) > 0, "軽減設定を解除しても見出しの動きが戻らない"
+        assert not any(event["name"] == "draw-line" for event in probe(page)["css"]), "軽減中に通過したセクションが再演出された"
+        assert not text_entry_events(page), "軽減設定解除後に冒頭見出しが再演出された"
+        page.emulate_media(reduced_motion="reduce")
+        render_frames(page)
     page.emulate_media(reduced_motion="no-preference")
-    render_frames(page)
-    assert probe(page)["headings"] == before["headings"]
-    assert not text_entry_events(page), "軽減設定の再解除後に冒頭見出しが再演出された"
-    assert sum(e["name"] == "reveal-band" for e in probe(page)["css"]) == sum(e["name"] == "reveal-band" for e in before["css"])
 
     # カウントアップの途中で軽減した場合は確定値へ直ちに戻り、解除しても再開しない。
-    page.goto(origin + "/", wait_until="load")
-    # 混雑したテスト環境でも途中変更を再現できるよう、この検査中だけ長めに動かす。
-    page.evaluate("document.documentElement.style.setProperty('--motion-count', '2000ms')")
-    number = page.locator('[data-count-up="3"]').first
+    page.goto(origin + "/works/", wait_until="load")
+    number = page.locator('[data-count-to="120"]').first
     number.evaluate("element => element.scrollIntoView({block:'center',behavior:'instant'})")
-    page.wait_for_function("document.querySelector('[data-count-up=\"3\"]').hasAttribute('data-counting')")
+    page.wait_for_function("window.motionProbe.counts['120'].length > 2")
     page.emulate_media(reduced_motion="reduce")
-    page.wait_for_function("!document.querySelector('[data-count-up=\"3\"]').hasAttribute('data-counting')")
-    assert number.inner_text() == "3"
+    page.wait_for_function("!document.querySelector('[data-count-to=\"120\"]').hasAttribute('data-counting')")
+    assert number.inner_text() == "120"
     page.emulate_media(reduced_motion="no-preference")
     render_frames(page)
-    assert number.inner_text() == "3"
+    assert number.inner_text() == "120"
     assert not number.evaluate("element => element.hasAttribute('data-counting')")
 
     # 開いたままのFAQも設定解除だけで動かない。次に開く操作では通常の演出を行う。
@@ -489,64 +817,50 @@ def check_motion_changes(page, origin):
     page.goto(origin + "/contact/", wait_until="load")
     check_flow_motion(page, False)
 
-    # 表示された無料相談ボタンの光も、軽減設定で止まり、解除だけでは再生されない。
+
+def check_press_motion(page, origin, reduce):
+    """ボタンは触れても位置が変わらず、押している間だけ沈むこと。矢印は触れたときに進む向きへ寄ること。"""
     page.goto(origin + '/', wait_until='load')
-    wait_css(page, 'cta-sheen')
-    page.emulate_media(reduced_motion='reduce')
-    page.wait_for_function("!document.querySelector('[data-motion-cta][data-revealed]')")
-    assert page.locator('[data-motion-cta]').first.evaluate("element => getComputedStyle(element, '::after').animationName === 'none'")
-    page.emulate_media(reduced_motion='no-preference')
-    render_frames(page)
-    assert sum(event['name'] == 'cta-sheen' and event['consultation'] for event in probe(page)['css']) == 1
-
-
-def check_consultation_sheen(page, origin, reduce):
+    button = page.locator('main a.action[data-contact-channel="google-form"]').first
+    expect(button).to_be_visible()
+    assert button.get_attribute('href').startswith('https://docs.google.com/forms/')
+    if page.viewport_size['width'] < 1024:
+        return
+    shape = "element => getComputedStyle(element).transform"
+    still = "element => element.getAnimations({subtree: true}).every(animation => animation.playState !== 'running')"
+    button.scroll_into_view_if_needed()
+    button.hover()
+    page.wait_for_function(still, arg=button.element_handle())
+    assert button.evaluate(shape) == 'none', '触れただけでボタンの位置が変わっている'
+    page.mouse.down()
+    if reduce:
+        render_frames(page)
+        assert button.evaluate(shape) == 'none', '軽減設定でボタンが沈んでいる'
+    else:
+        page.wait_for_function("element => getComputedStyle(element).transform === 'matrix(0.98, 0, 0, 0.98, 0, 0)'", arg=button.element_handle())
     page.mouse.move(0, 0)
-    page.goto(origin + '/', wait_until='load')
-    buttons = page.locator('[data-motion-cta]')
-    assert buttons.count() == 2
-    first, last = buttons.first, buttons.last
-    assert first.get_attribute('data-contact-channel') == 'google-form'
-    assert first.is_visible()
-    assert first.get_attribute('href').startswith('https://docs.google.com/forms/')
+    page.mouse.up()
 
-    def count_sheen():
-        return sum(event['name'] == 'cta-sheen' and event['consultation'] for event in probe(page)['css'])
-
-    if not reduce:
-        wait_css(page, 'cta-sheen')
-        assert count_sheen() == 1
-        page.wait_for_function("!document.querySelector('[data-motion-cta]').hasAttribute('data-revealed')")
+    link = page.locator('main a:has(> .motion-arrow):visible').first
+    arrow = link.locator(':scope > .motion-arrow')
+    assert arrow.evaluate(shape) == 'none'
+    link.hover()
+    if reduce:
+        render_frames(page)
+        assert arrow.evaluate(shape) == 'none', '軽減設定で矢印が動いている'
     else:
-        render_frames(page)
-        assert count_sheen() == 0
-
-    last.evaluate("element => element.scrollIntoView({block:'center',behavior:'instant'})")
-    if not reduce:
-        page.wait_for_function("window.motionProbe.css.filter(e => e.name === 'cta-sheen' && e.consultation).length === 2")
-        page.wait_for_function("!document.querySelector('[data-motion-cta][data-revealed]')")
-    else:
-        render_frames(page)
-        assert count_sheen() == 0
-        page.emulate_media(reduced_motion='no-preference')
-        render_frames(page)
-
-    first.evaluate("element => element.scrollIntoView({block:'center',behavior:'instant'})")
-    render_frames(page)
-    assert count_sheen() == (0 if reduce else 2), '再訪または軽減設定の解除で自動演出が再生された'
-    if not reduce and page.viewport_size['width'] >= 1024:
-        first.hover()
-        page.wait_for_function("window.motionProbe.css.filter(e => e.name === 'cta-sheen' && e.consultation).length === 3")
-        page.mouse.move(0, 0)
-        assert count_sheen() == 3
+        page.wait_for_function("element => getComputedStyle(element).transform === 'matrix(1, 0, 0, 1, 3, 0)'", arg=arrow.element_handle())
 
 
 def in_reading_area(element):
     return element.evaluate("""element => {
+      """ + STICKY_BOTTOM + """
       const rect = element.getBoundingClientRect();
       const header = document.querySelector('.site-header').getBoundingClientRect();
+      const bar = document.querySelector('[data-find-bar]');
+      const fixed = Math.max(header.bottom, stickyBottom([bar], Infinity));
       const center = Math.min(rect.bottom - 2, Math.max(rect.top + 2, (rect.top + rect.bottom) / 2));
-      return center >= header.bottom && center <= innerHeight;
+      return center >= fixed && center <= innerHeight;
     }""")
 
 
@@ -568,6 +882,11 @@ def check_navigation(page, origin, touch=False):
         trigger.focus()
         page.keyboard.press('Enter')
     expect(panel).to_be_visible()
+    # Safari系はリンクを押すとフォーカスの移動先が空になる。その時点で閉じると、項目を押しても移動できない。
+    trigger.focus()
+    trigger.evaluate("element => element.blur()")
+    expect(panel).to_be_visible()
+    trigger.focus()
     assert sorted(panel.locator('a').evaluate_all("links => links.map(link => link.getAttribute('href'))")) == [
         '/ai-cost/', '/services/ai-adoption/', '/services/training/', '/services/workflows/',
     ]
@@ -686,8 +1005,8 @@ def check_short_viewport(page, origin):
     page.wait_for_function('''selector => {
       const heading = document.querySelector(selector + ' > summary').getBoundingClientRect()
       const header = document.querySelector('.site-header').getBoundingClientRect()
-      const outline = innerWidth < 1024 ? document.querySelector('[data-follow-mobile]').getBoundingClientRect() : header
-      return heading.top >= Math.max(header.bottom, outline.bottom) && heading.bottom <= innerHeight
+      const bar = document.querySelector('[data-find-bar]').getBoundingClientRect()
+      return heading.top >= Math.max(header.bottom, bar.bottom) && heading.bottom <= innerHeight
     }''', arg=target)
     expect(destination.locator(f'[data-next] a[href="#{source}"]')).to_have_count(0)
     expect(destination.locator(f'[data-next] a[href="{target}"]')).to_have_count(0)
@@ -700,19 +1019,16 @@ def check_short_viewport(page, origin):
     expect(title).to_be_focused()
     page.go_back()
     expect(first.locator('summary')).to_be_focused()
-    # 絞り込み中の目次。別タブで開く操作は元のページに影響せず、通常移動は戻ると元の順で開く。
-    outline = page.locator('[data-follow-mobile] > details')
-    outline.evaluate("el => el.open = true")
-    link = outline.locator('a[href^="#faq-category-"]').first
+    # 絞り込み中の分野の移動。狭い画面は選択欄、広い画面は右の目次を使う。選択欄も目次のリンクを通る。
+    # 別タブで開く操作は元のページに影響せず、通常移動は戻ると元の順で開く。
+    link = page.locator('[data-page-outline] a[href^="#faq-category-"]').first
     link.evaluate('''el => {
       const event = new MouseEvent('click', { ctrlKey: true, bubbles: true, cancelable: true })
       document.addEventListener('click', e => e.preventDefault(), { once: true })
       el.dispatchEvent(event)
     }''')
     expect(query).to_have_value(value)
-    assert outline.evaluate('el => el.open')
-    link.focus()
-    page.keyboard.press('Enter')
+    page.locator('[data-find-select]').select_option(link.get_attribute('href'))
     expect(query).to_have_value('')
     page.go_back()
     expect(query).to_have_value(value)
@@ -733,7 +1049,12 @@ def check_short_viewport(page, origin):
     expect(origin_question.locator('summary')).to_be_focused()
     page.reload()
     expect(origin_question.locator('summary')).to_be_focused()
-    page.locator('[data-faq-clear]').click()
+    # 消すボタンは、言葉が入っているときだけ出る。
+    clear = page.locator('[data-faq-clear]')
+    expect(clear).to_be_hidden()
+    query.fill('研修')
+    clear.click()
+    expect(query).to_have_value('')
     query.fill("研修の費用はいくらですか？")
     hits = page.locator('details.question:not([hidden])')
     expect(hits.first.locator('summary')).to_be_visible()
@@ -756,6 +1077,158 @@ def check_short_viewport(page, origin):
 
 
 
+FIND_BARS = {
+    "/articles/": {"query": "#reading-query", "result": "[data-reading-result]", "clear": "[data-reading-clear]", "word": "議事録"},
+    "/faq/": {"query": "#faq-query", "result": "[data-faq-result]", "clear": "[data-faq-clear]", "word": "研修"},
+}
+
+
+def find_bar_position(page):
+    return page.evaluate("""() => {
+      const bar = document.querySelector('[data-find-bar]');
+      const box = bar.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, height: box.height, screen: innerHeight, sticky: getComputedStyle(bar).position === 'sticky',
+        header: document.querySelector('.site-header').getBoundingClientRect().bottom, overflow: document.documentElement.scrollWidth - innerWidth };
+    }""")
+
+
+def expect_results_below_bar(page, selector):
+    """検索・分類を変えたあと、件数の行がバーのすぐ下に見えること。"""
+    page.wait_for_function("""selector => {
+      const top = document.querySelector(selector).getBoundingClientRect().top;
+      return top >= document.querySelector('[data-find-bar]').getBoundingClientRect().bottom - 2 && top < innerHeight * .6;
+    }""", arg=selector)
+
+
+def scroll_into_list(page, route):
+    """一覧の途中まで送る。FAQは分野を全部開いて、長い一覧を作る。"""
+    if route == "/faq/":
+        page.evaluate("document.querySelectorAll('.faq-fold').forEach(fold => fold.open = true)")
+    for part in (.25, .5):
+        page.evaluate("""part => {
+          const list = document.querySelector('[data-find-bar]').parentElement.getBoundingClientRect();
+          scrollTo({ top: scrollY + list.top + list.height * part, behavior: 'instant' });
+        }""", part)
+        render_frames(page)
+        # 選択欄は読んでいる分野の名前に変わる。長い名前でも画面を横に広げない。
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (route, part, "横にはみ出している")
+
+
+def check_find_bar(page, origin):
+    """読みもの・FAQの検索と分類は、一覧の途中でも1行だけヘッダーの下に残る。"""
+    for route, part in FIND_BARS.items():
+        page.goto(origin + route, wait_until="load")
+        query = page.locator(part["query"])
+        scroll_into_list(page, route)
+        bar = find_bar_position(page)
+        assert bar["sticky"] and abs(bar["top"] - bar["header"]) <= 1, (route, bar)
+        assert bar["height"] <= 64 and bar["height"] / bar["screen"] <= .12, (route, bar)
+        assert bar["overflow"] <= 0, (route, bar)
+        expect(page.locator('[data-find-bar][data-stuck]')).to_have_count(1)
+        query.fill(part["word"])
+        expect(page.locator(part["result"])).to_contain_text("件／全")
+        expect_results_below_bar(page, part["result"])
+        page.locator(part["clear"]).click()
+        expect(query).to_have_value("")
+        expect(query).to_be_focused()
+        expect_results_below_bar(page, part["result"])
+
+        # 分類は、幅があればタブ（FAQは横の目次）、狭ければ選択欄で選ぶ。どちらも戻ると元に戻る。
+        select = page.locator('[data-find-select]')
+        tab = page.locator('[data-find-tab]').nth(1)
+        if select.is_visible():
+            before = select.input_value()
+            scroll_into_list(page, route)
+            value = select.locator('option').nth(2).get_attribute('value')
+            select.select_option(value)
+            expect(page).to_have_url(origin + route + value)
+            expect(select).to_have_value(value)
+            page.wait_for_function("""selector => {
+              const top = document.querySelector(selector).getBoundingClientRect().top;
+              return top >= document.querySelector('[data-find-bar]').getBoundingClientRect().bottom - 2 && top < innerHeight;
+            }""", arg=value)
+            page.go_back()
+            expect(page).to_have_url(origin + route)
+            if route == "/articles/":
+                expect(select).to_have_value(before)
+        elif tab.count():
+            scroll_into_list(page, route)
+            target = tab.get_attribute("href")
+            tab.click()
+            expect(page).to_have_url(origin + route + target)
+            expect(tab).to_have_attribute("aria-current", "true")
+            expect(page.locator('[data-reading-group]:not([hidden])')).to_have_count(1)
+            expect_results_below_bar(page, part["result"])
+            page.reload()
+            expect(tab).to_have_attribute("aria-current", "true")
+            page.go_back()
+            expect(page.locator('[data-find-tab]').first).to_have_attribute("aria-current", "true")
+            # 検索する前の一覧へ戻ったら検索結果を残さず、進むと検索結果に戻る。
+            total = page.locator('[data-article-text]').count()
+            shown = page.locator('[data-article-text]:not([hidden])')
+            tab.click()
+            query.fill(part["word"])
+            found = shown.count()
+            assert 0 < found < total, (route, found, total)
+            page.go_back()
+            expect(query).to_have_value("")
+            expect(shown).to_have_count(total)
+            page.go_forward()
+            expect(query).to_have_value(part["word"])
+            expect(shown).to_have_count(found)
+            # ほかの章へ移っても、検索結果は消さない。
+            page.evaluate("""() => {
+              const chapter = [...document.querySelectorAll('[data-page-outline] a[href^="#"]')].find(link => !document.querySelector(`[data-find-tab][href="${link.hash}"]`));
+              if (chapter) chapter.click(); else location.hash = '#main';
+            }""")
+            render_frames(page)
+            expect(query).to_have_value(part["word"])
+            page.go_back()
+            expect(query).to_have_value(part["word"])
+
+
+def check_find_bar_large_text(page, origin):
+    """文字を1.25倍にしても検索と選択欄は1行のまま、移動先の余白と同じ高さに収まること。"""
+    for route in FIND_BARS:
+        page.goto(origin + route, wait_until="load")
+        page.add_style_tag(content="html { font-size: 20px !important; }")
+        scroll_into_list(page, route)
+        bar = find_bar_position(page)
+        kept = page.evaluate("""() => {
+          const ruler = document.createElement('div');
+          ruler.style.cssText = 'position:absolute;height:var(--find-bar-height)';
+          document.body.append(ruler);
+          const height = ruler.getBoundingClientRect().height;
+          ruler.remove();
+          return height;
+        }""")
+        assert bar["sticky"] and bar["height"] <= kept + 1 and bar["overflow"] <= 0, (route, bar, kept)
+
+
+def check_find_bar_released(page, origin):
+    """背の低い画面や文字を大きくした画面では、本文を隠さないよう固定しない。"""
+    for route in FIND_BARS:
+        page.goto(origin + route, wait_until="load")
+        scroll_into_list(page, route)
+        bar = find_bar_position(page)
+        assert not bar["sticky"] and bar["bottom"] < bar["header"], (route, bar)
+        assert bar["overflow"] <= 0, (route, bar)
+
+
+def check_find_bar_without_javascript(page, origin):
+    """JavaScriptが動かないときは検索欄を出さず、分類のリンクと全件を読める。"""
+    for route, part in FIND_BARS.items():
+        page.goto(origin + route, wait_until="load")
+        expect(page.locator(part["query"])).to_be_hidden()
+        expect(page.locator('[data-find-select]')).to_be_hidden()
+        if route == "/articles/":
+            expect(page.locator('[data-find-tab]').first).to_be_visible()
+            expect(page.locator('[data-reading-group]').first).to_be_visible()
+        else:
+            expect(page.locator('.faq-category')).to_have_count(6)
+            expect(page.locator('.faq-category').first).to_be_visible()
+
+
 def check_social_switch(page, origin):
     page.goto(origin + "/about/", wait_until="load")
     footer = page.locator('.footer-brand > .social-links')
@@ -764,6 +1237,22 @@ def check_social_switch(page, origin):
     footer_links = footer.locator('[data-publication-channel]')
     contact = dock.locator('[data-interest-link="dock_contact"]')
     guide = dock.locator('[data-sns-follow-prompt]')
+    toggle = dock.locator('.dock-toggle')
+    width, height = page.viewport_size['width'], page.viewport_size['height']
+    narrow = width < 600
+    if narrow:
+        # 初めは2つの操作だけを見せ、隠れているSNSの件数をボタンの名前で伝える。
+        expect(toggle).to_be_visible()
+        expect(toggle).to_have_attribute('aria-expanded', 'false')
+        expect(toggle).to_have_accessible_name(f'SNS一覧（{dock_links.count()}件）')
+        assert toggle.get_attribute('aria-controls') == dock.locator('.dock-links').get_attribute('id')
+        expect(contact).to_be_visible()
+        expect(dock.locator('[data-publication-channel]:visible')).to_have_count(0)
+        toggle.click()
+        expect(toggle).to_have_attribute('aria-expanded', 'true')
+        check_social_panel(page, dock, toggle)
+    else:
+        expect(toggle).to_be_hidden()
     assert ''.join(guide.text_content().split()) == 'AI情報を発信中フォローお願いします'
     assert dock.get_attribute('aria-describedby') == guide.get_attribute('id')
     expect(dock_links.first).to_have_accessible_name('YouTubeのチャンネルを見る')
@@ -775,7 +1264,6 @@ def check_social_switch(page, origin):
     expect(audio).to_have_accessible_name('stand.fmのチャンネルを聴く')
     expect(audio.locator('svg path')).to_have_count(1)
     expect(dock_links.first).to_be_visible()
-    width, height = page.viewport_size['width'], page.viewport_size['height']
     if width >= 1200 and height >= 600:
         expect(guide).to_be_visible()
         expect(footer).to_be_hidden()
@@ -804,6 +1292,8 @@ def check_social_switch(page, origin):
         dock_links.first.focus()
         footer.evaluate("element => element.scrollIntoView({block:'center', behavior:'instant'})")
         expect(dock_links.first).to_be_hidden()
+        expect(toggle).to_be_hidden()
+        expect(toggle).to_have_attribute('aria-expanded', 'false')
         expect(footer_links.first).to_be_focused()
         expect(footer_links.first).to_have_accessible_name('YouTubeのチャンネルを見る')
         expect(footer_links.first).to_be_in_viewport()
@@ -817,8 +1307,90 @@ def check_social_switch(page, origin):
             expect(dock_links.first).to_be_focused()
             page.set_viewport_size({"width": width, "height": height})
             expect(contact).to_be_visible()
+            # 戻した位置でフッターが見えるかによらず、同じSNSを選んだままにする。
+            page.wait_for_function("""() => {
+              const active = document.activeElement;
+              return active.dataset.publicationChannel === 'youtube' && active.getClientRects().length > 0;
+            }""")
         page.evaluate("scrollTo({top: 0, behavior:'instant'})")
-        expect(dock_links.first).to_be_visible()
+        if not narrow:
+            expect(dock_links.first).to_be_visible()
+            return
+        expect(toggle).to_be_visible()
+        if width == 375:
+            # ボタンを選んだまま広げると先頭のSNSへ移り、狭めると一覧を開いて同じSNSを残す。
+            toggle.focus()
+            page.set_viewport_size({"width": 1200, "height": 600})
+            expect(toggle).to_be_hidden()
+            expect(dock_links.first).to_be_focused()
+            page.set_viewport_size({"width": width, "height": height})
+            expect(toggle).to_have_attribute('aria-expanded', 'true')
+            expect(dock_links.first).to_be_focused()
+            page.keyboard.press('Escape')
+        # ボタンを選んだままフッターへ進むと、フッターの先頭のSNSへ移る。
+        expect(toggle).to_have_attribute('aria-expanded', 'false')
+        toggle.focus()
+        footer.evaluate("element => element.scrollIntoView({block:'center', behavior:'instant'})")
+        expect(toggle).to_be_hidden()
+        expect(footer_links.first).to_be_focused()
+        page.evaluate("scrollTo({top: 0, behavior:'instant'})")
+        expect(toggle).to_be_visible()
+
+
+def check_social_panel(page, dock, toggle):
+    """開いた一覧に全SNSが収まり、どの閉じ方でもフォーカスと読む位置を失わないことを確認する。"""
+    panel = dock.locator('.dock-links')
+    links = panel.locator('[data-publication-channel]')
+    expect(panel.locator('[data-publication-channel]:visible')).to_have_count(links.count())
+    layout = panel.evaluate("""panel => {
+      const box = panel.getBoundingClientRect();
+      const header = document.querySelector('.site-header').getBoundingClientRect();
+      const dock = panel.closest('.social-dock').getBoundingClientRect();
+      const links = [...panel.querySelectorAll('[data-publication-channel]')];
+      return {
+        panelFits: box.left >= 0 && box.right <= innerWidth && box.top >= header.bottom - 1 && box.bottom <= dock.top + 1
+          && panel.scrollWidth <= panel.clientWidth,
+        pageFits: document.documentElement.scrollWidth <= innerWidth,
+        columns: new Set(links.map(link => Math.round(link.getBoundingClientRect().left))).size,
+        badLinks: links.filter(link => {
+          const rect = link.getBoundingClientRect();
+          const name = link.querySelector('.social-name');
+          const text = name.innerText.trim();
+          return rect.width < 44 || rect.height < 56 || rect.left < box.left || rect.right > box.right
+            || rect.top < box.top || rect.bottom > box.bottom || link.scrollWidth > link.clientWidth
+            || !text || !link.getAttribute('aria-label').includes(text) || parseFloat(getComputedStyle(name).fontSize) < 13;
+        }).map(link => link.dataset.publicationChannel),
+      };
+    }""")
+    assert layout == {'panelFits': True, 'pageFits': True, 'columns': 3, 'badLinks': []}, layout
+
+    def expect_closed():
+        expect(toggle).to_have_attribute('aria-expanded', 'false')
+        expect(panel).to_be_hidden()
+
+    links.first.focus()
+    page.keyboard.press('Escape')
+    expect_closed()
+    expect(toggle).to_be_focused()
+    toggle.click()
+    expect(panel).to_be_visible()
+    toggle.click()
+    expect_closed()
+    # SNSを選んだまま外側を押しても、フッターへ画面が飛ばない。
+    toggle.click()
+    links.first.focus()
+    scroll = page.evaluate("scrollY")
+    page.mouse.click(5, page.locator('.site-header').bounding_box()['height'] + 10)
+    expect_closed()
+    render_frames(page)
+    assert page.evaluate("scrollY") == scroll, '一覧の外側を押すと画面の位置が変わります'
+    assert not page.evaluate("document.activeElement.matches('[data-publication-channel]')")
+    toggle.click()
+    expect(panel).to_be_visible()
+    page.locator('.site-header .brand').focus()
+    expect_closed()
+    toggle.click()
+    expect(panel).to_be_visible()
 
 
 def check_social_directory(page, origin):
@@ -850,7 +1422,7 @@ def check_service_reading(page, origin):
     if page.viewport_size['width'] >= 1024:
         current = page.locator('[data-outline-current]')
         expect(current).to_be_hidden()
-        outline.locator(':scope > summary').click()
+        press_in_place(page, outline.locator(':scope > summary'))
         for target in ('#deliverables', '#cases'):
             page.locator(target).evaluate("el => el.scrollIntoView({block:'start', behavior:'instant'})")
             expect(current).to_have_text(page.locator(target).text_content().strip())
@@ -862,10 +1434,10 @@ def check_service_reading(page, origin):
               const button = box.querySelector('.outline-consultation').getBoundingClientRect()
               return hint.top > count.bottom && hint.bottom < button.top && el.scrollWidth <= el.clientWidth
             }''')
-        outline.locator(':scope > summary').click()
+        press_in_place(page, outline.locator(':scope > summary'))
         expect(current).to_be_hidden()
         expect(link).to_have_attribute('aria-current', 'location')
-        outline.locator(':scope > summary').click()
+        press_in_place(page, outline.locator(':scope > summary'))
         expect(current).to_be_visible()
     # 本文と同じ列に固定した見出しが、スクロール中に文章を切り取らないこと。
     heading = page.locator('#cases')
@@ -910,8 +1482,19 @@ def check_bounded_heading(page, selector):
 
 def check_service_list_reading(page, origin):
     page.goto(origin + '/services/', wait_until='load')
-    selector = '.service-entry .service-description' if page.viewport_size['width'] >= 1024 else '.service-entry .service-description h2'
-    check_bounded_heading(page, selector)
+    if page.viewport_size['width'] >= 1024:
+        check_bounded_heading(page, '.service-entry .service-description')
+        # 追従する説明文は、固定した題名の下で止まる。題名の裏に入ると1行目が読めない。
+        stops = page.locator('.service-entry .service-description').evaluate_all("""items => items.map(item => {
+          const title = getComputedStyle(item.closest('.service-entry').querySelector('.pinned-title'));
+          return [parseFloat(getComputedStyle(item).top), parseFloat(title.top) + parseFloat(title.height)];
+        })""")
+        assert stops and all(top >= title for top, title in stops), ('説明文が固定した題名に隠れます', stops)
+    else:
+        # 狭い画面では、追従する目次が今の見出しを示す。見出しまで固定すると本文が隠れる。
+        heading = page.locator('.service-entry .group-head h2').first
+        assert heading.evaluate("element => getComputedStyle(element).position !== 'sticky'"), '追従する目次と見出しが二重に固定されています'
+        assert page.locator('[data-page-outline]').evaluate("element => getComputedStyle(element).position === 'sticky'"), '狭い画面の目次が追従していません'
     assert page.locator('#service-difference').evaluate("element => getComputedStyle(element).position !== 'sticky'"), '比較見出しが本文を覆っています'
     assert page.locator('.service-comparison tbody tr').count() == 3
 
@@ -922,10 +1505,11 @@ def check_short_outline(page, origin):
         page.wait_for_function("document.fonts.status === 'loaded'")
         outline = page.locator('[data-page-outline]')
         expect(outline).to_have_count(1)
-        expect(outline.locator('details[open]')).to_have_count(0)
+        # 本文の横に並ぶ幅では目次だけを最初から開き、分野の内訳は閉じておく。
+        expect(outline.locator(':scope > details[open]')).to_have_count(1)
+        expect(outline.locator('.outline-subgroups[open]')).to_have_count(0)
         if route != '/contact/':
             expect(outline.locator('[data-interest-link="outline_contact"]')).to_be_visible()
-        outline.locator(':scope > details > summary').click()
         expect(outline.locator('nav')).to_be_visible()
         assert outline.evaluate('''element => {
           const box = element.getBoundingClientRect();
@@ -982,7 +1566,7 @@ def check_numbered_flows(page, origin):
               channel: link.dataset.contactChannel, href: link.getAttribute('href'),
               interest: link.dataset.interestLink, secondary: link.classList.contains('action-secondary')
             }))""")
-            contact = json.loads((Path(__file__).resolve().parents[2] / 'site/src/data/site.json').read_text())['contact']
+            contact = SITE['contact']
             expected = []
             if contact.get('formUrl'):
                 expected = [{'channel': 'google-form', 'href': contact['formUrl'], 'interest': interest, 'secondary': False}
@@ -1027,21 +1611,27 @@ def main():
                     def check(page, origin):
                         check_home(page, origin, motion == "reduce")
                         check_sections(page, origin, motion == "reduce")
-                        check_consultation_sheen(page, origin, motion == "reduce")
+                        check_scroll_motion(page, origin, motion == "reduce")
+                        check_key_numbers(page, origin, motion == "reduce")
+                        check_key_phrases(page, origin, motion == "reduce")
+                        check_folds(page, origin)
+                        check_press_motion(page, origin, motion == "reduce")
 
                     with_page(width, height, motion, check)
                     report["conditions"].append({"width": width, "height": height, "motion": motion})
-                    print(f"{width}px/{motion} 背景色、線、見出し、数値、写真の切り替え、ダイアログ、FAQを確認しました。", flush=True)
+                    print(f"{width}px/{motion} スクロールに合わせた動き、線、見出し、数値、写真の切り替え、ダイアログ、FAQを確認しました。", flush=True)
+                for width, height in ((390, 844), (1280, 800)):
+                    with_page(width, height, motion, check_targets_below_pinned_title)
+            report["auxiliary_checks"].append("共有URLと関連質問の移動先が、上に残る題名に隠れないこと（動きあり・軽減）")
+            print("共有URLと関連質問の移動先が、上に残る題名に隠れないことを確認しました。", flush=True)
             with_page(1280, 600, "reduce", check_motion_changes)
             report["auxiliary_checks"].append("軽減設定の双方向変更・再演出の抑制")
             print("軽減設定の双方向変更・再演出の抑制を確認しました。", flush=True)
             original_text = {}
             with_page(1280, 760, "no-preference", lambda page, origin: check_text_contract(page, origin, report["text_motion"], original_text))
-            # 大画面では初期表示に含まれるトップや活動ページの見出しも、小画面でスクロール演出を確認する。
+            # 大画面では最初から見えるトップや活動ページの見出しも、小さな画面で確かめる。
             with_page(375, 568, "no-preference", lambda page, origin: check_text_contract(
                 page, origin, report["text_motion"], original_text, ["/", "/works/akashi-ai-lab/", "/works/hyogo-ai/"]))
-            observed = {(row["route"], heading) for row in report["text_motion"] for heading in row["revealed"]}
-            assert observed == {(route, heading) for route, (_, reveals) in TEXT_MOTION.items() for heading in reveals}, observed
             with_page(375, 812, "reduce", lambda page, origin: check_text_without_javascript(page, origin, original_text), javascript=False)
             report["routes"] = sorted(original_text)
             report["auxiliary_checks"].append("全公開ページのテキスト演出指定・遅延読込・静的表示・JavaScript無効時の見出し")
@@ -1049,7 +1639,18 @@ def main():
             with_page(320, 568, "reduce", check_short_viewport)
             report["auxiliary_checks"].append("320×568pxの固定ナビ・キーボード操作・FAQ遷移")
             print("320×568pxの固定ナビ・キーボード操作・FAQ遷移を確認しました。", flush=True)
-            for width, height in ((320, 568), (375, 812), (1199, 600), (1200, 599), (1200, 600), (1600, 900)):
+            for width, height in ((320, 568), (390, 844), (768, 1024), (1024, 768), (1440, 900)):
+                with_page(width, height, "reduce", check_find_bar)
+            for width, height in ((320, 720), (390, 844)):
+                with_page(width, height, "reduce", check_find_bar_large_text)
+            with_page(390, 844, "reduce", check_estimate_plan)
+            report["auxiliary_checks"].append("サービスから試算へ進んだときの支援料")
+            for width, height in ((844, 390), (280, 568), (1280, 480)):
+                with_page(width, height, "reduce", check_find_bar_released)
+            with_page(390, 844, "reduce", check_find_bar_without_javascript, javascript=False)
+            report["auxiliary_checks"].append("読みもの・FAQの検索と分類の固定、途中での変更、戻る操作、固定しない条件、JavaScript無効時")
+            print("読みもの・FAQの検索と分類の固定、途中での変更、固定しない条件を確認しました。", flush=True)
+            for width, height in ((280, 568), (320, 568), (375, 812), (599, 812), (600, 812), (1199, 600), (1200, 599), (1200, 600), (1600, 900)):
                 with_page(width, height, "reduce", check_social_switch)
             with_page(1600, 900, "reduce", check_social_directory)
             report["auxiliary_checks"].append("SNSの表示境界・フッターへのフォーカス移管・全アカウントの到達性")

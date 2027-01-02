@@ -1,0 +1,35 @@
+---
+import SiteLink from './SiteLink.astro'
+import { site } from '../lib/site-data'
+
+interface Props {
+  current?: boolean
+  small?: boolean
+}
+
+// 人のマークと、輪郭で描いた文字の組。文字は「AI」だけをマークと同じ緑にし、下線を引く。
+// 小さく表示する所は、つぶれないよう調整した別の画像（-small）を使う。
+// 読み上げ・検索・印刷物からの貼り付けに使う文字は、画像とは別に残す。
+const { current = false, small = false } = Astro.props
+const mark = small ? { width: 23, height: 28 } : { width: 30, height: 36 }
+---
+
+<SiteLink class:list={['brand', { 'brand-small': small }]} href="/" aria-current={current ? 'page' : undefined}>
+  <img src="/images/senpai-lab-mark.svg?v=20261220" {...mark} alt="" />
+  <img class="brand-wordmark" src={`/images/senpai-lab-wordmark${small ? '-small' : ''}.svg?v=20270102`} width="135" height="26" loading={small ? 'lazy' : undefined} alt="" />
+  <span class="brand-text visually-hidden">{site.brand}</span>
+</SiteLink>
+
+<style is:global>
+  .brand { display: inline-flex; align-items: center; gap: .6rem; min-height: 44px; color: var(--text); line-height: 1.18; text-decoration: none; white-space: nowrap; }
+  /* 高さを文字の大きさに合わせるので、文字を拡大する設定でもロゴが一緒に大きくなる。 */
+  .brand-wordmark { width: auto; height: min(1.625rem, 9.4vw); translate: 0 5.5%; }
+  .brand-small { gap: .45rem; }
+  .brand-small .brand-wordmark { height: 1.14rem; }
+  /* 配色を反転する設定では、濃い色の画像が背景に沈むため文字に切り替える。 */
+  @media (forced-colors: active) {
+    .brand-wordmark { display: none; }
+    .brand .brand-text { position: static; width: auto; height: auto; clip-path: none; font-size: 1.25rem; font-weight: 700; }
+    .brand-small .brand-text { font-size: 1rem; }
+  }
+</style>

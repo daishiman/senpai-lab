@@ -9,11 +9,11 @@ from 公開前チェック import (SITE_CONFIG, Page, article_citation_issues, a
 
 class StaticPublicChecksTest(unittest.TestCase):
     def test_recognition_privacy_explains_collection_and_aggregate_use(self):
-        body = ("当サイトを知った経路（任意）を取り扱います。認知経路を個人を識別しない形で集計し、"
+        body = ("当サイトを知った経路を取り扱います。認知経路を個人を識別しない形で集計し、"
                 "サイト・情報発信の改善に活用します。回答原本や個人を識別できる情報を公開しません。")
         self.assertFalse(recognition_privacy_issues(Page(f"<main>{body}</main>")))
         self.assertTrue(recognition_privacy_issues(Page(f"<footer>{body}</footer>")))
-        self.assertTrue(recognition_privacy_issues(Page(f"<main>{body.replace('（任意）', '')}</main>")))
+        self.assertTrue(recognition_privacy_issues(Page(f"<main>{body.replace('知った経路', '知った経路（任意）')}</main>")))
 
     def test_public_sitemap_routes_accept_new_pages_and_exclude_private_or_noncanonical_urls(self):
         origin = "https://example.invalid"

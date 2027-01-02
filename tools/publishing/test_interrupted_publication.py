@@ -700,6 +700,25 @@ class InterruptedPublicationTest(unittest.TestCase):
         with self.page((before + added).replace('節の見出し', '仮').replace('前からある節', '節の見出し').replace('仮', '前からある節')):
             self.assertFalse(improve.published_reading(row, weekly.ORIGIN))
 
+    def test_reading_requires_the_reviewed_table_or_steps_in_the_same_section(self):
+        import improve
+        table = {'caption': '仕事の確認', 'headers': ['種類', '観点'], 'rows': [['日報', '期限'], ['予定', '担当']]}
+        flow = [{'title': '試す', 'description': '少量で試す'}, {'title': '戻る', 'description': '以前の例も確認'}]
+        grid = ('<table><caption>仕事の確認</caption><thead><tr><th>種類</th><th>観点</th></tr></thead>'
+                '<tbody><tr><th>日報</th><td>期限</td></tr><tr><th>予定</th><td>担当</td></tr></tbody></table>')
+        steps = ('<figure class="service-flow"><ol><li><span>1</span><h3>試す</h3><p>少量で試す</p></li>'
+                 '<li><span>2</span><h3>戻る</h3><p>以前の例も確認</p></li></ol></figure>')
+        for data, html, wrong in [({'table': table}, grid, grid.replace('期限', '金額')),
+                                  ({'flow': flow}, steps, steps.replace('以前の例も確認', '次へ進む'))]:
+            part = {'title': '仕事の見直し', 'paragraphs': ['自分の仕事を確かめます。'], **data}
+            record = {**self.ARTICLES[0], 'target': 'existing', 'sections': [part]}
+            merged = grid.replace('</tr><tr>', '') if 'table' in data else steps.replace('</li><li>', '')
+            for shown in (html, wrong, merged, ''):
+                with self.subTest(shown=shown), self.page(
+                        '<section data-interest-section="article_part_1"><h2>仕事の見直し</h2>'
+                        f'<p>自分の仕事を確かめます。</p>{shown}</section>{html}'):
+                    self.assertEqual(improve.published_reading(record, weekly.ORIGIN), shown == html)
+
     def test_a_new_reading_with_swapped_sections_is_not_finished(self):
         first, = self.ARTICLES[0]['sections']
         second = {'title': '次の見出し', 'paragraphs': ['検収した次の本文です。']}
@@ -760,7 +779,7 @@ class InterruptedPublicationTest(unittest.TestCase):
         # 照合に使う場所の目印は、公開する記事のテンプレートにもある。
         site = Path(__file__).resolve().parents[2] / 'site/src'
         template = (site / 'pages/articles/[slug].astro').read_text(encoding='utf-8')
-        for mark in ('<h1><PhraseText text={mainTitle} />', '<p class="reading-lede"><PhraseText text={article.description} /></p>', '</span><PhraseText text={article.coreMessage} /></p>',
+        for mark in ('<h1><PhraseText text={mainTitle} />', '<p class="reading-lede"><PhraseText text={article.description} /></p>', '</span><PhraseText text={article.coreMessage} emphasis="core" /></p>',
                      '<p class="reading-core"><span>', 'data-interest-section={`article_part_${index + 1}`}>\n          <h2 id={`article-section-${index + 1}`}><PhraseText text={section.title} /></h2>\n          {section.paragraphs.map(paragraph => <p><ArticleParagraph text={paragraph}'):
             self.assertIn(mark, template)
         self.assertIn("<span class:list={['phrase-text'", (site / 'components/PhraseText.astro').read_text(encoding='utf-8'))

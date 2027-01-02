@@ -2,6 +2,7 @@
 import SiteLink from './SiteLink.astro'
 import { resolveEvidenceSources } from '../data/evidence'
 import type { EvidenceId, EvidenceSource } from '../data/evidence'
+import { splitTitle } from '../lib/phrase-text'
 import { youtubeVideo } from '../lib/youtube'
 import VideoLink from './VideoLink.astro'
 import PhraseText from './PhraseText.astro'
@@ -41,9 +42,9 @@ for (const source of entries) {
 <ul class:list={[{ 'compact-evidence': compact }]} aria-label="関連する発信・出典">
   {rows.map(row => {
     if (row.kind === 'video') return <li class="video-evidence"><VideoLink links={row.links} /></li>
-    const [first, ...rest] = row.source.label.split('｜')
+    const { title, subtitle } = splitTitle(row.source.label)
     return <li class="text-evidence"><SiteLink href={row.source.url} data-source-id={row.source.id} data-source-title={officialTitles ? '' : undefined} data-publication-channel={compact && youtubeVideo(row.source.url) ? 'youtube' : undefined}>
-      {rest.length > 0 ? <><span class="evidence-medium"><PhraseText text={first} /><span class="visually-hidden">｜</span></span><span class="evidence-title"><PhraseText text={rest.join('｜')} /></span></> : <PhraseText text={first} />}
+      {subtitle ? <><span class="evidence-medium"><PhraseText text={title} /><span class="visually-hidden">｜</span></span><span class="evidence-title"><PhraseText text={subtitle} /></span></> : <PhraseText text={title} />}
     </SiteLink></li>
   })}
 </ul>
@@ -54,7 +55,7 @@ for (const source of entries) {
   .video-evidence { margin-block: .4rem; }
   .text-evidence { padding-block: .25rem; }
   .text-evidence + .text-evidence { border-top: 1px solid var(--border); }
-  .text-evidence a { display: block; min-height: 44px; padding-block: .35rem; line-height: 1.6; overflow-wrap: anywhere; text-wrap: pretty; }
+  .text-evidence a { display: block; min-height: 44px; padding-block: .35rem; line-height: 1.6; overflow-wrap: anywhere; text-wrap: var(--tidy-wrap); }
   .evidence-medium { display: block; color: var(--muted); font-size: var(--type-label); font-weight: 600; text-decoration: none; }
   .evidence-title { display: block; }
   .compact-evidence { font-size: var(--type-small); }

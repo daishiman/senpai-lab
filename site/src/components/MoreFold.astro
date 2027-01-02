@@ -1,0 +1,96 @@
+---
+// 要点の下に置く「続きを見る」ボタン。補足や残りの項目だけを入れ、要点そのものは入れない。
+// 開くと、続きは前の項目からそのまま並び、「閉じる」は続きの一番下に移る。
+import type { HTMLAttributes } from 'astro/types'
+
+interface Props extends HTMLAttributes<'details'> {
+  /** ボタンの文字。検索結果のように件数が変わる所では、スクリプトが.more-labelを書き換える。 */
+  label: string
+  /** 前の項目とのつながり方。rows=罫線の一覧、cards=間を空けて並ぶ囲い、apart=前とは別の内容。 */
+  join?: 'rows' | 'cards' | 'apart'
+}
+const { label, join = 'rows', ...attrs } = Astro.props
+// 1ページに続きがいくつもあるので、読み上げの「閉じる」には何を閉じるかを添える。画面では真上の中身で分かる。
+const contents = label.replace(/も見る.*$/, '')
+---
+
+<details {...attrs} class="more-fold" data-motion-disclosure data-join={join}>
+  <summary><span class="more-label">{label}</span><span class="more-close"><span class="visually-hidden">{contents}を</span>閉じる</span></summary>
+  <div class="more-body" tabindex="-1"><slot /></div>
+</details>
+
+<script>
+  import { setupMoreFolds } from '../lib/more-fold'
+
+  setupMoreFolds()
+</script>
+
+<style is:global>
+  main details.more-fold { margin-block: var(--space-group) 0; }
+  main details.more-fold:not(:last-child) { margin-block-end: var(--space-group); }
+  /* HTMLではボタンが先頭にあるため、開いている間だけ下端へ置く。下の余白は、ボタンの高さと間隔の分。 */
+  main details.more-fold[open] {
+    --fold-button: max(48px, 2.7rem + 2px);
+    position: relative;
+    margin-block-start: var(--fold-join, 0);
+    padding: 0 0 calc(var(--fold-button) + var(--space-group));
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  main details.more-fold[data-join="cards"] { --fold-join: .65rem; }
+  main details.more-fold[data-join="apart"] { --fold-join: var(--space-group); }
+  /* 続きの1件目にも上の線があるので、前の一覧の最後の線は消して1本にする。 */
+  main :has(+ details.more-fold.more-fold[open][data-join="rows"]) > :last-child { border-block-end: 0; }
+  /* 続きと「閉じる」の間にも線を残さない。 */
+  main details.more-fold.more-fold.more-fold[open] > .more-body > :is(ul, .questions):last-child,
+  main details.more-fold.more-fold.more-fold[open][data-join="rows"] > .more-body > :is(ul, .questions):last-child > :last-child:not([open]) { border-block-end: 0; }
+  main details.more-fold > summary {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: .6rem;
+    width: fit-content;
+    max-width: 100%;
+    min-height: 48px;
+    margin-inline: auto;
+    padding: .6rem 1.35rem;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-control);
+    background: var(--surface);
+    color: var(--accent);
+    font-weight: 600;
+    line-height: 1.5;
+    list-style: none;
+    cursor: pointer;
+  }
+  main details.more-fold > summary::-webkit-details-marker { display: none; }
+  main details.more-fold > summary::after {
+    content: '';
+    flex: none;
+    width: .5rem;
+    height: .5rem;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-.125rem) rotate(45deg);
+    transition: transform var(--motion-open) var(--motion-ease);
+  }
+  main details.more-fold[open] > summary {
+    position: absolute;
+    inset: auto 0 0;
+    min-height: var(--fold-button);
+  }
+  main details.more-fold[open] > summary::after { transform: translateY(.125rem) rotate(225deg); }
+  main details.more-fold[open] > summary > .more-label,
+  main details.more-fold:not([open]) > summary > .more-close { display: none; }
+  /* 開いた直後の読み始めの位置として使うだけで、操作する部品ではない。 */
+  main .more-body:focus { outline: none; }
+  main .more-body > :first-child { margin-block-start: 0; }
+  main .more-body > :last-child { margin-block-end: 0; }
+  @media (hover: hover) {
+    main details.more-fold > summary:hover { background: var(--surface-alt); }
+  }
+  @media (max-width: 600px) {
+    main details.more-fold > summary { width: 100%; }
+  }
+</style>

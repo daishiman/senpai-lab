@@ -1,0 +1,108 @@
+---
+import SiteLink from './SiteLink.astro'
+
+interface Props {
+  /** data属性と入力欄のidに使う名前。例: reading → #reading-query, [data-reading-clear] */
+  name: string
+  label: string
+  placeholder: string
+  clearLabel: string
+  /** 検索していないときの件数の文。 */
+  result: string
+  choicesLabel: string
+  choices: { href: string; label: string; count?: number }[]
+  /** 幅が足りるときに分類をタブで並べる。falseのページは、広い画面では右の目次で分野を選ぶ。 */
+  tabs?: boolean
+}
+
+const { name, label, placeholder, clearLabel, result, choicesLabel, choices, tabs = false } = Astro.props
+const inputId = `${name}-query`
+---
+
+{/* 検索と分類は1行だけをヘッダーの下に残す。見出しの文と件数は固定せず、本文の見える高さを守る。 */}
+<label class="find-label" for={inputId} data-find-label>{label}</label>
+<div class:list={['find-bar', { 'with-tabs': tabs }]} data-find-bar>
+  <div class="find-row">
+    <div class="find-search" {...{ [`data-${name}-search`]: '' }}>
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
+      <input id={inputId} type="search" {placeholder} autocomplete="off" maxlength="160" />
+      <button type="button" {...{ [`data-${name}-clear`]: '' }} aria-label={clearLabel}><span aria-hidden="true">×</span></button>
+    </div>
+    <select class="find-select" data-find-select aria-label={choicesLabel}>
+      {!tabs && <option value="">分野を選ぶ</option>}
+      {choices.map(choice => <option value={choice.href}>{choice.label}{choice.count !== undefined && `（${choice.count}件）`}</option>)}
+    </select>
+    {tabs && <nav class="find-tabs" aria-label={choicesLabel}>
+      <ul>
+        {choices.map((choice, index) => <li><SiteLink href={choice.href} data-find-tab aria-current={index === 0 ? 'true' : undefined}><span>{choice.label}</span>{choice.count !== undefined && <span class="tab-count">{choice.count}<span class="visually-hidden">件</span></span>}</SiteLink></li>)}
+      </ul>
+    </nav>}
+  </div>
+</div>
+<p class="find-result" {...{ [`data-${name}-result`]: '' }} role="status" aria-atomic="true">{result}</p>
+
+{/* 動きの準備ができるページだけで検索と選択欄を出す。描画の前に決め、あとから行が増えて本文がずれることを防ぐ。 */}
+<script is:inline>
+  document.documentElement.toggleAttribute('data-find-ready', true)
+  document.currentScript.remove()
+</script>
+
+<script>
+  import { setupFindBar } from '../lib/find-bar'
+
+  setupFindBar()
+</script>
+
+<style>
+  .find-label { display: block; margin-bottom: .25rem; font-size: var(--type-small); font-weight: 650; }
+  .find-bar { container-type: inline-size; padding-block: .5rem; }
+  .find-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+  .find-search { position: relative; flex: 1 1 9rem; min-width: 0; }
+  .find-search svg { position: absolute; inset: 0 auto 0 .7rem; height: 100%; color: var(--muted); pointer-events: none; }
+  .find-search input { display: block; width: 100%; min-height: 44px; padding: .4rem 44px .4rem 2.4rem; border: 1px solid var(--muted); border-radius: var(--radius-control); background: var(--surface); color: var(--text); font: inherit; font-size: 1rem; line-height: 1.5; text-overflow: ellipsis; }
+  /* 消すボタンは1つにそろえ、言葉が入っているときだけ出す。 */
+  .find-search input::-webkit-search-cancel-button { display: none; }
+  .find-search button { position: absolute; inset: 0 0 0 auto; display: grid; place-items: center; width: 44px; padding: 0; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--muted); font: inherit; font-size: 1.35rem; line-height: 1; cursor: pointer; }
+  .find-search button:hover { color: var(--accent); }
+  .find-search input:placeholder-shown + button { display: none; }
+  /* Safariでは、選んだ分野の長い名前が欄の外へ張り出して画面が横に動くため、欄の中で切り取る。 */
+  .find-select { flex: 1 1 8rem; min-width: 0; overflow: hidden; contain: paint; min-height: 44px; padding: .4rem .5rem; border: 1px solid var(--muted); border-radius: var(--radius-control); background: var(--surface); color: var(--text); font: inherit; font-size: 1rem; line-height: 1.5; text-overflow: ellipsis; cursor: pointer; }
+  .find-tabs ul { display: flex; flex-wrap: wrap; gap: .25rem; margin: 0; padding: 0; list-style: none; }
+  .find-tabs li { margin: 0; }
+  .find-tabs a { display: flex; align-items: center; gap: .35rem; min-height: 44px; padding: .35rem .8rem; border-radius: var(--radius-pill); color: var(--text); font-size: var(--type-small); font-weight: 600; line-height: 1.4; text-decoration: none; white-space: nowrap; }
+  .find-tabs a:not([aria-current]):hover { background: var(--surface-alt); color: var(--accent-hover); }
+  .find-tabs a[aria-current] { background: var(--deep); color: var(--accent-text); }
+  .tab-count { color: var(--muted); font-size: var(--type-label); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .find-tabs a[aria-current] .tab-count { color: inherit; }
+  .find-result { margin: .1rem 0 .75rem; color: var(--muted); font-size: var(--type-small); scroll-margin-top: var(--find-bar-height); }
+
+  /* JavaScriptが動かないときは、分類のリンクだけを並べる。 */
+  :global(html:not([data-find-ready])) :is(.find-label, .find-search, .find-select, .find-result) { display: none; }
+  :global(html[data-find-ready]) .find-tabs { display: none; }
+  /* 固定する高さは1行分と決めてあるため、文字を大きくしても検索と選択欄を2行にしない。 */
+  :global(html[data-find-ready]) .find-row { flex-wrap: nowrap; }
+  @container (min-width: 40rem) {
+    .with-tabs .find-row { flex-wrap: nowrap; }
+    :global(html[data-find-ready] .with-tabs) .find-tabs { display: block; }
+    :global(html[data-find-ready] .with-tabs) .find-select { display: none; }
+    .find-tabs ul { flex-wrap: nowrap; }
+  }
+  @media (min-width: 1024px) {
+    .find-bar:not(.with-tabs) .find-select { display: none; }
+  }
+
+  /* 文字を大きくした画面や横向きの携帯では、固定すると本文が読めないため流れに任せる。 */
+  @media (min-width: 20em) and (min-height: 31.25em) {
+    :global(html[data-find-ready]) .find-bar { position: sticky; top: var(--site-header-height); z-index: 5; }
+    :global(html[data-find-ready] .find-bar ~ *) { --anchor-gap: calc(var(--find-bar-height) + .75rem); --pin-top: calc(var(--site-header-height) + var(--find-bar-height)); }
+    /* 下地は固定されている間だけ敷く。上にあるときは背景の光をそのまま通し、白い長方形を見せない。 */
+    .find-bar[data-stuck] { margin-inline: -.75rem; padding-inline: .75rem; background: var(--page); border-radius: 0 0 var(--radius-group) var(--radius-group); box-shadow: var(--shadow-float); }
+  }
+  @media (max-width: 719px) {
+    .find-bar, .find-bar[data-stuck] { margin-inline: calc(var(--frame-gutter) * -1); padding-inline: var(--frame-gutter); border-radius: 0; }
+  }
+  @media (forced-colors: active) {
+    .find-tabs a[aria-current] { border: 2px solid Highlight; }
+    .find-bar { border-bottom: 1px solid CanvasText; }
+  }
+</style>

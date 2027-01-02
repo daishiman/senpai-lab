@@ -107,7 +107,9 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
     const lists = DomUtils.findAll(el => el.attribs?.class?.split(' ').includes('article-list'), page.children)
     assert.ok(lists.length)
     for (const list of lists) {
-      const links = DomUtils.findAll(el => el.name === 'a', list.children)
+      // 各記事の「書いてあること」にある章へのリンクは、日付を持たないため除く。
+      const links = DomUtils.findAll(el => el.name === 'a' && Object.hasOwn(el.attribs, 'data-article-link'), list.children)
+      assert.ok(links.length)
       const days = links.map(link => DomUtils.findOne(el => el.name === 'time', link.children).attribs.datetime)
       assert.deepEqual(days, [...days].sort().reverse(), 'トップ・目的別の一覧は新しい順')
     }

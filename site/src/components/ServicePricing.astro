@@ -6,9 +6,11 @@ import ServiceRate from './ServiceRate.astro'
 interface Props {
   service: Service
   compact?: boolean
+  /** 先頭の金額に動きを付ける。並べて見せるページでは1つのサービスだけに使う。 */
+  highlight?: boolean
 }
 
-const { service, compact = false } = Astro.props
+const { service, compact = false, highlight = !compact } = Astro.props
 const { prices, agreement } = service
 if (!prices?.length) throw new Error(`料金が設定されていません: ${service.slug}`)
 const { conditions, scopeNote, sharedPlanSupport, deliveryNote } = agreement
@@ -21,14 +23,14 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
 {commonMinimum && <p class="common-plan-term">共通の最低契約期間 <strong>{commonMinimum}か月</strong></p>}
 {!compact && sharedPlanSupport && <p class="common-plan-support"><strong>{prices.length > 1 ? '両プラン共通' : '継続的な改善'}</strong><PhraseText text={sharedPlanSupport} /></p>}
 <ul class:list={['service-pricing', { compact, 'compare-plans': comparePlans }]} aria-label="料金の目安">
-  {prices.map(price => (
+  {prices.map((price, index) => (
     <li class="price-card">
       <div class="price-heading">
         <h3><PhraseText text={price.name} /></h3>
         {price.audience && <p class="price-audience"><PhraseText text={price.audience} /></p>}
       </div>
       <div class="price-amount">
-        <ServiceRate {price} size={compact ? 'compact' : 'full'} showMinimum={!commonMinimum} />
+        <ServiceRate {price} size={compact ? 'compact' : 'full'} showMinimum={!commonMinimum} highlight={highlight && index === 0} />
         {price.unit === 'month' && <p class="standard-fee"><PhraseText text={standardFee(price)} /></p>}
         {!commonEstimateNote && <p class="estimate-note"><PhraseText text={price.estimateNote ?? agreement.estimate} /></p>}
       </div>
@@ -47,7 +49,10 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
   ))}
 </ul>
 {commonEstimateNote && <p class="common-estimate-note"><PhraseText text={commonEstimateNote} /></p>}
-{deliveryNote && <div class="delivery-note"><strong>研修の開催方法と出張費</strong><p><PhraseText text={deliveryNote} /></p></div>}
+{deliveryNote && (compact ? <details class="price-conditions">
+  <summary>研修の開催方法と出張費（原則対面・出張費は別途）</summary>
+  <p class="common-estimate-note"><PhraseText text={deliveryNote} /></p>
+</details> : <div class="delivery-note"><strong>研修の開催方法と出張費</strong><p><PhraseText text={deliveryNote} /></p></div>)}
 {!compact && <p class="separate-usage-fee"><PhraseText text={site.toolPolicy.usageFeeNote} /></p>}
 {(conditions || scopeNote) && <details class="price-conditions" data-contract-service={service.slug}>
   <summary>{conditions && scopeNote ? '契約の範囲と進め方' : conditions ? '契約に含まれるもの' : '契約前後の流れ'}</summary>
@@ -57,7 +62,7 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
 
 <style>
   .service-pricing { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: clamp(1rem, 1.7vw, 1.5rem); max-width: 58rem; margin: var(--space-group) 0; padding: 0; list-style: none; }
-  .price-card { display: flex; flex-direction: column; gap: 1.25rem; min-width: 0; margin: 0; padding: var(--space-card); border: 1px solid var(--border); border-radius: .85rem; background: var(--surface); }
+  .price-card { display: flex; flex-direction: column; gap: 1.25rem; min-width: 0; margin: 0; padding: var(--space-card); border: 1px solid var(--border); border-radius: var(--radius-group); background: var(--surface); }
   @supports (grid-template-rows: subgrid) {
     .compare-plans:not(.compact) .price-card {
       display: grid;
@@ -71,8 +76,7 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
   .standard-fee { font-weight: 600; color: var(--accent); font-size: var(--type-small); }
   .price-amount { container-type: inline-size; padding-top: .8rem; border-top: 1px solid var(--border); }
   .price-amount p + p { margin-top: .3rem; }
-  .estimate-note { color: var(--muted); font-size: var(--type-small); }
-  .estimate-note { padding-top: .35rem; border-top: 1px solid var(--border); }
+  .estimate-note { padding-top: .35rem; border-top: 1px solid var(--border); color: var(--muted); font-size: var(--type-small); }
   .price-detail { font-size: var(--type-body); }
   .price-support { padding-top: .8rem; border-top: 1px solid var(--border); }
   .price-support h4 { margin: 0 0 .55rem; font-size: var(--type-h4, 1.15rem); }
@@ -86,18 +90,18 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
   .agreement-note { margin-top: .8rem; }
   .agreement-note h4 { font-size: var(--type-small); margin: 0; }
   .common-estimate-note { margin: .6rem 0 0; color: var(--muted); font-size: var(--type-small); }
-  .delivery-note { margin-block: var(--space-group) .8rem; padding: .95rem var(--group-inset); background: var(--surface-alt); border-radius: .55rem; font-size: var(--type-small); }
+  .delivery-note { margin-block: var(--space-group) .8rem; padding: .95rem var(--group-inset); background: var(--surface-alt); border-radius: var(--radius-control); font-size: var(--type-small); }
   .delivery-note strong { display: block; color: var(--accent); }
   .delivery-note p { margin: .3rem 0 0; }
   .separate-usage-fee { margin: .65rem 0 0; color: var(--muted); font-size: var(--type-small); }
-  .common-plan-term { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem; margin: .5rem 0 .65rem; padding: .7rem 1rem; border-left: .25rem solid var(--accent); border-radius: .35rem; background: var(--surface-alt); font-size: var(--type-body); font-weight: 650; color: var(--accent); }
+  .common-plan-term { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem; margin: .5rem 0 .65rem; padding: .7rem 1rem; border-radius: var(--radius-control); background: var(--surface-alt); font-size: var(--type-body); font-weight: 650; color: var(--accent); }
   .common-plan-term strong { font-size: 1.35em; font-weight: 750; white-space: nowrap; }
-  .common-plan-support { display: grid; gap: .25rem; padding: 1rem; margin: .65rem 0; border-radius: .5rem; background: var(--surface-alt); }
+  .common-plan-support { display: grid; gap: .25rem; padding: 1rem; margin: .65rem 0; border-radius: var(--radius-control); background: var(--surface-alt); }
   .common-plan-support strong { color: var(--accent); }
   .common-plan-term + .service-pricing { margin-top: 0; }
   .common-plan-support + .service-pricing { margin-top: 1rem; }
-  .price-conditions { margin-top: var(--space-group); padding: .45rem 1rem; background: var(--surface-alt); border-radius: .5rem; }
-  .price-conditions summary { min-height: 44px; display: list-item; cursor: pointer; padding-block: .55rem; font-weight: 650; color: var(--accent); }
+  .price-conditions { margin-top: var(--space-group); padding: .45rem 1rem; background: var(--surface-alt); border-radius: var(--radius-control); }
+  .price-conditions + .price-conditions { margin-top: .5rem; }
   .price-conditions[open] { padding-bottom: 1rem; }
   .price-conditions ul { margin: 0; padding-inline-start: 1.15rem; }
   .price-conditions li { font-size: var(--type-small); }

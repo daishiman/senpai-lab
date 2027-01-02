@@ -310,6 +310,6 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
   summary { display: list-item; width: fit-content; min-height: 44px; padding-block: .6rem; cursor: pointer; text-decoration: underline; }
   p { margin: 0 0 .5rem; }
   .choices { display: flex; flex-wrap: wrap; gap: .5rem; }
-  button { min-height: 44px; padding: .35rem .7rem; color: var(--text); background: var(--surface); border: 1px solid var(--accent); border-radius: .35rem; font: inherit; }
+  button { min-height: 44px; padding: .35rem .7rem; color: var(--text); background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius-control); font: inherit; }
   button[aria-pressed="true"] { font-weight: 750; text-decoration: underline; }
 </style>

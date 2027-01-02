@@ -30,7 +30,7 @@ const Heading = compact ? 'h3' : 'h2'
   time { color: var(--muted); font-size: .88rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
   h2, h3 { margin: 0; font-size: var(--type-h3); line-height: 1.55; }
   .compact h3 { font-size: var(--type-h4); }
-  a { display: inline-flex; min-height: 44px; align-items: center; text-wrap: pretty; }
+  a { display: inline-flex; min-height: 44px; align-items: center; text-wrap: var(--tidy-wrap); }
   p { margin: .2rem 0 0; color: var(--muted); }
   .compact li { grid-template-columns: minmax(0, 1fr); gap: 0; }
   @media (max-width: 639px) {

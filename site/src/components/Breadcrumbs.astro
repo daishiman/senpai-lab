@@ -39,5 +39,5 @@ const structuredData = canonicalUrl(Astro.url.pathname) && JSON.stringify({
   li { display: inline-flex; align-items: center; gap: .55rem; margin: 0; min-width: 0; color: var(--muted); }
   li + li::before { content: ''; width: .35rem; height: .35rem; flex: 0 0 auto; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(45deg); }
   a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
-  span { text-wrap: pretty; }
+  span { text-wrap: var(--tidy-wrap); }
 </style>

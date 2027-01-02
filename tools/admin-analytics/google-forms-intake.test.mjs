@@ -87,7 +87,7 @@ test('公開フォームの設定コードを生成し、廃止済み日程質�
   assert.equal(expected.at(-1).required, false);
   assert.equal(expected.at(-2).key, 'recognition_paths');
   assert.equal(expected.at(-2).type, 'CHECKBOX');
-  assert.equal(expected.at(-2).required, false);
+  assert.equal(expected.at(-2).required, true);
   assert.equal(expected.at(-2).verifiedId, 1479018867);
   sandbox.configureIntakeForm();
   assert.equal(items.length, expected.length);

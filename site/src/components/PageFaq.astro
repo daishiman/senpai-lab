@@ -4,4 +4,4 @@ import { getFaqGroup } from '../data/faq'
 
 const group = getFaqGroup(Astro.url.pathname)
 ---
-{group && <FaqSection {group} title="よくある質問" />}
+{group && <FaqSection {group} title="よくある質問"><slot /></FaqSection>}

@@ -11,16 +11,16 @@ const title = 'お知らせ'
 const description = `${hyogoAiLabel}の主催イベントや明石AIラボの勉強会の開催記録、活動の更新情報です。`
 ---
 
-<Base {title} {description} layout="wide">
+<Base {title} searchTitle="明石のAI勉強会・交流会｜開催案内と活動記録" {description} layout="wide">
   <OutlineLayout links={[{ href: '#news-list', label: 'お知らせ一覧' }]}>
     <PageIntro slot="intro" {title} {description}>
       <nav class="upcoming-links" aria-label="次回の開催予定">
-        <SiteLink class="text-link" href="/works/akashi-ai-lab/#next-lab-title">明石AIラボの開催予定 ↓</SiteLink>
-        <SiteLink class="text-link" href="/works/hyogo-ai/#community">{hyogoAiLabel}の開催案内 ↓</SiteLink>
+        <SiteLink class="text-link" href="/works/akashi-ai-lab/#next-lab-title">明石AIラボの開催予定と参加条件 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href="/works/hyogo-ai/#community">{hyogoAiLabel}の参加方法を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </nav>
     </PageIntro>
     <div class="content-column">
-      <div id="news-list"><NewsList /></div>
+      <div id="news-list" class="group-card"><NewsList /></div>
       <PageFaq />
     </div>
   </OutlineLayout>

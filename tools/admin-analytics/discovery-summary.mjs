@@ -1,8 +1,17 @@
 // 「検索」「AI引用」画面の骨組みと要点。結論を先頭に置き、根拠は目次から区画ごとに確かめる。
 import { providers } from './regional-checks.mjs';
 import site from '../../site/src/data/site.json' with { type: 'json' };
-import { dataTable, escape, finite, number, rate, statTile } from './charts.mjs';
+import { dataTable, escape, finite, number, rate, signal, SignalCell, statTile } from './charts.mjs';
+import { judge } from './signals.mjs';
 import { complete, pageKey, pageLabel, searchMetrics } from './analytics-pages.mjs';
+
+// 表示回数を渡し、回数が少なくて偶然と区別できない低下は赤にしない。
+function clickRateMove(row) {
+  const before = row.previous[1] / row.previous[0], now = row.current[1] / row.current[0];
+  if (!finite(before) || !finite(now)) return `${rate(before)} → ${rate(now)}`;
+  const tone = judge(now, before, { kind: 'rate', trials: [row.current[0], row.previous[0]] });
+  return new SignalCell(`${rate(before)} → ${signal(tone, rate(now), { diff: now - before })}`, now * 100);
+}
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const list = value => Array.isArray(value) ? value : [];
@@ -125,7 +134,7 @@ export function verificationBlock(snapshot, web, catalog) {
   const comparison = waiting ? '<p class="notice">取得日と集計期間がそろうまでページ比較を保留します。</p>'
     : metrics.length ? dataTable(['対象ページ', '前の7日', '直近7日', 'クリック率の推移'], metrics.map(row => [
         pageLabel(row.path, catalog), row.previous.map(number).join('回 / ') + '回', row.current.map(number).join('回 / ') + '回',
-        `${rate(row.previous[1] / row.previous[0])} → ${rate(row.current[1] / row.current[0])}`,
+        clickRateMove(row),
       ]), { caption: 'ページ別の表示回数とクリック数の比較', text: [1, 2, 3] })
       : '<p class="muted">比較条件を満たすページはまだありません。</p>';
   const pages = web ? list(memory.pages) : [];

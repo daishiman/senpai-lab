@@ -266,7 +266,8 @@ def read_published_article(slug):
         raise ValueError('公開記事の正規URLまたは見出しを確認できません')
     sections = [node for node in nodes if node.tag == 'section' and node.attrs.get('data-interest-section', '').startswith('article_part_')]
     paragraphs = [normalize(child.content(omit_sources=True)) for section in sections for child in section.children
-                  if getattr(child, 'tag', None) in {'h2', 'p', 'table', 'ul'} and 'reading-related' not in child.classes]
+                  if (getattr(child, 'tag', None) in {'h2', 'p', 'table', 'ul'} or 'service-flow' in getattr(child, 'classes', set()))
+                  and 'reading-related' not in child.classes]
     text = '\n'.join(paragraphs)
     if len(text) < 100:
         raise ValueError('公開記事本文を確認できません')
@@ -304,7 +305,13 @@ def normalize(text):
 
 
 PROOF_SCHEMA = object_schema({'key': STRING, 'quote': STRING})
-SECTION_SCHEMA = object_schema({'title': STRING, 'paragraph': STRING,
+# 表と手順図は同じ節の出典で検収する。表示には既存の読みものの形式を使う。
+VISUAL_SCHEMA = {**object_schema({
+    'kind': {'type': 'string', 'enum': ['table', 'flow']},
+    'caption': STRING, 'headers': {'type': 'array', 'items': STRING},
+    'items': {'type': 'array', 'items': object_schema({'label': STRING, 'text': STRING})},
+}), 'type': ['object', 'null']}
+SECTION_SCHEMA = object_schema({'title': STRING, 'paragraph': STRING, 'visual': VISUAL_SCHEMA,
                                 'evidence': {'type': 'array', 'items': PROOF_SCHEMA}})
 DRAFT_SCHEMA = object_schema({
     'decision': {'type': 'string', 'enum': ['publish', 'skip']},
@@ -326,13 +333,16 @@ editorial_guideとfeedback_rulesの全適用基準に沿って、businessとserv
 対象期間と過去の公開発信、公開済みの自社記事を照合し、実際の事例・実践・測定条件が分かる実績を優先して、発信者が一番伝えたい本質を一つ選び、coreMessageを12〜80文字の一文にする。
 coreMessageは読者が仕事に生かせる記事の中心的なメッセージとして冒頭に表示する。全節はこの主張を支える。FAQの生成を目的にせず、記事本文で疑問を解決する。
 見出しの専門用語は避け、本文で必要な用語の意味を日常の言葉で説明する。
-sourcesを原典とする。自社の実践・顧客実績・想定例を明示し、未公表の事例や数値は作らない。既存記事の再利用では、別の公開原典と照合して新たな具体的価値を加え、追記する記事自体を出典に指定しない。公開未確認の発信原稿はローカルで候補を確認するための資料であり、生成に使用できない。
+sourcesを原典とする。自社の実践・顧客実績・想定例を明示し、未公表の事例や数値は作らない。追記先の記事自体を出典に指定しない。公開未確認の発信原稿はローカルで候補を確認するための資料であり、生成に使用できない。
 priority_search_intentsを参照し、一次情報が裏付ける論点のうち重点の検索意図・疑問へ自然に答える題材を優先する。
-daily_editorialの独立確認済み候補を一次情報候補・既存FAQと照合する。掲載済みの同じ主張や元のFAQで十分な場合は見送り、既存記事で具体化する余地がある場合はその候補を優先する。候補の記述自体を原典にしない。
+daily_editorialの独立確認済み候補も一次情報と照合する。候補の記述自体を原典にしない。
 preview_titlesは未公開の原稿の題材。題材の重複を防ぐ照合だけに使い、本文の出典・公開実績・追記先として扱わない。
 campaign_themeがある場合はそのテーマを優先候補にする。裏付けが十分な別の題材や既存記事への追記も選択できる。
 サービスとの実際の関係からserviceを選び、検索質問や優先方針は主張の根拠に使わない。
+reasonにarticle-reader-decisionの比較先・判断材料・選定理由を残し、公開本文から分ける。許可された掲載先と判断が合わない場合はskipを選び、候補先と理由を書く。
 新しい具体的な一次情報がなければskip。既存記事への追記はtargetを既存slugにして1節、新記事は1〜3節（2〜3節を目安）とする。
+各節のparagraphは合計60〜280文字。図表の有無にかかわらず、本文だけで判断の要点を伝える。話が変わるところで空行を入れ、短い段落に分ける。見出しに続く文でその節の答えを示す。
+visualは通常null。読者の比較・作業に役立つ節だけ指定する。2列表はkind=table、captionに表で決められること、headersに列名2つ。手順図はkind=flow、captionは空文字、headersは空配列。itemsは2〜5件、labelに行名または手順名（24文字以内）、textに対応する説明（80文字以内）。節ごとに図表は一つまで。表題は44文字以内、列名は20文字以内。根拠は各行・手順を含めて同じ節のevidenceに指定する。HTML・画像・リンクは入れない。
 各節のevidenceには実際の出典keyと原文からの12〜200文字の正確な抜粋を指定する。同じnoteを複数の節で使う場合も各節の根拠を残す。noteへのリンクは記事内に1回だけ表示する。動画は該当箇所の時刻を原文で確認できるときだけ節から案内する。本文ではリンクや題名を繰り返さず、本人の経験や判断の理由を自分の言葉で伝える。
 成果や実践例は原典に裏付けられる範囲で記載する。料金や事業条件は事業の正本と照合し、架空の例や個人情報は掲載しない。
 publication_holdsは本人が掲載を保留した内容。原典にあっても取り上げず、保留していることも原稿に書かない。"""
@@ -343,8 +353,8 @@ owner_interviewの本人回答・公開範囲から意図や記載内容が逸�
 editorial_guide、feedback_rules、business、servicesを参照し、以下のchecksを個別に判定する。
 - source_alignment　主張の意味・条件・具体例・実測と限界が原典と一致するか。関連性だけで根拠がない主張は不合格。
 - service_relevance　実際のサービスと直接関係し、事業方針・発信者の意図・読者の疑問から支援へのつながりが保持されるか。
-- novelty　既存記事・FAQ・日次の編集候補の現状と照合して、新しい具体的な一次情報または複数の公開原典をつないだ具体的価値があるか。自社の実践・顧客実績・想定例が区別され、測定条件と限界が示されているか。
-- readability　読者の疑問に答える経験・判断理由・実践・裏付けがあり、見出しと本文が簡潔で分かりやすいか。
+- novelty　article-reader-decisionに沿って、原典・近い既存ページ・FAQ・日次候補の現状を独立に照合し、reasonの判断と具体的な追加価値を検証する。本人承認済みの旧原稿にreasonがなければ照合先と選定理由を検収に記す。
+- readability　概要、冒頭、節、図表を通読し、各節が読者の問いに簡潔に答えるかを確認する。
 - essence　coreMessageが原典で裏付けられた一つの本質的な主張で、読者の仕事や判断に役立ち、全節が同じ主張を支えているか。
 publication_holdsは本人が掲載を保留した内容。原稿がその内容または保留していることに触れていれば不合格とし、触れていないことを不足と判定しない。
 いずれか不合格ならpassed=false。"""
@@ -382,8 +392,52 @@ def source_reference(source, quote):
             **({'publishedAt': source['publishedAt']} if source.get('publishedAt') else {})}
 
 
-def validate_draft(draft, sources, context, end, recorded, *, start=None):
+def section_visual(visual):
+    """文章だけの旧原稿を保ち、検査した文字だけを表示用の表か手順図へ移す。"""
+    if visual is None:
+        return {}
+    if validate(visual, VISUAL_SCHEMA) or not 2 <= len(visual['items']) <= 5:
+        raise ValueError('図表の形式と項目数を確認してください')
+
+    def field(text, limit):
+        if not 1 <= len(text.strip()) <= limit or re.search(r'[\r\n\u200b\ufeff]|https?://|\[\[source:|<[^>]*>|\]\(|\*\*', text, re.I):
+            raise ValueError('図表は短い文で、リンクやタグを含めずに記述してください')
+        validate_public_copy(text)
+        return text.strip()
+
+    pairs = [(field(row['label'], 24), field(row['text'], 80)) for row in visual['items']]
+    if len({normalize(label) for label, _ in pairs}) != len(pairs):
+        raise ValueError('図表の項目名を区別してください')
+    if visual['kind'] == 'flow':
+        if visual['caption'] or visual['headers']:
+            raise ValueError('手順図に表題・列名は指定できません')
+        return {'flow': [{'title': label, 'description': text} for label, text in pairs]}
+    headers = [field(name, 20) for name in visual['headers']]
+    if len(headers) != 2 or normalize(headers[0]) == normalize(headers[1]):
+        raise ValueError('比較表は異なる二つの列名が必要です')
+    return {'table': {'caption': field(visual['caption'], 44), 'headers': headers,
+                      'rows': [[label, text] for label, text in pairs]}}
+
+
+def section_text(section):
+    """独立した原典照合に渡す、見出しから図表の最終項目までの掲載内容。"""
+    lines = [section['title'], *section['paragraphs']]
+    if table := section.get('table'):
+        lines.extend([table['caption'], '｜'.join(table['headers'])])
+        lines.extend('｜'.join(row) for row in table['rows'])
+    for index, step in enumerate(section.get('flow', []), 1):
+        lines.append(f"{index}. {step['title']}　{step['description']}")
+    return '\n'.join(lines)
+
+
+def has_decision_reason(draft):
+    return isinstance(draft.get('reason'), str) and bool(normalize(draft['reason']))
+
+
+def validate_draft(draft, sources, context, end, recorded, *, start=None, approved=False):
     """モデル出力は構造化データとして受け取り、根拠の実在・長さ・重複を機械検査する。"""
+    if not approved and not has_decision_reason(draft):
+        raise ValueError('新規・追記・見送りを選んだ理由を記入してください')
     if draft.get('decision') == 'skip':
         return None
     if draft.get('decision') != 'publish' or draft.get('service') not in SERVICES:
@@ -432,7 +486,9 @@ def validate_draft(draft, sources, context, end, recorded, *, start=None):
             selected[reference['id']] = reference
             selected_keys.add(proof['key'])
             section_sources.append(reference['id'])
-        published_sections.append({'title': heading, 'outlineTitle': heading, 'paragraphs': [paragraph],
+        paragraphs = [block.strip() for block in re.split(r'\n[ \t]*\n+', paragraph) if block.strip()]
+        published_sections.append({'title': heading, 'outlineTitle': heading, 'paragraphs': paragraphs,
+                                   **section_visual(section.get('visual')),
                                    'sourceIds': list(dict.fromkeys(section_sources))})
     if not 1 <= len(selected_keys) <= 3:
         raise ValueError('関連する出典は最大3件です')
@@ -444,11 +500,18 @@ def validate_draft(draft, sources, context, end, recorded, *, start=None):
 
 
 def review_passed(result, rules):
-    return (isinstance(result, dict) and result.get('passed') is True
+    if not editorial_feedback.review_passed(result, rules):
+        return False
+    # 旧版の基準が読み込まれた場合も、三つの判断を省略したまま合格にしない。
+    required = {'article-reader-decision', 'article-reader-structure', 'article-visual-choice'}
+    checks = result['feedback_checks']
+    if not required.issubset(checks):
+        return False
+    evidence = {normalize(checks[key]['evidence']).strip('\u200b\ufeff') for key in required}
+    return ('' not in evidence and len(evidence) == len(required) and result.get('passed') is True
             and isinstance(result.get('checks'), dict)
             and set(result['checks']) == set(CHECK_NAMES)
-            and all(result['checks'][name] is True for name in CHECK_NAMES)
-            and editorial_feedback.review_passed(result, rules))
+            and all(value is True for value in result['checks'].values()))
 
 
 def set_aside(folder):
@@ -468,11 +531,12 @@ def review_section_sources(run, record, sources):
                  for ref in record['sources']]
     claims = []
     for index, section in enumerate(record['sections'], 1):
+        context = section_text(section)
         for identifier in section['sourceIds']:
             source = references[identifier]
             claims.append({'id': f'{index}-{identifier}', 'sourceId': identifier, 'kind': 'evidence', 'scope': 'section',
                            'url': source['url'], 'label': source['label'],
-                           'context': '\n'.join([section['title'], *section['paragraphs']])})
+                           'context': context})
     corpus = run / 'source-corpus.json'
     write_json(corpus, {'schemaVersion': 1, 'sources': originals, 'claims': claims})
     result_dir = run / 'source-review'
@@ -829,12 +893,12 @@ def main():
                 (run / 'draft').mkdir(mode=0o700, parents=True, exist_ok=True)
                 write_json(run / 'draft/result.json', draft)
             else:
-                draft = codex_judgment(run, 'draft', prompt, DRAFT_SCHEMA, lambda result: not validate(result, DRAFT_SCHEMA))
+                draft = codex_judgment(run, 'draft', prompt, DRAFT_SCHEMA, lambda result: not validate(result, DRAFT_SCHEMA) and has_decision_reason(result))
             if draft.get('decision') == 'publish' and (draft.get('service') != scope['service'] or draft.get('target') != scope['article_target']):
                 raise ValueError('本人が確認したサービスまたは記事掲載先の範囲を外れています')
-            record = validate_draft(draft, candidates, context, end, now.date(), start=start)
+            record = validate_draft(draft, candidates, context, end, now.date(), start=start, approved=bool(approved_draft))
             if record is None:
-                other = second_judgment(run, 'second-judgment', '見送り', prompt, DRAFT_SCHEMA, lambda result: result.get('decision') in ('publish', 'skip'))
+                other = second_judgment(run, 'second-judgment', '見送り', prompt, DRAFT_SCHEMA, lambda result: result.get('decision') in ('publish', 'skip') and has_decision_reason(result))
                 if other['decision'] != 'skip':
                     return hold(f'CodexとClaude Codeの判断が分かれました（見送り: {draft["reason"]}／掲載: {other["reason"]}）。次の回に続けます')
                 record_status(run, {'status': 'skipped', 'detail': draft['reason'], 'reviewers': {'codex': draft['reason'], 'claude': other['reason']}, **judged})

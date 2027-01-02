@@ -1,0 +1,67 @@
+/* スクロールに合わせた動き。JavaScriptを使わず、位置（translate）と大きさ（scale）だけを動かす。
+   文字の濃さは変えないので、動きの途中でも読める。対応していないブラウザーと、動きを減らす設定では、最初から完成した形で表示する。 */
+
+@keyframes card-rise { from { translate: 0 var(--card-rise); } }
+@keyframes item-rise { from { translate: 0 var(--item-rise, .75rem); } }
+@keyframes title-rise { from { translate: 0 var(--title-rise); } }
+@keyframes photo-near { to { scale: 1.07; } }
+@keyframes pin-read { from { scale: 0 1; } }
+
+/* ページ内リンクは、移動を始めた時点の位置を目指す。題名は面と一緒に上がったうえで自分も上がるので、その分も空けておく。 */
+main .group-head > [id] { --own-rise: var(--title-rise); scroll-margin-top: calc(var(--anchor-gap, 1rem) + var(--own-rise)); }
+
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    /* 値を直接書くと、ビルドの圧縮がanimationの一括指定へまとめ、ブラウザーが行ごと無視する。変数で渡して別の行のまま残す。 */
+    :root { --by-view: view(); --by-scroll: scroll(root); --by-pin: --pin-read; }
+
+    /* 面は画面の下端から入るあいだに、--card-riseだけ上がって所定の位置へ収まる。 */
+    main section:where(:not(section section, .group-card section, .section-band section, .estimator #result section)),
+    main :where(.group-card, .section-band, .content-column > .bottom-actions) {
+      animation: card-rise linear both;
+      animation-timeline: var(--by-view);
+      animation-range: cover 0 cover 16rem;
+    }
+    /* 面の中に並ぶ部品（動画・手順・料金・例・写真）も、面より少し遅れて収まる。追従する右の列の新着は、途中の位置で止まってしまうので動かさない。 */
+    main :is(.service-links > li, .scenarios > li, .video-link-card:not([data-side-news] *),.flow-card, .price-card, .area-steps, .activity-photo, .panel) {
+      animation: item-rise linear both;
+      animation-timeline: var(--by-view);
+      animation-range: cover 0 cover 14rem;
+    }
+    /* 横に並ぶものは、左から順に遅らせる。 */
+    @media (min-width: 720px) {
+      main :is(.scenarios > li, .price-card):nth-child(even) { --item-rise: 1rem; animation-range-end: cover 18rem; }
+    }
+    @media (min-width: 1200px) {
+      main .service-links > li:nth-child(3n + 2) { --item-rise: 1rem; animation-range-end: cover 18rem; }
+      main .service-links > li:nth-child(3n) { --item-rise: 1.25rem; animation-range-end: cover 22rem; }
+    }
+    /* 題名の文字は、見出しの行の中で下からせり上がる。淡い緑の行は動かさず、はみ出す分は行の端で切る。
+       文字だけを動かすための.title-textは、lib/pinned-titles.tsが見出しの中に足す。 */
+    main :is(h2:has(> .title-text), .group-head, .faq-fold > summary) { overflow: clip; }
+    main :is(.title-text, .group-head > *, .faq-fold > summary h2) {
+      animation: title-rise cubic-bezier(.3, .5, .4, 1) both;
+      animation-timeline: var(--by-view);
+      /* 携帯では、画面の下の帯（--dock-block）に隠れている間に動き終わらないようにする。 */
+      animation-range: cover calc(var(--dock-block, 0px) + 2rem) cover calc(var(--dock-block, 0px) + 18rem);
+    }
+    /* 段落や一覧の文章は動かさない。読んでいる行の位置が変わると、目で追いにくくなる。 */
+    /* トップの写真は、枠の中だけでゆっくり近づく。枠の大きさは変えない。 */
+    main .photo-stage > img[data-display-photo] {
+      animation: photo-near linear both;
+      animation-timeline: var(--by-scroll);
+      animation-range: 0 40rem;
+    }
+    /* 固定された題名の下の線は、その面を読み進めた分だけ伸びる。 */
+    .pin-track { view-timeline-name: --pin-read; }
+    .pinned-title::after {
+      animation: pin-read linear both;
+      animation-timeline: var(--by-pin);
+      animation-range: exit-crossing 0% exit-crossing 100%;
+    }
+  }
+}
+@media print {
+  main :is(section, .group-card, .section-band, .bottom-actions, .service-links > li, .scenarios > li, .video-link-card, .flow-card, .price-card, .area-steps, .activity-photo, .panel, .photo-stage > img) { animation: none; }
+  main :is(.title-text, .group-head > *, .faq-fold > summary h2) { animation: none; }
+}

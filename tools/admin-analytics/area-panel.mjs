@@ -108,7 +108,7 @@ export const areaStyles = `
 .area-focus nav{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:.45rem;padding-block:.65rem}
 .area-focus nav a{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:.18rem;font-size:.93rem;border:1px solid var(--border);border-radius:8px;text-decoration:none;color:var(--ink);background:var(--surface);padding:.6rem .12rem}
 .area-focus nav a span{text-align:center;font-size:.875rem;color:var(--muted);font-variant-numeric:tabular-nums}
-.area-focus nav a small{display:block;font-size:.8125rem}
+.area-focus nav a small{display:block}
 .area-focus nav a:hover{background:var(--alt);border-color:var(--accent)}
 .area-focus [aria-current=true],.area-focus [aria-current=true]:hover{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
 .area-focus nav a[aria-current=true] :is(span,small){color:inherit}
@@ -122,5 +122,5 @@ export const areaStyles = `
 .area-topics strong{color:var(--accent);font-size:1rem}.area-warn{color:var(--warning);font-weight:650}
 @media(max-width:1150px){.area-focus nav{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:360px){.area-focus nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:560px){.area-focus nav{gap:.28rem}.area-focus .area-topics{padding:0 .55rem}.area-topics :is(th,td){padding:.55rem .27rem;font-size:.875rem}.area-topics th:first-child{width:37%}.area-spot a{font-size:.875rem}}
+@media(max-width:560px){.area-focus nav{gap:.28rem}.area-focus .area-topics{padding:0 .55rem}.area-topics :is(th,td){padding:.55rem .27rem;font-size:.875rem;word-break:auto-phrase}.area-topics th:first-child{width:31%}.area-spot a{font-size:.875rem}}
 `;

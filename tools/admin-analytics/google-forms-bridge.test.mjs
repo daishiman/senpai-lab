@@ -51,7 +51,8 @@ test('公開フォームの質問IDに対応し、複数選択と未回答を保
   assert.equal(spec('message').required, false);
   assert.equal(spec('recognition_paths').options.length, 17);
   assert.deepEqual(spec('recognition_paths').options, ['Google検索','Google AI検索','ChatGPT検索','ChatGPT','Claude','Gemini','Grok','Bing検索','Microsoft Copilot','Yahoo!検索','その他のWeb検索','その他の生成AI','SNS','知人・取引先からの紹介','イベント・勉強会','その他','覚えていない・不明']);
-  assert.equal(spec('recognition_paths').required, false);
+  assert.equal(spec('recognition_paths').required, true);
+  assert.equal(spec('tasks').required, true);
   assert.equal(spec('recognition_paths').type, 'CHECKBOX');
   assert.equal(spec('recognition_paths').other, false);
   assert.equal(spec('recognition_paths').verifiedId, 1479018867);
@@ -63,8 +64,10 @@ test('公開フォームの質問IDに対応し、複数選択と未回答を保
   assert.equal(spec('additional_questions').type, 'PARAGRAPH_TEXT');
   assert.equal(spec('additional_questions').required, false);
   assert.equal(spec('additional_questions').verifiedId, 968896357);
-  assert.match(spec('meeting').help, /兵庫県内（明石・神戸・加古川・姫路など）と大阪市周辺/);
-  assert.match(spec('meeting').help, /その他の地域はオンライン/);
+  assert.match(spec('meeting').help, /兵庫県内と大阪市周辺の方は、対面でもご相談いただけます/);
+  assert.match(spec('meeting').help, /ほかの地域で対面をご希望の場合/);
+  assert.doesNotMatch(spec('meeting').help, /伺います/);
+  assert.match(spec('meeting').help, /オンラインでのご相談は全国から/);
   assert.ok(spec('meeting').help.includes(site.contact.initialConsultation));
   assert.ok(spec('meeting').help.includes(site.contact.meeting));
   assert.doesNotMatch(spec('meeting').help, /交通費もいただきません|出張費等をご相談/);

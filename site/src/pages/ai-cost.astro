@@ -11,10 +11,10 @@ import '../styles/ai-estimate.css'
 
 const title = '業務の流れから、時間と費用を試算する'
 const description = '日報や転記などの件数、作業時間、人数、時給、AIの月額から、月に何時間空くか、1件あたりの費用がいくら変わるかを試算できます。会社名・連絡先は不要です。'
-const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p.unit === 'month').map(p => ({ name: s.title.replace(/^AI|支援$/g, ''), development: s.comparison?.development, amount: p.amount })))
+const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p.unit === 'month').map(p => ({ slug: s.slug, name: s.title.replace(/^AI|支援$/g, ''), development: s.comparison?.development, amount: p.amount })))
 ---
 <Base {title} {description} layout="wide">
-  <OutlineLayout wide class="estimate-layout" links={[
+  <OutlineLayout wide sideNews={false} class="estimate-layout" links={[
     { href: '#work-input', label: '業務と作業時間' },
     { href: '#frequency', label: '人数と回数' },
     { href: '#labor', label: '時給と月額費用' },
@@ -152,7 +152,7 @@ const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p
           <p class="hint" id="seat-help"></p>
             <label>支援料（月額・税抜）<select name="plan">
               <option value="0">自社で進める（0円）</option>
-              {plans.map(p => <option value={p.amount} selected={p.amount===498000}>{formatYen(p.amount)}〜　{p.name}{p.development && `（${p.development}）`}</option>)}
+              {plans.map(p => <option value={p.amount} data-service={p.slug} data-name={p.name} selected={p.amount===498000}>{formatYen(p.amount)}〜　{p.name}{p.development && `（${p.development}）`}</option>)}
               <option value="custom">別の支援料を入力</option>
             </select></label>
             <label hidden id="manual-fee">毎月の支援料<span class="box"><input type="number" inputmode="numeric" required disabled name="fee" min="0" max="100000000" />円</span></label>
@@ -170,7 +170,7 @@ const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p
             <p class="hint" id="save-note"><span id="save-purpose"><PhraseText sentenceBreaks text="入力内容と試算結果を期限を設けずに保存します。管理者が、短縮したい作業や困りごとの傾向を調べ、支援内容の改善に使います。自由記入欄の内容や時給も含みます。" /></span><br />個人情報・機密情報は書かないでください。<br /><SiteLink href="/privacy/#estimate">保存期間と取り扱い</SiteLink></p>
             <p role="status" id="save-next"></p>
           </div>
-          <button type="submit" class="action" id="calculate" disabled>試算結果を見る <span aria-hidden="true">→</span></button>
+          <button type="submit" class="action" id="calculate" disabled>試算結果を見る <span class="motion-arrow" aria-hidden="true">→</span></button>
           <div role="alert" id="issue"></div>
           <button class="text-link" type="reset">日報の例に戻す</button>
         </div>
@@ -205,7 +205,7 @@ const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p
             <label class="toggle"><input type="checkbox" name="costs" />月額、初期費用、月と半年の差額も含める</label>
             <p class="caption"><PhraseText text="時給・氏名・連絡先の入力欄は引き継ぎません。下のボタンを押すと、表示した内容がGoogleフォームのURLに入ります。回答はフォームの最後にご自身で送信します。" /></p>
             <a class="action" id="consult-link" target="_blank" referrerpolicy="no-referrer" rel="noopener noreferrer">この内容でGoogleフォームを開く ↗</a>
-            <p><SiteLink class="text-link" href="/contact/">初回相談の流れを見る →</SiteLink></p>
+            <p><SiteLink class="text-link" href="/contact/">初回相談の流れを見る <span aria-hidden="true">→</span></SiteLink></p>
             {site.preview && <BriefIntake />}
           </section>
         </div>
@@ -218,7 +218,7 @@ const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p
         <summary>会議・問い合わせの時間の参考事例</summary>
         <p><PhraseText text="議事録作成は、1時間の会議で2時間以上が30〜60分になった例を参考にしました。音声の確認、決定事項の整理、担当者への連絡も数えています。" /></p>
         <p><PhraseText text="問い合わせは、振り分け・資料探し・返信案・確認・引き継ぎまで数えます。返信案だけで60〜90分の公開例もあり、商品の調査量で変わります。" /></p>
-        <p><SiteLink href="https://www.softbank.jp/business/case/202603/welpark">会議の事例（ウェルパーク） ↗</SiteLink>　<SiteLink href="https://warpbizai.com/case_studies/793">問い合わせの事例（JA全農ひろしま） ↗</SiteLink></p>
+        <p><SiteLink class="text-link" href="https://www.softbank.jp/business/case/202603/welpark">会議の事例（ウェルパーク） ↗</SiteLink>　<SiteLink class="text-link" href="https://warpbizai.com/case_studies/793">問い合わせの事例（JA全農ひろしま） ↗</SiteLink></p>
       </details>
 
       <p><strong>月の時間差</strong> ＝（導入前 − 導入後）× 月の回数<br /><PhraseText text="1回分は全手順の合計です。作業時間が増えると時間差はマイナスです。" /></p>

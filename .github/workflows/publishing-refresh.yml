@@ -23,7 +23,8 @@ jobs:
     if: github.event_name != 'schedule' || vars.SENPAI_DEPLOY_ENABLED == 'true'
     # Playwright 1.58の対応OSに固定する。
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # 全体で約17分。混雑時も途中で打ち切られないよう余裕を持たせる。
+    timeout-minutes: 30
     outputs:
       production: ${{ steps.plan.outputs.production }}
     steps:
@@ -62,6 +63,7 @@ jobs:
           "$RUNNER_TEMP/senpai-test-venv/bin/python" -m pip install coverage==7.15.2 -r tools/site-quality/requirements.txt
           "$RUNNER_TEMP/senpai-test-venv/bin/python" tools/test-coverage.py --output "$RUNNER_TEMP/senpai-coverage"
           python3 -m unittest discover -s plugins/aio-search-improvement/scripts -p 'test_*.py'
+          "$RUNNER_TEMP/senpai-test-venv/bin/python" -m unittest discover -s tools/site-quality -p test_readability.py
       - name: カバレッジ検査結果を保存
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

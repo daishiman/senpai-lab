@@ -132,7 +132,7 @@ th[aria-sort] .table-sort-icon{color:var(--accent)}
 @media(max-width:650px){
  .stacked-table .table-sort-button{display:none}.stacked-table .table-sort-label{display:inline}
  .stacked-table .table-sort-mobile{display:block;margin:0 0 .5rem}
- .table-sort-mobile label{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem;font-size:.8125rem;color:var(--muted);font-weight:600}
+ .table-sort-mobile label{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem;font-size:.875rem;color:var(--muted);font-weight:600}
  .table-sort-mobile select{min-width:0;max-width:100%;flex:1;min-height:44px;border:1px solid var(--border);border-radius:6px;padding:.35rem .5rem;background:var(--surface);color:var(--ink);font:inherit}
 }
 `;

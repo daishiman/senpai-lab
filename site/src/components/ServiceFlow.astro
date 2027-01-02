@@ -5,24 +5,21 @@ import type { WorkflowKind } from '../lib/site-data'
 interface Props {
   steps: { period?: string, title: string, description: string | string[] }[] | { kind: WorkflowKind, text: string }[]
   label: string
-  compact?: boolean
   motion?: boolean
 }
-const { steps, label, compact = false, motion = false } = Astro.props
+const { steps, label, motion = false } = Astro.props
 const workflowLabels: Record<WorkflowKind, string> = { trigger: '開始', process: 'AI処理', confirm: '確認・承認', handoff: '連携・共有', followup: 'フォロー' }
 const workflow = steps.some(step => 'kind' in step)
-const numbered = !compact && !workflow
 const flowSteps = steps.map(step => 'kind' in step
   ? { period: undefined, title: workflowLabels[step.kind], description: step.text, kind: step.kind }
   : { ...step, kind: undefined })
 ---
 
-<figure class:list={['service-flow', { compact, workflow, numbered }]} aria-label={label}>
-  {compact && <figcaption class="flow-caption"><h3><PhraseText text={label} /></h3></figcaption>}
+<figure class:list={['service-flow', workflow ? 'workflow' : 'numbered']} aria-label={label}>
   <ol class="flow-steps" data-workflow-example={workflow ? '' : undefined}>
     {flowSteps.map((step, index) => (
-      <li data-workflow-step={step.kind} data-motion-flow-step={motion && numbered && index < flowSteps.length - 1 ? '' : undefined}>
-        {numbered && <span class="flow-order" aria-hidden="true">{index + 1}</span>}
+      <li data-workflow-step={step.kind} data-motion-flow-step={motion && !workflow && index < flowSteps.length - 1 ? '' : undefined}>
+        {!workflow &&<span class="flow-order" aria-hidden="true">{index + 1}</span>}
         <div class="flow-card">
           <div class="flow-copy">
             <h3>{step.period && <span class="flow-period">{step.period}</span>}<PhraseText text={step.title} /></h3>
@@ -31,7 +28,6 @@ const flowSteps = steps.map(step => 'kind' in step
               : <p data-workflow-description={workflow ? '' : undefined}><PhraseText text={step.description} /></p>}
           </div>
         </div>
-        {compact && !workflow && index < flowSteps.length - 1 && <span class="flow-arrow" aria-hidden="true"></span>}
       </li>
     ))}
   </ol>
@@ -39,8 +35,6 @@ const flowSteps = steps.map(step => 'kind' in step
 
 <style>
   .service-flow { margin: 0; container-type: inline-size; }
-  .flow-caption { margin-bottom: .65rem; }
-  .flow-caption h3 { color: var(--text); margin: 0; }
   .flow-steps { display: grid; list-style: none; padding: 0; margin: 0; gap: 0; }
   .flow-steps > li { display: flex; flex-direction: column; min-width: 0; margin: 0; }
   .flow-card { min-width: 0; display: flex; align-items: flex-start; gap: .75rem; padding: .3rem 0; }
@@ -68,7 +62,7 @@ const flowSteps = steps.map(step => 'kind' in step
     height: var(--flow-marker-size);
     margin-top: var(--flow-marker-offset);
     border-radius: 50%;
-    background: var(--accent);
+    background: var(--deep);
     color: var(--accent-text);
     font-weight: 700;
     line-height: 1;
@@ -99,15 +93,9 @@ const flowSteps = steps.map(step => 'kind' in step
   .numbered .flow-card {
     padding: .8rem .95rem;
     border: 1px solid var(--border);
-    border-radius: .65rem;
+    border-radius: var(--radius-group);
     background: var(--surface);
   }
-  .flow-arrow { width: 1px; height: .85rem; position: relative; margin: .15rem 0 .15rem .95rem; background: var(--accent); }
-  .flow-arrow::after { content: ''; position: absolute; bottom: 0; left: 50%; width: .45rem; height: .45rem; border-right: 1px solid var(--accent); border-bottom: 1px solid var(--accent); transform: translateX(-50%) rotate(45deg); }
-  .compact .flow-card { padding: .65rem .75rem; height: 100%; background: var(--page); border: 1px solid var(--border); border-radius: .55rem; }
-  .compact .flow-arrow { margin-inline: auto; }
-  .compact .flow-copy h3 { font-size: 1rem; }
-  .compact .flow-copy p { font-size: .92rem; }
   .workflow .flow-steps { margin-top: .65rem; }
   .workflow .flow-steps > li { border-top: 1px solid var(--border); }
   .workflow .flow-card { display: block; padding: .55rem 0; }
@@ -121,12 +109,5 @@ const flowSteps = steps.map(step => 'kind' in step
     .numbered .flow-copy { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: baseline; gap: .6rem 1rem; }
     .numbered .flow-copy p, .numbered .step-tasks { margin: 0; }
     .numbered .flow-copy:has(.step-tasks) { align-items: center; }
-  }
-  @container (min-width: 37rem) {
-    .compact .flow-steps { display: flex; align-items: stretch; }
-    .compact .flow-steps > li { flex: 1 1 0; flex-direction: row; }
-    .compact .flow-card { flex: 1 1 0; }
-    .compact .flow-arrow { width: 1rem; height: 1px; flex: 0 0 1rem; margin: auto .15rem; }
-    .compact .flow-arrow::after { left: auto; right: 0; bottom: 50%; transform: translateY(50%) rotate(-45deg); }
   }
 </style>

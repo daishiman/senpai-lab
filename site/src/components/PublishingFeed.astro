@@ -2,6 +2,8 @@
 import SiteLink from './SiteLink.astro'
 import publishing from '../data/publishing.json'
 import { site } from '../lib/site-data'
+import { firstViewLimits, splitFirst } from '../data/first-view'
+import MoreFold from './MoreFold.astro'
 import PublishingEntries from './PublishingEntries.astro'
 
 interface Props {
@@ -25,7 +27,7 @@ const channels = site.profile.profiles.flatMap(({ id, label, url }) => {
     label,
     url: id === 'youtube' ? `${url.replace(/\/$/, '')}/videos` : url,
     linkLabel: `${label}の${id === 'youtube' ? '動画' : '記事'}一覧`,
-    posts: snapshot.sources?.[id] === url ? snapshot[id].slice(0, expanded ? 10 : 2) : [],
+    posts: snapshot.sources?.[id] === url ? snapshot[id].slice(0, expanded ? 10 : firstViewLimits.latestPosts) : [],
   }]
 })
 ---
@@ -36,8 +38,10 @@ const channels = site.profile.profiles.flatMap(({ id, label, url }) => {
     {channels.map(channel => (
       <div class="channel">
         <h3>{channel.label}</h3>
-        {channel.posts.length > 0 && <PublishingEntries channel={channel.id} posts={channel.posts.slice(0, 4)} />}
-        {channel.posts.length > 4 && <details class="publishing-more"><summary>ほかの{channel.label}の発信（{channel.posts.length - 4}件）</summary><PublishingEntries channel={channel.id} posts={channel.posts.slice(4)} /></details>}
+        {splitFirst(channel.posts, firstViewLimits.posts).map((posts, part) => {
+          const list = posts.length > 0 && <PublishingEntries channel={channel.id} {posts} />
+          return !part ? list : list && <MoreFold label={`ほかの${channel.label}の発信も見る（${posts.length}件）`}>{list}</MoreFold>
+        })}
         <SiteLink class="text-link" href={channel.url} data-publication-channel={channel.id}>
           {channel.linkLabel} <span aria-hidden="true">↗</span>
         </SiteLink>
@@ -45,6 +49,7 @@ const channels = site.profile.profiles.flatMap(({ id, label, url }) => {
     ))}
   </div>
   {!expanded && <p class="more-publishing"><SiteLink class="text-link" href="/works/publishing/">テーマ別・新着の発信を見る <span aria-hidden="true">→</span></SiteLink></p>}
+  <slot />
 </section>
 
 <style>
@@ -52,10 +57,7 @@ const channels = site.profile.profiles.flatMap(({ id, label, url }) => {
   .channels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
   .channel { min-width: 0; container-type: inline-size; }
   .channel h3 { margin: 0 0 .55rem; }
-  .publishing-more summary { cursor: pointer; color: var(--accent); font-size: var(--type-small); font-weight: 600; padding-block: .55rem; min-height: 44px; }
-  .text-link { display: inline-flex; align-items: center; min-height: 44px; }
   .compact .channels { grid-template-columns: minmax(0, 1fr); gap: 1.1rem; }
-  .compact .channel { padding: 0; border: 0; border-radius: 0; background: transparent; }
   @media (max-width: 767px) {
     .channels { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
   }

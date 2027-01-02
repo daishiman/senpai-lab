@@ -16,7 +16,8 @@ Claude Code 2.1.275 以降では、このリポジトリのマーケットプレ
 |---|---|---|
 | `run-maintain-site` | 計測・検索語・AIO・読みものを確かめ、根拠つきの運用報告を残す | `workflow-manifest.json`・`prompts/R1〜R3`・`schemas/run-report.schema.json`・`references/operations.md` |
 | `run-cross-review` | Claude Code・Codex・Grok の独立レビューを Codex が統合し、改善と抜け漏れ確認を経た差分だけを反映候補にする | `workflow-manifest.json`・`prompts/R1〜R4`・`schemas/` 4つ・`references/review-brief.md` |
-| `assign-growth-evaluator` | 上の2つの成果物を、書き手と別の読み取り専用の文脈で確かめる | `references/rubric.json`（SLG-001〜012）・`schemas/verdict.schema.json`・`prompts/R1-evaluate.md` |
+| `run-price-sync` | 社内の単価表を大元に、HPの料金・契約期間と照合し、シートの変更をHPの原稿へ反映する。公開は本人の承認後 | `scripts/run.py prices`（処理は `tools/growth/price_sync.py`） |
+| `assign-growth-evaluator` | `run-maintain-site` と `run-cross-review` の2つの成果物を、書き手と別の読み取り専用の文脈で確かめる | `references/rubric.json`（SLG-001〜012）・`schemas/verdict.schema.json`・`prompts/R1-evaluate.md` |
 
 機械で決められることはスクリプトが判定し、評価者はその結果を覆しません。
 

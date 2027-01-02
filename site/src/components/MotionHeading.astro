@@ -1,12 +1,10 @@
 ---
 import type { HTMLAttributes } from 'astro/types'
 
-type Props = HTMLAttributes<'h1'> & (
-  | { as: 'h1'; motion?: 'arrive' | 'stagger' }
-  | { as: 'h2'; motion?: 'reveal' }
-)
+/** ページの題名（h1）だけが、読み込んだ直後に一度だけ動く。章の見出しはスクロールに合わせて動く（styles/scroll-motion.css）。 */
+type Props = HTMLAttributes<'h1'> & { motion?: 'arrive' | 'stagger' }
 
-const { as: Heading, motion, ...attributes } = Astro.props
+const { motion, ...attributes } = Astro.props
 ---
 
-<Heading {...attributes} data-text-motion={motion}><slot /></Heading>
+<h1 {...attributes} data-text-motion={motion}><slot /></h1>

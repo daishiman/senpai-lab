@@ -1,5 +1,5 @@
 // 公式の実績から選んだ改善の候補と、止める前の自動検索の最後の結果。どの画面も同じ部品で示す。
-import { badge, dataTable, escape, finite, meter, number } from './charts.mjs';
+import { badge, dataTable, escape, finite, meter, number, signalLabel } from './charts.mjs';
 import { fold, providerName } from './discovery-summary.mjs';
 import { providers } from './regional-checks.mjs';
 import { places } from './hyogo-areas.mjs';
@@ -36,22 +36,24 @@ function headline(rows) {
 
 function change(row) {
   if (!row.compared) return '前回と比べられる記録はまだありません';
-  const parts = [['▲', '新しく出た', row.gained], ['▼', '出なくなった', row.lost], ['▲', '順位が上がった', row.up], ['▼', '順位が下がった', row.down]]
-    .filter(([, , count]) => count > 0).map(([mark, label, count]) => `${mark}${label} ${number(count)}`);
-  return `前回も調べた${number(row.compared)}${unit(row.group)}：${parts.join('・') || '変化なし'}`;
+  // 出なくなったものは赤、順位が下がっただけのものは橙。先に確かめる順に色を強くする。
+  const parts = [['up', '新しく出た', row.gained], ['down', '出なくなった', row.lost], ['up', '順位が上がった', row.up], ['watch', '順位が下がった', row.down]]
+    .filter(([, , count]) => count > 0)
+    .map(([tone, label, count]) => signalLabel(tone, `${label} ${number(count)}`));
+  return `前回も調べた${number(row.compared)}${unit(row.group)}：${parts.join(' ') || '変化なし'}`;
 }
 
 function card(row) {
   const label = providerName(row.group), size = unit(row.group);
   if (!(row.observed > 0)) return `<li class="result-card"><h3>${escape(label)}</h3><p class="result-value">—<small>記録なし</small></p><p class="muted">掲載の有無は未確認です。</p></li>`;
   const facts = [
-    row.first ? `1位 ${number(row.first)}${size}` : '',
-    row.unclear > 0 ? `参照先のURLが分からず判定できない ${number(row.unclear)}${size}（掲載なしには数えません）` : '',
+    row.first ? escape(`1位 ${number(row.first)}${size}`) : '',
+    row.unclear > 0 ? escape(`参照先のURLが分からず判定できない ${number(row.unclear)}${size}（掲載なしには数えません）`) : '',
     change(row),
-    `${at(row)}${row.observed < row.planned ? `・予定${number(row.planned)}${size}のうち${number(row.observed)}${size}まで確認` : ''}`,
+    `${escape(at(row))}${row.observed < row.planned ? `・予定${number(row.planned)}${size}のうち${number(row.observed)}${size}まで確認` : ''}`,
     row.missed_since ? 'この後の回は取得できていません' : '',
   ].filter(Boolean);
-  return `<li class="result-card"><h3>${escape(label)}</h3><p class="result-value">${number(row.hits)}<small>/ ${number(row.observed)}${size}で掲載</small></p>${meter(row.hits, row.observed, `${label} ${row.observed}${size}中${row.hits}${size}`)}<ul class="result-facts">${facts.map(text => `<li>${escape(text)}</li>`).join('')}</ul></li>`;
+  return `<li class="result-card"><h3>${escape(label)}</h3><p class="result-value">${number(row.hits)}<small>/ ${number(row.observed)}${size}で掲載</small></p>${meter(row.hits, row.observed, `${label} ${row.observed}${size}中${row.hits}${size}`)}<ul class="result-facts">${facts.map(html => `<li>${html}</li>`).join('')}</ul></li>`;
 }
 
 // 画面での自動検索を止めた日。
@@ -231,8 +233,6 @@ export const resultStyles = `
 .admin-workspace .result-card h3{margin:0;font-size:1rem}.result-card p{margin:0}
 .result-value{font-size:2.25rem;font-weight:750;line-height:1.15;font-variant-numeric:tabular-nums}.result-value small{margin-left:6px;font-size:.875rem;font-weight:500}
 .result-facts{list-style:none;margin:2px 0 0;padding:0;font-size:.875rem;line-height:1.55;color:var(--muted)}.result-card>.muted{font-size:.875rem}
-.result-next{margin:14px 0 0;border-top:1px solid var(--border)}.result-next>div{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:4px 12px;padding:9px 0;border-bottom:1px solid var(--border)}
-.result-next dt{font-weight:700}.result-next dd{margin:0;overflow-wrap:anywhere}
 .page-summary>h3{margin:22px 0 8px}
 @media(min-width:651px){.admin-workspace .page-summary .stacked-table thead .num{white-space:nowrap}.page-summary .stacked-table .num .table-sort-button{white-space:nowrap}}
-@media(max-width:520px){.result-next>div{grid-template-columns:1fr}}`;
+`;

@@ -88,6 +88,7 @@ const curatedFaqGroups = {
         answer: `はい。${site.contact.meeting}`,
         sourceContext: '動画では、直接会って話す機会を大切にしながら、距離に応じてオンラインも利用する理由をお話ししています。',
         references: ['youtube-meeting-format'],
+        relatedLinks: [{ href: '/contact/#visit-area', label: '対面相談の対応エリアと日程の相談方法' }],
       },
       {
         id: 'combining-services',
@@ -119,8 +120,8 @@ const curatedFaqGroups = {
       },
       {
         id: 'before-choosing',
-        question: '明石・兵庫県内でAI導入を検討しています。何をAIに任せるか決まっていなくても相談できますか？',
-        answer: "はい。明石や兵庫県内・大阪市周辺では、対面またはオンラインでご相談いただけます。見直したい仕事が一つあれば、そこから相談できます。",
+        question: '明石・神戸など兵庫県内でAI導入を検討しています。何をAIに任せるか決まっていなくても相談できますか？',
+        answer: "はい。兵庫県内と大阪市周辺では、対面でもご相談いただけます。見直したい仕事が一つあれば、そこから相談できます。",
         points: [
           "普段は誰が、何を使って進めているか。",
           "どの場面で時間や手間がかかるか。",
@@ -207,7 +208,7 @@ const curatedFaqGroups = {
       {
         id: 'workflows-operation-fee',
         searchTerms: ['運用支援', '保守費用', '別途見積もり', '追加開発'],
-        question: '自動化の仕組みを導入したの後も、調整や機能追加を相談できますか？',
+        question: '自動化の仕組みを導入した後も、調整や機能追加を相談できますか？',
         answer: `${operationSummary}${site.operationSupport.included}${site.operationSupport.extra}`,
         references: [],
       },
@@ -344,7 +345,7 @@ const curatedFaqGroups = {
         id: 'training-company-cost-and-format',
         nextIds: ['training-format', 'training-with-own-work', 'training-company-rules'],
         searchTerms: ['社員研修', '社内研修', '生成AI研修', '法人研修', '研修料金'],
-        question: '明石・神戸の企業が社員向けAI研修を依頼するときの料金と開催方法は？',
+        question: '法人向けAI研修の料金と開催方法は？',
         answer: `料金は${priceUnitLabels[trainingPrice.unit]}${formatYen(trainingPrice.amount)}（税抜）からです。${trainingDeliveryNote}${training.agreement.estimate}${site.toolPolicy.usageFeeNote}`,
         sourceContext: '動画では、参加者の様子から疑問に気づき、その場で声をかけられることが対面研修の良さだとお話ししています。',
         references: ['youtube-training-reactions'],
@@ -796,15 +797,15 @@ const curatedFaqGroups = {
       },
       {
         id: "business-area",
-        searchTerms: ['遠方から相談', '県外から相談'],
-        question: "明石以外からも相談できますか？",
-        answer: `はい。${site.contact.meeting}`,
+        searchTerms: ['遠方から相談', '県外から相談', '対応エリア', '訪問エリア', '訪問先', '市外', '訪問エリア外'],
+        question: "明石市以外でも、対面で相談できますか？",
+        answer: "はい。神戸市や姫路市、伊丹市など、明石市以外でも対面でご相談いただけます。ご希望の場所と日時をお知らせください。移動時間を確認のうえ、日程を調整します。",
         sourceContext: '動画では、遠方の方とのオンラインでの打ち合わせにも触れています。',
         references: ['youtube-meeting-format'],
         relatedLinks: [
           {
-            href: "/contact/",
-            label: "初回無料相談"
+            href: "/contact/#visit-area",
+            label: "対面相談の場所と候補日時の伝え方"
           }
         ]
       }

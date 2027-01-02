@@ -1,5 +1,5 @@
 // GA4の同意済み匿名集計と、Search Consoleの検索実績をそれぞれ表示する。
-import { dataTable, escape, finite, number, rate, rankedBars } from './charts.mjs';
+import { averageRate, dataTable, escape, finite, number, rate, rateCell, rankedBars } from './charts.mjs';
 import { pageLabel } from './analytics-pages.mjs';
 
 const countryNames = { Japan: '日本', JPN: '日本', 'United States': '米国', USA: '米国', China: '中国', CHN: '中国', Taiwan: '台湾', TWN: '台湾', 'South Korea': '韓国', KOR: '韓国' };
@@ -18,7 +18,6 @@ const hourLabel = value => `${Number(value)}時台`;
 const rows = record => Array.isArray(record?.rows) ? record.rows : [];
 const days = record => record?.days ?? {};
 const selected = (profile, range) => profile?.periods?.[range];
-const engagement = row => row.sessions > 0 ? rate(row.engaged_sessions / row.sessions) : '—';
 
 function coverage(record, length) {
   const value = days(record);
@@ -79,9 +78,10 @@ function referralTable(record, length, catalog) {
 
 function gaTable(record, length, title, describe, { chart = false, column = '区分' } = {}) {
   const values = rows(record);
+  const usual = averageRate(values.map(row => [row.engaged_sessions, row.sessions]));
   return `<div class="visitor-group"><h3>${escape(title)}</h3>${coverage(record,length)}
     ${chart && values.length ? rankedBars(values.slice(0,5).map(row => ({label:describe(row.keys),value:row.sessions})), {unit:'件'}) : ''}
-    ${moreTable([column,'訪問','反応のあった訪問','反応率'], values.map(row=>[describe(row.keys),number(row.sessions),number(row.engaged_sessions),engagement(row)]),title,record?.row_count ?? 0)}</div>`;
+    ${moreTable([column,'訪問','反応のあった訪問','反応率'], values.map(row=>[describe(row.keys),number(row.sessions),number(row.engaged_sessions),rateCell(row.engaged_sessions,row.sessions,usual)]),title,record?.row_count ?? 0)}</div>`;
 }
 
 const environment = keys => [country(keys[0]), ...keys.slice(1).map(unknown)].join(' / ');
@@ -94,7 +94,7 @@ function qualityGroup(record, length, title, describe) {
     : flagged.length ? dataTable(['区分','判定','兆候と根拠','訪問（全体比）','閲覧（全体比）'], flagged.map(row => [
       describe(row.keys), row.verdict, row.signs.map(sign => `${sign.label}（${sign.evidence}）`).join('、'),
       `${number(row.sessions)}（${rate(row.session_share)}）`, `${number(row.views)}（${rate(row.view_share)}）`,
-    ]), {caption:title}) : '<p>兆候のある区分はありません。</p>';
+    ]), {caption:title,text:[1,2]}) : '<p>兆候のある区分はありません。</p>';
   return `<div class="visitor-group"><h3>${escape(title)}</h3>${coverage(record,length)}${result}${flaggedCount > flagged.length ? `<p class="muted">兆候のある${number(flaggedCount)}区分のうち、優先度と影響の大きい${number(flagged.length)}区分を表示しています。</p>` : ''}
     ${measured ? `<p class="muted">${number(record.checked)}区分を点検。うち${number(record.insufficient)}区分は20訪問未満のため、滞在・反応率の割合では判定していません。</p>` : ''}</div>`;
 }
@@ -133,8 +133,9 @@ function searchComparison(period) {
 function searchTable(record, length, title, describe) {
   const heading = `<h3>${escape(title)}</h3>${coverage(record,length)}`;
   if (days(record).excluded === length) return `<div class="visitor-group">${heading}</div>`;
+  const usual = averageRate(rows(record).map(row => [row.clicks, row.impressions]));
   return `<div class="visitor-group">${heading}
-    ${moreTable(['区分','検索表示','クリック','CTR'], rows(record).map(row=>[describe(row.keys),number(row.impressions),number(row.clicks),row.impressions>0?rate(row.clicks/row.impressions):'—']),title,record?.row_count ?? 0)}</div>`;
+    ${moreTable(['区分','検索表示','クリック','クリック率'], rows(record).map(row=>[describe(row.keys),number(row.impressions),number(row.clicks),rateCell(row.clicks,row.impressions,usual)]),title,record?.row_count ?? 0)}</div>`;
 }
 
 export function visitorDetails(profile, catalog, params = new URLSearchParams()) {
@@ -174,32 +175,29 @@ export function visitorDetails(profile, catalog, params = new URLSearchParams())
 }
 
 export const visitorStyles = `
-.visitor-facts{margin:12px 0;border-top:1px solid var(--border)}
-.visitor-facts>div{display:grid;grid-template-columns:minmax(8em,12em) minmax(0,1fr);gap:8px 16px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--border);min-width:0}
-.visitor-facts dt{font-size:.875rem;color:var(--muted);font-weight:650}
-.visitor-facts dd{margin:0;display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;overflow-wrap:anywhere}
+.visitor-facts>div{min-width:0}
+.visitor-facts dd{display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap}
 .visitor-facts dd strong{font-size:1rem;line-height:1.4}
-.visitor-facts dd small{font-size:.8rem}
-.visitor-index{background:var(--alt);border-radius:6px;padding:12px 16px;margin-bottom:20px}
+.visitor-index{padding:12px 16px;margin-bottom:20px}
 .visitor-index ul{display:flex;flex-wrap:wrap;gap:4px 20px;list-style:none;padding:0;margin:4px 0 0}
 .visitor-index a{display:inline-flex;align-items:center;min-height:32px;font-size:.9375rem}
-@media(max-width:520px){.visitor-facts>div{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:8px}.visitor-facts dd{display:grid;gap:2px}.visitor-index ul{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 12px}}
+@media(max-width:520px){.visitor-facts dd{display:grid;gap:2px}.visitor-index ul{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 12px}}
 .visitor-range{display:flex;gap:8px;margin-block:12px;flex-wrap:wrap}
 .visitor-range a{display:block;border:1px solid var(--border);border-radius:6px;padding:10px 16px;text-decoration:none;background:var(--surface);font-weight:650}
 .visitor-range a[aria-current=page]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
 .visitor-group{min-width:0;margin:16px 0 24px}
 .visitor-group h3{margin-top:0!important}
-.visitor-coverage{font-size:.8rem;margin:.2rem 0 .75rem}
+.visitor-coverage{font-size:.875rem;margin:.2rem 0 .75rem}
 .visitor-hours{margin:16px 0 24px}
 .visitor-hours figcaption{font-weight:650;margin-bottom:8px}
 .visitor-hours-scroll{overflow:auto;padding:3px;border:1px solid var(--border);border-radius:8px}
 .visitor-hours-scroll:focus-visible{outline:3px solid var(--accent)}
 .visitor-hour-chart{min-width:540px;display:grid;grid-template-columns:repeat(24,minmax(20px,1fr));gap:2px;padding:12px 8px 8px}
-.visitor-hour{display:grid;grid-template-rows:20px 76px 18px;gap:4px;text-align:center;font-variant-numeric:tabular-nums;font-size:.7rem;min-width:0}
+.visitor-hour{display:grid;grid-template-rows:20px 76px 18px;gap:4px;text-align:center;font-variant-numeric:tabular-nums;font-size:.875rem;min-width:0}
 .visitor-hour-count{line-height:20px;font-weight:600}
 .visitor-hour-bar{display:flex;align-items:flex-end;justify-content:center;background:var(--alt);border-radius:3px 3px 0 0;overflow:hidden}
 .visitor-hour-bar i{display:block;background:var(--accent);width:100%;border-radius:3px 3px 0 0}
-.visitor-hour small{font-size:.7rem;line-height:18px}
+.visitor-hour small{line-height:18px}
 @media(max-width:650px){.visitor-hour-chart{min-width:0;grid-template-columns:repeat(12,minmax(0,1fr));gap:8px 3px;padding:8px 4px}.visitor-hour{grid-template-rows:20px 64px 18px;gap:2px}.visitor-hour-count{overflow-wrap:anywhere}}
 `;
 
@@ -212,5 +210,5 @@ export function snsReaction(scope) {
   if (count <= 0) return '<section><h2>SNSフォロー案内への反応</h2><p class="muted">案内の表示とSNSリンクへのクリックを計測し、集計を蓄積します。初回の表示計測を待っています。</p></section>';
   return `<section><h2>SNSフォロー案内への反応</h2><p class="muted">直近7日（${escape(scope.end)}まで）。デスクトップの案内が表示されたページで、SNSへのクリックを各ページ1回まで数えます。SNS上の登録・フォロー完了数は各サービスの実績で確認します。</p>
   ${dataTable(['案内表示','SNSリンクへのクリック','表示に対するクリック率'],[[number(count),number(clicks),rate(clicks/count)]],{caption:'SNSフォロー案内の計測'})}
-  ${dataTable(['ページ','案内表示','SNSへのクリック','クリック率'],views.map(([key,value])=>{const actions=events[key.replace(/view$/,'click')]??0;return [key.split(prefix)[0],number(value),number(actions),rate(value>0?actions/value:null)];}),{caption:'ページ別のSNS案内への反応'})}</section>`;
+  ${dataTable(['ページ','案内表示','SNSへのクリック','クリック率'],views.map(([key,value])=>{const actions=events[key.replace(/view$/,'click')]??0;return [key.split(prefix)[0],number(value),number(actions),rateCell(actions,value,clicks/count)];}),{caption:'ページ別のSNS案内への反応'})}</section>`;
 }

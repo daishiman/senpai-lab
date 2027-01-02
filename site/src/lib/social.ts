@@ -4,7 +4,7 @@ import { site, type PersonalProfileId } from './site-data'
 export type SocialId = PersonalProfileId | 'peatix'
 
 // 代表が決めた表示の優先順。発信の主軸から、イベント告知、つながりのSNSへ並べる。
-export const socialOrder = ['youtube', 'standfm', 'note', 'x', 'peatix', 'facebook', 'threads', 'instagram', 'linkedin'] as const satisfies readonly SocialId[]
+const socialOrder = ['youtube', 'standfm', 'note', 'x', 'peatix', 'facebook', 'threads', 'instagram', 'linkedin'] as const satisfies readonly SocialId[]
 
 export interface SocialLink {
   id: SocialId

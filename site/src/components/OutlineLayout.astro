@@ -1,31 +1,36 @@
 ---
+import type { ComponentProps } from 'astro/types'
 import PageOutline from './PageOutline.astro'
+import SideNews from './SideNews.astro'
 
 interface Props {
-  links: { href: string; label: string; interest?: string; children?: { href: string; label: string }[] }[]
+  links: ComponentProps<typeof PageOutline>['links']
   label?: string
   class?: string
   as?: 'div' | 'article'
   wide?: boolean
   followMobile?: boolean
+  /** 目次の下に新しい記事・動画を出す。入力や相談に集中してもらうページではfalseにする。 */
+  sideNews?: boolean
 }
 
-const { links, label = 'このページの内容', class: className, as: Tag = 'div', wide = false, followMobile = false, ...rest } = Astro.props
+const { links, label = 'このページの内容', class: className, as: Tag = 'div', wide = false, followMobile = false, sideNews = true, ...rest } = Astro.props
+// 本文を先に作り、本文で紹介済みの記事・動画を右の列から外す。
+const body = await Astro.slots.render('default') ?? ''
 ---
 
 <Tag class:list={['content-split', 'with-outline', { 'wide-outline': wide }, className]} data-outline-layout data-follow-mobile-outline={followMobile ? '' : undefined} {...rest}>
   <div class="outline-intro" data-outline-intro><slot name="intro" /></div>
-  <PageOutline {label} {links} {followMobile} />
-  <slot />
+  <PageOutline {label} {links} {followMobile}>{sideNews && <SideNews {body} />}</PageOutline>
+  <Fragment set:html={body} />
 </Tag>
 
 <style>
   @media (max-width: 1023px) {
     .with-outline[data-follow-mobile-outline] { display: block; }
-    .with-outline[data-follow-mobile-outline] :global(.content-column [id]) { scroll-margin-top: 9rem; }
+    .with-outline[data-follow-mobile-outline] :global(.content-column [id]) { scroll-margin-top: calc(4.25rem + var(--own-rise, 0rem)); }
   }
   @media (min-width: 1024px) {
-    .wide-outline > :global(.content-column) { width: calc(100% - var(--content-inset)); }
     .wide-outline :global(.content-split:not(.with-outline)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 </style>

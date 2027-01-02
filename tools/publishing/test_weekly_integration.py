@@ -72,6 +72,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
             'description': '仕事の流れと完成条件を揃えて設計する方法を紹介します。',
             'coreMessage': '仕組みは、完成条件を確認してから作り始める。',
             'sections': [{'title': '最初に確認する内容',
+                          'visual': None,
                           'paragraph': self.QUOTE + '。' + self.QUOTE + '。仕事の流れも整理します。',
                           'evidence': [{'key': 'youtube:12345678901', 'quote': self.QUOTE}]}],
         }
@@ -81,7 +82,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.rules = weekly.editorial_feedback.load_rules(self.repo, 'article')
         self.review = {'passed': True, 'reason': '評価結果',
                        'checks': dict.fromkeys(weekly.CHECK_NAMES, True),
-                       'feedback_checks': {rule['id']: {'passed': True, 'evidence': '原典・事業情報・適用条件を確認した'} for rule in self.rules}}
+                       'feedback_checks': {rule['id']: {'passed': True, 'evidence': rule['id'] + 'の適用条件を原典と照合した'} for rule in self.rules}}
         self.site_pages = {'/': {'text': ['公開済みの事業方針を紹介します。']}, '/faq/': {'text': ['公開済みのよくある質問と回答です。']}}
         self.review['site_consistency'] = {path: {'status': 'PASS', 'evidence': '候補と公開本文を照合', 'quote': self.site_pages[path]['text'][0]} for path in self.site_pages}
         stack.enter_context(patch.object(weekly.site_consistency, 'capture', return_value=self.site_pages))
@@ -502,6 +503,16 @@ class WeeklyIntegrationTest(unittest.TestCase):
             'public_scope': {'service': self.draft['service'], 'article_target': None, 'sources': ['youtube:12345678901'],
                              'description': '本人が読んだ原稿', 'draft': self.draft}})
 
+    def test_owner_text_without_editorial_metadata_still_requires_review(self):
+        self.draft.pop('reason')
+        self.draft['sections'][0].pop('visual')
+        self.approve_draft()
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+        self.assertEqual(self.read_json(self.run_dir / 'draft/result.json'), self.draft)
+        self.assertIn('"approved_draft_match": true', self.ai.call_args.args[1])
+        self.source_review.assert_called_once()
+
     def test_approved_draft_is_reviewed_and_published_without_rewriting(self):
         self.approve_draft()
         self.assertEqual(self.run_weekly(), 0)
@@ -812,6 +823,14 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.draft['decision'] = 'publish'
         self.second.side_effect = self.claude_result
         return self.assert_status('skipped')
+
+    def test_skip_without_second_reason_is_pending(self):
+        self.draft['decision'] = 'skip'
+        self.second.side_effect = None
+        self.second.return_value = {'decision': 'skip', 'reason': '　'}
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.assert_status('pending')['pending_reason'], weekly.AI_WAIT)
+        self.assertEqual(self.readings.read_text(), self.original)
 
     def test_a_draft_approved_after_a_skip_is_published(self):
         self.interview_auto_answer = False

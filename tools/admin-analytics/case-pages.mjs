@@ -1,5 +1,6 @@
 // 相談案件の HTML。スクリプトは出さない。値は escape してから出す。
-import { escape, number, dataTable, lineChart, rankedBars, statTile, change } from './charts.mjs';
+import { badge, escape, number, dataTable, lineChart, rankedBars, statTile, changeCell } from './charts.mjs';
+import { factGroup, verdictBand } from './reading-style.mjs';
 import { CASE_CHOICES, CASE_POST_ACTION } from './case-store.mjs';
 import { formClickMetric } from './analytics-pages.mjs';
 
@@ -64,7 +65,7 @@ export function renderReachSummary(context, snapshot) {
   if (ready(context)) {
     const rows = context.inflows ?? [];
     const known = rows.filter(row=>row.label!=='不明').reduce((sum,row)=>sum+row.current.registered,0);
-    outcomes = `<section><h2>有効相談が届いた認知経路（管理者の聞き取り）</h2><p class="muted">${escape(context.windows.current.start)} ～ ${escape(context.windows.current.end)}・認知経路の確認済み ${number(known)}/${number(context.current.registered)}件</p>${rankedBars(rows.map(row=>({label:row.label,value:row.current.valid,previous:row.previous.valid})),{unit:'件'})}${dataTable(['確認した認知経路','実受付','有効','判定保留','前期の有効','増減'],rows.map(row=>[row.label,number(row.current.registered),number(row.current.valid),number(row.current.pending),number(row.previous.valid),change(row.current.valid-row.previous.valid)]),{caption:'有効相談が届いた認知経路（今期と前期）'})}<p class="muted">案件台帳の聞き取り記録です。以下のフォーム回答とは別の集計で、足し合わせません。</p><a href="/admin/analytics/?view=contacts">相談案件を確認する →</a></section>${renderRecognitionSummary(context)}`;
+    outcomes = `<section><h2>有効相談が届いた認知経路（管理者の聞き取り）</h2><p class="muted">${escape(context.windows.current.start)} ～ ${escape(context.windows.current.end)}・認知経路の確認済み ${number(known)}/${number(context.current.registered)}件</p>${rankedBars(rows.map(row=>({label:row.label,value:row.current.valid,previous:row.previous.valid})),{unit:'件'})}${dataTable(['確認した認知経路','実受付','有効','判定保留','前期の有効','増減'],rows.map(row=>[row.label,number(row.current.registered),number(row.current.valid),number(row.current.pending),number(row.previous.valid),changeCell(row.current.valid,row.current.valid-row.previous.valid)]),{caption:'有効相談が届いた認知経路（今期と前期）'})}<p class="muted">案件台帳の聞き取り記録です。以下のフォーム回答とは別の集計で、足し合わせません。</p><a href="/admin/analytics/?view=contacts">相談案件を確認する →</a></section>${renderRecognitionSummary(context)}`;
   }
   const campaignDays=ga?.current?.campaign_days??0, beforeDays=ga?.previous?.campaign_days??0;
   const compareCampaigns=campaignDays===7&&beforeDays===7;
@@ -73,9 +74,9 @@ export function renderReachSummary(context, snapshot) {
   const campaignTable=dataTable(['媒体 / 経路 / 発信名','訪問','前の7日','増減'],campaigns.map(name=>{
     const count=currentCampaigns[name]??0;
     const previous=compareCampaigns?(priorCampaigns[name]??0):null;
-    return [name,number(count),number(previous),previous===null?'—':change(count-previous)];
+    return [name,number(count),number(previous),previous===null?'—':changeCell(count,count-previous)];
   }),{caption:'発信ごとのサイト流入（直近7日と前の7日）'});
-  return `<section><h2>認知から相談までの観測値</h2><div class="tiles">${tiles.map(statTile).join('')}</div><p class="muted">検索・訪問・リンク操作・相談は取得元と集計期間が異なります。個人単位の追跡や、これらの数値の割り算による成約率は行いません。</p>${legacyLinks}<p><a href="/admin/analytics/?view=traffic">サイトの流入元と増減 →</a>　<a href="/admin/analytics/?view=destinations">リンクのクリック先 →</a></p></section>${outcomes}<section><h2>発信ごとのサイト流入</h2><p class="muted">GA4のUTM集計 ${number(campaignDays)}/7日取得・前の7日 ${number(beforeDays)}/7日取得。</p>${campaignDays?campaignTable:'<p class="notice">キャンペーン別の集計を待っています。</p>'}<p>発信リンクに UTM を付けると、動画・記事・投稿ごとの来訪を分析できます。</p></section><section><h2>発信媒体の到達範囲</h2><p>サイトへの流入はGA4で確認します。YouTube・note・Xの媒体内の表示や視聴は、各媒体の管理画面の集計が必要です。現時点でこの管理画面への取り込みは未設定です。</p></section>`;
+  return `<section><h2>認知から相談までの観測値</h2><div class="tiles">${tiles.map(statTile).join('')}</div><p class="muted">検索・訪問・リンク操作・相談は取得元と集計期間が異なります。個人単位の追跡や、これらの数値の割り算による成約率は行いません。</p>${legacyLinks}<p><a href="/admin/analytics/?view=traffic">サイトの流入元と増減 →</a>　<a href="/admin/analytics/?view=destinations">リンクのクリック先&nbsp;→</a></p></section>${outcomes}<section><h2>発信ごとのサイト流入</h2><p class="muted">GA4のUTM集計 ${number(campaignDays)}/7日取得・前の7日 ${number(beforeDays)}/7日取得。</p>${campaignDays?campaignTable:'<p class="notice">キャンペーン別の集計を待っています。</p>'}<p>発信リンクに UTM を付けると、動画・記事・投稿ごとの来訪を分析できます。</p></section><section><h2>発信媒体の到達範囲</h2><p>サイトへの流入はGA4で確認します。YouTube・note・Xの媒体内の表示や視聴は、各媒体の管理画面の集計が必要です。現時点でこの管理画面への取り込みは未設定です。</p></section>`;
 }
 
 export function renderRecognitionSummary(context) {
@@ -152,7 +153,7 @@ function classifyForm(context, linked) {
     caseId: linked.id,
     title: '三条件を記録する',
     submit: '判定を記録する',
-    body: `<p class="muted">${escape(RULE_TEXT)}</p><div class="case-conditions"><label>地域と進め方<select name="condition_region">${options(CASE_CHOICES.conditions, conditions.region)}</select></label><label>主力サービスの対象<select name="condition_service">${options(CASE_CHOICES.conditions, conditions.service)}</select></label><label>次のやり取り<select name="condition_next">${options(CASE_CHOICES.conditions, conditions.next)}</select></label></div><label>既存の定義版<select name="definition_id">${options(definitionOptions, linked.definitionId || '', '新しい定義版を記録する')}</select></label><label>新しい定義版の名前<input name="version_label" maxlength="80" autocomplete="off"></label><label>適用開始日<input type="date" name="effective_from" autocomplete="off"></label><p class="muted">既存の定義版を選ばないときは、名前と適用開始日が必要です。開始日は空欄のまま保存しません。</p>`,
+    body: `<p class="muted">${escape(RULE_TEXT)}</p><div class="case-conditions"><label>地域と進め方<select name="condition_region">${options(CASE_CHOICES.conditions, conditions.region)}</select></label><label>主力サービスの対象<select name="condition_service">${options(CASE_CHOICES.conditions, conditions.service)}</select></label><label>次のやり取り<select name="condition_next">${options(CASE_CHOICES.conditions, conditions.next)}</select></label></div><label>既存の定義版<select name="definition_id">${options(definitionOptions, linked.definitionId || '', '新しい定義版を記録する')}</select></label><details class="more"${linked.definitionId && definitions.length ? '' : ' open'}><summary>新しい定義版で記録するとき</summary><div class="case-new-definition"><p class="muted">上の欄で「新しい定義版を記録する」を選び、名前と適用開始日の両方を入力します。開始日は空欄のまま保存しません。</p><label>新しい定義版の名前<input name="version_label" maxlength="80" autocomplete="off"></label><label>適用開始日<input type="date" name="effective_from" autocomplete="off"></label></div></details>`,
   });
 }
 
@@ -208,9 +209,22 @@ function attachAnother(context, linked) {
   });
 }
 
+const labelOf = (choices, value) => choices.find(item => item.value === value)?.label;
+const CONDITIONS = [['region', '地域と進め方'], ['service', '主力サービスの対象'], ['next', '次のやり取り']];
+const CONDITION_TONES = { fit: 'good', out: 'critical', unknown: 'warning' };
+const VERDICT_TONES = { valid: 'good', pending: 'warning', excluded: 'neutral' };
+
+/** なぜその判定なのかを、判定を左右している条件の名前で示す。 */
+function verdictReason(conditions) {
+  const named = value => CONDITIONS.filter(([key]) => conditions[key] === value).map(([, label]) => `「${label}」`).join('');
+  if (named('out')) return `${named('out')}が条件外です。`;
+  if (named('unknown')) return `${named('unknown')}が未確認です。確かめて記録すると判定が決まります。`;
+  return CONDITIONS.every(([key]) => conditions[key] === 'fit') ? '3つの条件がすべて適合しています。' : '';
+}
+
 function linkedPanel(context, linked) {
   const conditions = linked.conditions ?? {};
-  const verdict = CASE_CHOICES.verdicts.find(item => item.value === linked.verdict)?.label ?? linked.verdict;
+  const verdict = labelOf(CASE_CHOICES.verdicts, linked.verdict) ?? linked.verdict;
   const definition = linked.definitionVersion
     ? `${linked.definitionVersion}（適用開始日 ${linked.definitionEffectiveFrom || '未記録'}）`
     : '未記録';
@@ -224,7 +238,20 @@ function linkedPanel(context, linked) {
     quiet: true,
     body: '<label class="case-check"><input type="checkbox" name="confirm" value="yes" required> 紐付けをすべて外し、集計から外す</label>',
   });
-  return `<p>受付ID <code>${escape(linked.id)}</code></p><dl class="case-facts"><div><dt>現状</dt><dd>${escape(verdict)}</dd></div><div><dt>初回受付</dt><dd>${escape(formatWhen(linked.firstReceivedAt))}</dd></div><div><dt>窓口</dt><dd>${escape(CASE_CHOICES.channels.find(item => item.value === linked.channel)?.label ?? linked.channel)}</dd></div><div><dt>サービス分類</dt><dd>${escape(CASE_CHOICES.services.find(item => item.value === linked.serviceClass)?.label ?? linked.serviceClass)}</dd></div><div><dt>流入元</dt><dd>${escape(linked.inflow || '不明')}</dd></div><div><dt>定義版</dt><dd>${escape(definition)}</dd></div><div><dt>地域と進め方</dt><dd>${escape(CASE_CHOICES.conditions.find(item => item.value === conditions.region)?.label ?? '')}</dd></div><div><dt>主力サービスの対象</dt><dd>${escape(CASE_CHOICES.conditions.find(item => item.value === conditions.service)?.label ?? '')}</dd></div><div><dt>次のやり取り</dt><dd>${escape(CASE_CHOICES.conditions.find(item => item.value === conditions.next)?.label ?? '')}</dd></div></dl>${held}${classifyForm(context, linked)}<details class="more"><summary>同じ案件の連絡履歴・紐付け</summary>${linkActions(context, linked)}${attachAnother(context, linked)}</details><details class="more"><summary>受付情報を変更・案件登録を解除</summary>${updateForm(context, linked)}${withdraw}</details>`;
+  const judged = factGroup('三条件の判定', CONDITIONS.map(([key, label]) => {
+    const value = labelOf(CASE_CHOICES.conditions, conditions[key]);
+    return [label, value ? badge(CONDITION_TONES[conditions[key]], value) : '—'];
+  }));
+  const received = factGroup('受付の記録', [
+    ['初回受付', escape(formatWhen(linked.firstReceivedAt))],
+    ['窓口', escape(labelOf(CASE_CHOICES.channels, linked.channel) ?? linked.channel)],
+    ['サービス分類', escape(labelOf(CASE_CHOICES.services, linked.serviceClass) ?? linked.serviceClass)],
+    ['流入元', escape(linked.inflow || '不明')],
+  ]);
+  // 判定が済んだ案件では記録の入力欄を閉じ、未確認が残る案件だけ開いた状態で出す。
+  const settled = ['valid', 'excluded'].includes(linked.verdict);
+  const classify = settled ? `<details class="more"><summary>三条件の判定を変更</summary>${classifyForm(context, linked)}</details>` : classifyForm(context, linked);
+  return `${verdictBand(VERDICT_TONES[linked.verdict], '相談案件の現状', verdict, verdictReason(conditions))}${held}<div class="fact-groups">${judged}${received}</div><p class="fact-note">受付ID <code>${escape(linked.id)}</code>　判定に使った定義版 ${escape(definition)}</p>${classify}<details class="more"><summary>同じ案件の連絡履歴・紐付け</summary>${linkActions(context, linked)}${attachAnother(context, linked)}</details><details class="more"><summary>受付情報を変更・案件登録を解除</summary>${updateForm(context, linked)}${withdraw}</details>`;
 }
 
 function unlinkedPanel(context) {
@@ -266,16 +293,16 @@ export function renderCasePanel(context) {
     return `<section class="case-panel"><h2>相談案件</h2><p class="case-note">${escape(context.message || '問い合わせが見つかりません。')}</p></section>`;
   }
   const body = context.linkedCase ? linkedPanel(context, context.linkedCase) : unlinkedPanel(context);
-  return `<section id="case-panel" class="case-panel"><h2>この連絡の相談案件</h2><details class="more"><summary>有効相談の3条件と判定ルール</summary>${guidance()}</details>${body}<details class="more"><summary>判定基準の定義版を管理</summary>${defineForm(context)}</details></section>`;
+  return `<section id="case-panel" class="case-panel"><h2>この連絡の相談案件</h2>${body}<details class="more"><summary>有効相談の3条件と判定ルール</summary>${guidance()}</details><details class="more"><summary>判定基準の定義版を管理</summary>${defineForm(context)}</details></section>`;
 }
 
 export const caseStyles = `
 .case-summary,.case-panel{margin:20px 0}
 .case-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:12px;margin:12px 0 20px}
-.case-tile{display:grid;gap:4px;padding:16px;border:1px solid var(--border);border-radius:14px;background:var(--surface)}
+.case-tile{display:grid;gap:4px;padding:16px}
 .case-tile-label{font-size:14px;color:var(--muted)}
 .case-tile-value{font-size:28px;line-height:1.2;font-variant-numeric:tabular-nums}
-.case-note{background:var(--alt);border-left:4px solid var(--accent);padding:12px}
+.case-note{padding:12px}
 .case-form{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:16px 0;padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--page)}
 .case-form h3{margin:0}
 .case-form label{display:grid;gap:4px;font-size:14px;font-weight:600;min-width:0}
@@ -289,9 +316,8 @@ export const caseStyles = `
 .case-conditions{display:grid;gap:12px}
 .case-links{display:grid;gap:12px;padding:0;list-style:none}
 .case-link{padding:12px;border:1px solid var(--border);border-radius:10px}
-.case-facts,.case-guidance{display:grid;gap:8px;margin:12px 0}
-.case-facts div,.case-guidance div{display:grid;gap:2px}
-.case-facts dt,.case-guidance dt{font-size:13px;color:var(--muted)}
+.case-form .more{margin:0}.case-new-definition{display:grid;gap:12px;padding-block:4px}.case-new-definition p{margin:0}
+.case-panel>.more{margin:0;border-top:1px solid var(--border)}.case-panel>.fact-note+.more{margin-top:14px}.case-panel>.more>summary{min-height:48px;padding-block:11px}
 .case-definitions{padding-left:1.2em}
 @media (min-width:720px){.case-conditions{grid-template-columns:repeat(3,minmax(0,1fr))}}
 `;

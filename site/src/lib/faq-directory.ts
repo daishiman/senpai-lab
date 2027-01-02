@@ -3,12 +3,14 @@ import { isPlainClick } from './navigation'
 import { createFaqIndex } from './faq-ranking'
 import { clearFaqHistory, openedQuestions } from './faq-history'
 import { faqSearchTerms } from './faq-search'
+import { showChoice, showResults } from './find-bar'
+import { openFolds } from './more-fold'
 
 export function setupFaqSearch() {
   const search = document.querySelector<HTMLElement>('[data-faq-search]')!
   const input = search.querySelector<HTMLInputElement>('input')!
-  const result = search.querySelector<HTMLElement>('[data-faq-result]')!
   const directory = document.querySelector<HTMLElement>('.faq-directory')!
+  const result = directory.querySelector<HTMLElement>('[data-faq-result]')!
   const empty = directory.querySelector<HTMLElement>('[data-faq-empty]')!
   const matches = directory.querySelector<HTMLElement>('[data-faq-matches]')!
   const top = matches.querySelector<HTMLElement>('[data-top]')!
@@ -93,8 +95,9 @@ export function setupFaqSearch() {
     }
     more.open = related.open = false
     for (const category of categories) category.hidden = searching
-    matches.hidden = !searching
-    empty.hidden = !searching || ids.length > 0 || paths.length > 0
+    const found = ids.length > 0 || paths.length > 0
+    matches.hidden = !searching || !found
+    empty.hidden = !searching || found
     result.textContent = searching
       ? ids.length + '件／全' + count + '件' + (paths.length ? '　関連ページ' + paths.length + '件' : '')
       : '全' + count + '件の質問'
@@ -116,7 +119,7 @@ export function setupFaqSearch() {
       if (container.children[position] !== element) container.insertBefore(element, container.children.item(position))
     })
     more.hidden = ids.length <= 3
-    more.querySelector('[data-more-label]')!.textContent = 'ほかの質問（' + Math.max(0, ids.length - 3) + '件）'
+    more.querySelector('.more-label')!.textContent = 'ほかの質問も見る（' + Math.max(0, ids.length - 3) + '件）'
     related.hidden = !paths.length
     for (const item of pages) {
       if (!item.hidden) item.hidden = true
@@ -132,10 +135,16 @@ export function setupFaqSearch() {
     input.value = ''
     apply()
   }
+  const applySearch = () => {
+    apply()
+    showResults()
+  }
   input.addEventListener('input', event => {
-    if (!(event instanceof InputEvent && event.isComposing)) apply()
+    if (!(event instanceof InputEvent && event.isComposing)) applySearch()
   })
-  input.addEventListener('compositionend', () => apply())
+  input.addEventListener('compositionend', applySearch)
+  // 目次が「いま読んでいる分野」を見つけたら、選択欄にも同じ分野を表示する。
+  document.addEventListener('outline:current', event => showChoice((event as CustomEvent<string>).detail))
   // 開いた質問があれば直前の絞り込みよりも優先する。
   directory.addEventListener('toggle', event => {
     if (event.target instanceof HTMLDetailsElement && event.target.open && event.target.dataset.faqId) {
@@ -147,6 +156,7 @@ export function setupFaqSearch() {
     clearFaqHistory()
     lastTopic = pendingTopic = ''
     for (const element of directory.querySelectorAll<HTMLDetailsElement>('details[open]')) element.open = false
+    showResults()
     input.focus()
   })
 
@@ -169,8 +179,8 @@ export function setupFaqSearch() {
       apply([])
     }
     const fold = target.closest('.faq-category')?.querySelector<HTMLDetailsElement>('.faq-fold')
-      ?? target.closest<HTMLDetailsElement>('[data-more]')
     if (fold) fold.open = true
+    openFolds(target)
     if (target instanceof HTMLDetailsElement && target.dataset.faqId) target.open = true
     return target
   }
@@ -195,13 +205,10 @@ export function setupFaqSearch() {
   window.addEventListener('hashchange', revealSection)
   if (input.value) apply()
   revealSection()
-  search.hidden = false
   return {
     byId,
     reveal(target: HTMLDetailsElement, restore: boolean) {
       if (restore) restoreSearch()
-      const menu = document.querySelector<HTMLDetailsElement>('[data-follow-mobile] > details')
-      if (menu && window.matchMedia('(max-width: 1023px)').matches) menu.open = false
       reveal('#' + target.id)
     },
   }

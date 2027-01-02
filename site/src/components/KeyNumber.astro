@@ -1,0 +1,16 @@
+---
+import SectionCount from './SectionCount.astro'
+import { numberMotions, priceStart, type NumberKind } from '../data/emphasis-motion'
+
+interface Props {
+  kind: NumberKind
+  value: number
+  /** 数字と一緒に動かす単位。「円〜」など。 */
+  unit?: string
+}
+
+const { kind, value, unit } = Astro.props
+const down = numberMotions[kind].motion === 'count-down'
+---
+
+<SectionCount count={value} from={down ? priceStart(value) : 0} step={down ? 1000 : 1} {unit} />
