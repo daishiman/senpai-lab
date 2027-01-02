@@ -259,12 +259,14 @@ class GrowthTest(unittest.TestCase):
                         'landing_sources': [(['/works/?private=value', 'google', 'organic'], [views])],
                         'page_sources': [(['/works/#fragment', 'google', 'organic'], [views]), (['(not set)', 'x', 'none'], [1])]}
                 knowledge.archive_ga(day, origin, data)
+                # 検索語の表示・クリックを含む全体の集計もそろえる。
+                counts = [views, 2 if offset < 7 else 1]
                 for scope in ('overall', 'generativeAi'):
                     knowledge.save(Path(folder) / 'daily' / str(day) / f'{scope}.json',
-                                   {'date': str(day), 'origin': origin, 'limited': False, 'rows': {}})
+                                   {'date': str(day), 'origin': origin, 'limited': False, 'rows': {'/works/': counts} if scope == 'overall' else {}})
                 knowledge.save(Path(folder) / 'daily' / day.isoformat() / 'queries.json',
                                {'date': day.isoformat(), 'origin': origin, 'limited': False,
-                                'rows': {'/works/': {'AI`<検索>': [views, 2 if offset < 7 else 1]}}})
+                                'rows': {'/works/': {'AI`<検索>': counts}}})
             result = knowledge.analyze(origin, end)
             item = result['traffic'][0]
             self.assertEqual(item['change'], 42)

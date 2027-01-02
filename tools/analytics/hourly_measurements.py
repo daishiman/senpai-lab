@@ -2,6 +2,7 @@
 """既存の無料計測APIから時間帯別の速報を蓄積する。日次の確定集計とは独立して実行する。"""
 from datetime import datetime, timedelta
 import fcntl
+from http.client import HTTPException
 import json
 import math
 import os
@@ -30,7 +31,7 @@ GA_REPORTS = {
 }
 SEARCH_REPORTS = {'search_hours': ('overall', ['hour']), 'search_pages': ('overall', ['hour', 'page']),
                   'search_ai_hours': ('generativeAi', ['hour'])}
-ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError)
+ERRORS = (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError, IndexError)
 
 
 def range_for(now, zone):

@@ -131,7 +131,10 @@ def timeline(history, origin, root, improvements, state=None):
     published = {}
     for row in read_json(root / 'site/src/data/search-intents.json', {}).get('manualPageUpdates', []):
         try:
-            add(row['path'], row['date'], row.get('fields', []))
+            change = add(row['path'], row['date'], row.get('fields', []))
+            # 公開値のない手動変更も、同じ項目の照合を区切る。
+            for field in change['fields'] or FIELDS:
+                published.setdefault((row['path'], field), []).append((moment(row['date']), ''))
         except (KeyError, TypeError, ValueError):
             state['incomplete'] = True
     for item in improvements:
@@ -156,19 +159,25 @@ def timeline(history, origin, root, improvements, state=None):
             published.setdefault((item['path'], field), []).append((moment(at), value))
 
     if state.get('origin') == origin:
-        for row in state.get('changes', []):
+        next_change = {}
+        for row in reversed(state.get('changes', [])):
             if (not isinstance(row, dict) or not isinstance(row.get('path'), str) or not row['path']
                     or not (at := moment(row.get('checked_at'))) or not isinstance(row.get('fields'), list)
                     or not all(field in FIELDS for field in row['fields']) or not isinstance(row.get('observed', {}), dict)):
                 state['incomplete'] = True
                 continue
-            # 前回確認以降の最後の公開値と一致した項目だけ、観測分を除く。
+            # 日次観測が先のときも、同じ項目の次の変更をまたいで照合しない。
             previous, path = moment(row.get('previous_at')), row['path']
             fields = []
             for field in row['fields']:
-                candidates = published.get((path, field), ())
+                key = path, field
+                candidates = published.get(key, ())
                 latest = max((pair for pair in candidates if previous and previous < pair[0] <= at), default=None)
-                if not latest or latest[1] != row.get('observed', {}).get(field):
+                following = min((pair for pair in candidates if at < pair[0] and
+                                 (key not in next_change or pair[0] < next_change[key])), default=None)
+                next_change[key] = at
+                value = row.get('observed', {}).get(field)
+                if not value or not any(pair and pair[1] == value for pair in (latest, following)):
                     fields.append(field)
             if fields:
                 add(path, at.astimezone(JST).date().isoformat(), fields, row['checked_at'])

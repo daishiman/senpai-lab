@@ -3,6 +3,7 @@ import argparse
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import fcntl
+from http.client import HTTPException
 import json
 from pathlib import Path
 import re
@@ -97,7 +98,7 @@ def main():
         root = args.repo_root.resolve()
         config, token = load_sync_credentials(args.config, root, 'https://senpai-lab.com')
         sync_history(root / 'knowledge/local', config['account_id'], config['history_database_id'], token, urlopen, full=True)
-    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+    except (OSError, HTTPException, ValueError, KeyError, TypeError, sqlite3.Error):
         print('分析履歴の全件再同期に失敗しました。設定と同期状況を確認してください。', file=sys.stderr)
         return 1
     print('分析履歴の全件再同期を完了しました。')

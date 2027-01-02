@@ -107,6 +107,11 @@ class PageChangesTest(unittest.TestCase):
         changes.record(self.history, ORIGIN, NOW, {'/': source(description='公開した説明')})
         rows = lambda: changes.timeline(self.history, ORIGIN, self.root, [item])
         self.assertEqual(rows(), [{'path': '/', 'date': str(DAY), 'verified_at': at, 'fields': ['description']}])
+        # 日次観測の後に公開を確認しても、同じ値なら公開確認の日時だけを残す。
+        for delay in (timedelta(minutes=5), timedelta(days=1)):
+            verified = NOW + delay
+            item['publication']['verified_at'] = verified.isoformat()
+            self.assertEqual(rows(), [{'path': '/', 'date': str(verified.date()), 'verified_at': verified.isoformat(), 'fields': ['description']}])
         # 同じ日本日付でも、公開した値と違う再編集は別に数える。
         item['publication']['verified_at'] = '2027-02-02T06:00:00+09:00'
         item['after']['description'] = '別の説明'
@@ -115,6 +120,11 @@ class PageChangesTest(unittest.TestCase):
         for offset, text in enumerate(('再編集', '公開した説明'), 1):
             changes.record(self.history, ORIGIN, NOW + timedelta(days=offset), {'/': source(description=text)})
         self.assertEqual([row['date'] for row in rows()], ['2027-02-04', '2027-02-03', str(DAY)])
+        item['publication']['verified_at'] = '2027-02-05T07:35:00+09:00'
+        self.assertEqual([row['date'] for row in rows()], ['2027-02-05', '2027-02-03', '2027-02-02'])
+        item['publication']['verified_at'] = '2027-02-06T07:35:00+09:00'
+        store_json(self.manual, {'manualPageUpdates': [{'path': '/', 'date': '2027-02-05', 'fields': ['description']}]})
+        self.assertEqual([row['date'] for row in rows()], ['2027-02-06', '2027-02-05', '2027-02-04', '2027-02-03', '2027-02-02'])
 
     def test_publication_matches_the_whole_body_only_until_it_is_edited_again(self):
         at = datetime(2027, 2, 1, 20, tzinfo=JST)

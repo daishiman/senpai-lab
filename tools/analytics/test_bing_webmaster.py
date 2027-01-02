@@ -153,6 +153,8 @@ class BingWebmasterTest(unittest.TestCase):
                 path = url.removeprefix(ORIGIN)
                 calls.append(path)
                 data = responses[path]
+                if isinstance(data, KeyboardInterrupt):
+                    raise data
                 if isinstance(data, dict):
                     data = {'Url': url, **data}
                 if data == 429:
@@ -191,12 +193,23 @@ class BingWebmasterTest(unittest.TestCase):
         bing.record_ui(self.history, ORIGIN, {'ai_performance': {'status': 'unavailable', 'detail': '集計待ち'}}, NOW)
         responses['/c/'] = HOME
         report, calls = self.pages(responses)
-        self.assertEqual(calls, ['/c/', '/d/'])
+        # 同日は未送信のページを再試行より先にする。
+        self.assertEqual(calls, ['/d/', '/c/'])
         self.assertEqual(report['counts'], {'crawled': 3, 'discovered': 1, 'unseen': 1, 'unavailable': 0})
         self.assertIsNone(report['resume'])
         self.assertEqual(self.pages(responses)[1], [])
         for path in self.history.rglob('*.json'):
             self.assertNotRegex(path.read_text(), 'SYNTHETIC_KEY|ssl.bing.com|apikey|siteUrl=')
+
+    def test_interrupted_request_keeps_results_and_retries_after_unsent_pages(self):
+        paths = ['/', *[f'/p{i:02}/' for i in range(37)]]
+        self.fetch.return_value = sitemap(*paths)
+        responses = dict.fromkeys(paths, HOME)
+        with self.assertRaises(KeyboardInterrupt):
+            self.pages({**responses, paths[30]: KeyboardInterrupt()})
+        report, calls = self.pages(responses)
+        self.assertEqual(calls, paths[31:] + [paths[30]])
+        self.assertEqual((report['attempts'], report['counts']['crawled']), (39, 38))
 
     def test_next_day_restarts_at_interruption_and_preserves_last_success(self):
         self.fetch.return_value = sitemap('/', '/a/', '/b/')

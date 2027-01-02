@@ -1,5 +1,6 @@
 from datetime import date, datetime, timezone
 from email.message import Message
+from http.client import IncompleteRead
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -192,6 +193,13 @@ class SearchVisibilityTest(unittest.TestCase):
         self.assertFalse(visibility.inspect_index(ORIGIN, 'site', ['/'], inspect, lambda: {})[1])
         self.assertIsNone(visibility.inspect_index(ORIGIN, 'site', ['/'], inspect, lambda: None)[1])
         self.assertIsNone(visibility.inspect_index(ORIGIN, 'site', ['/'], lambda _: {'inspectionResult':{'indexStatusResult':{}}}, lambda: {})[0][0]['verdict'])
+
+        def interrupted():
+            raise IncompleteRead(b'{"result":', 90)
+        checks, registered = visibility.inspect_index(ORIGIN, 'site', ['/', '/new/'],
+            lambda payload: inspect(payload) if payload['inspectionUrl'] == ORIGIN + '/' else interrupted(), interrupted)
+        self.assertEqual([row['verdict'] for row in checks], ['PASS', None])
+        self.assertIsNone(registered)
 
     def test_new_public_routes_are_discovered_without_local_registration(self):
         home = (f'<title>senpai-lab</title><link rel="canonical" href="{ORIGIN}/">'.encode(), 'text/html', [])

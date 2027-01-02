@@ -92,7 +92,9 @@ class RoundReportsTest(unittest.TestCase):
                 self.assertEqual(waiting[0], '/services/ への掲載を確かめたら、この変更の確認を終える。公開前後28日の表示とクリックは参考として1回だけ比べる。')
                 self.assertIn('公開が終わったことを確認できていない', waiting[1])
                 self.assertIn('公開せずに終えた', policy(scope, status='pending', resolution={'status': 'no_unpublished_changes'})[0])
-        self.assertIn('2027-01-15 に効果を確かめる', policy('overall', **verified)[0])
+        # 公開確認後の検索は、太平洋時間の12月24日を基準にページ比較と同じ日に測る。
+        self.assertIn('2027-01-25 に効果を確かめる', policy('overall', **verified)[0])
+        self.assertIn('2027-01-15 に効果を確かめる', policy('ga4', **verified)[0])
 
     def test_unfinished_decisions_say_what_resumes(self):
         for slot, entry, expected in ((7, {'status': 'pending', 'interview_id': 'x'}, '本人の確認後'), (13, {'status': 'pending'}, '足りない記録'), (19, {'status': 'failed'}, '次の実行でやり直す')):

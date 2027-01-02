@@ -22,18 +22,22 @@ function details(items) {
       {caption:'同じ条件での順位の変化', text:[0,1,2,3,4,5,6], stacked:true}));
 }
 
-const groups = [['載らなくなった',['lost']], ['下がった',['down']], ['戻った',['returned','new']]];
+const groups = [['載らなくなった',['lost']], ['下がった',['down']], ['戻った',['returned','new'],'returned_or_new']];
 
 export function rankDropSummary(drops) {
   if (!drops) return '';
   const {checked, total, items} = drops;
-  const coverage = `（比較できた語 ${number(checked)}／全 ${number(total)}）`;
+  const overall = `${number(checked)}／全 ${number(total)}`;
+  let coverage = `（比較できた語 ${overall}）`;
   if (!checked) return conclusion('順位の変化は未確認です' + coverage) + fold('比べた条件を見る', method);
   const counted = [], unknown = [];
-  for (const [label, kinds] of groups) {
+  for (const [label, kinds, key = kinds[0]] of groups) {
     const count = words(items.filter(item => kinds.includes(item.kind)));
+    const judged = drops.checked_by_kind?.[key];
+    const scope = judged && judged < checked ? `（${number(judged)}語を判定）` : '';
+    if (scope) coverage = '　2日以上確認した語 ' + overall;
     // 判定できた語がない変化は、0語ではなく未確認として分ける。
-    if (count || kinds.some(kind => drops.checked_by_kind?.[kind])) counted.push(`${label} ${count}語`);
+    if (count || kinds.some(kind => drops.checked_by_kind?.[kind])) counted.push(`${label} ${count}語` + scope);
     else unknown.push(label + '語');
   }
   const pending = unknown.length ? `　${unknown.join('・')}はまだ判定できません` : '';

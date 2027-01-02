@@ -13,7 +13,7 @@ import rank_review
 
 
 TERM = '星の砂時計'
-UNCHECKED = {'lost':0, 'new':0, 'returned':0, 'watch':0, 'down':0}
+UNCHECKED = {'lost':0, 'new':0, 'returned':0, 'returned_or_new':0, 'watch':0, 'down':0}
 
 
 def sample(day, position, depth=10):
@@ -145,11 +145,11 @@ class RankDropsTest(unittest.TestCase):
         rows = [row(2, None), row(2, None, city='南町'), row(None, 4, term='月'), row(2, 5, 6, term='星')]
         result = rank_drops.summary({'rows': rows})
         self.assertEqual(result['checked'], 3)
-        self.assertEqual(result['checked_by_kind'], {'lost':2, 'new':1, 'returned':0, 'watch':0, 'down':0})
+        self.assertEqual(result['checked_by_kind'], {'lost':2, 'new':1, 'returned':0, 'returned_or_new':1, 'watch':0, 'down':0})
         rows.extend([row(*([3]*8), term='星', city='南町'), row(*([3]*9), term='空'),
                      row(2, None, 3, term='風'), row(None, None, term='雲')])
         self.assertEqual(rank_drops.summary({'rows': rows})['checked_by_kind'],
-                         {'lost':4, 'new':2, 'returned':1, 'watch':2, 'down':1})
+                         {'lost':4, 'new':2, 'returned':1, 'returned_or_new':3, 'watch':2, 'down':1})
 
     def test_gaps_do_not_break_a_pair_or_supply_a_rank(self):
         history = row(2, 2, 2, None, 3, 3, 3, 6, None, 6)
@@ -161,7 +161,10 @@ class RankDropsTest(unittest.TestCase):
     def test_returned_and_new_need_a_confirmed_absence(self):
         rows = [row(5, None, None, 2), row(None, 7, city='南町'), row(None, None, city='東町'),
                 row(1, city='西町'), row(3, 3, city='中町')]
-        back, new = rank_drops.summary({'rows': rows})['items']
+        result = rank_drops.summary({'rows': rows})
+        # 地点によって復帰と新規に分かれても、画面の「戻った」の分母は1語。
+        self.assertEqual(result['checked_by_kind']['returned_or_new'], 1)
+        back, new = result['items']
         self.assertEqual((back['kind'], back['last_listed']), ('returned', sample(1, 5)))
         self.assertEqual((new['kind'], new['last_listed']), ('new', None))
         self.assertFalse(back['investigate'] or new['investigate'])

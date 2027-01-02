@@ -1174,7 +1174,7 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
   const operatorRecords = recordsByRecommendation(list(insights.operator_actions).filter(object));
   let body;
   switch (view) {
-    case 'trend': body = trendPage(trend, params); break;
+    case 'trend': body = trendPage({ ...trend, search_comparison_start: scopes.overall?.comparison_start }, params); break;
     case 'traffic':
       body = `<nav class="admin-quicklinks" aria-label="閲覧分析の内容"><a href="#traffic-overview">直近7日の増減</a>${additional.hourlyTraffic ? '<a href="#hourly-traffic">ページ閲覧速報（暫定）</a>' : ''}${gaScope || publicRows.length ? '<a href="#traffic-details">ページ・流入の詳しい記録</a>' : ''}</nav>` + trafficOverview(gaScope, catalog) + (additional.hourlyTraffic ? renderHourlyTraffic(additional.hourlyTraffic, catalog) : '') + (gaScope || publicRows.length ? `<section id="traffic-details" class="traffic-details"><h2>ページ・流入の詳しい記録</h2>
         <details class="more analytics-disclosure"><summary>ページ別の変化と関連情報を見る</summary>${traffic(gaScope ? snapshot.traffic ?? [] : [], publicRows, catalog, gaScope)}</details>

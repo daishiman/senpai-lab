@@ -228,11 +228,11 @@ export function statTile({ label, value, previous, comparable, spark, kind = 'co
  * window は比べる長さ（点の数）。better: 'lower' は失敗の件数など、小さいほど良い数字。
  * weights は率のときの分母（点ごと）。渡さないと、分母の小さい日の率に引きずられる。
  */
-export function lineChart({ title, days, values, format = number, pendingFrom = null, note = '', showReference = true, dateLabel = '日付', empty = '', kind = format === rate ? 'rate' : 'count', better = 'higher', window = dateLabel === '日付' ? 7 : 4, weights = null }) {
+export function lineChart({ title, days, values, format = number, pendingFrom = null, note = '', showReference = true, dateLabel = '日付', empty = '', kind = format === rate ? 'rate' : 'count', better = 'higher', window = dateLabel === '日付' ? 7 : 4, weights = null, compare = true }) {
   const width = 320, height = 160, left = 38, right = 12, top = 14, bottom = 24;
   const plotWidth = width - left - right, plotHeight = height - top - bottom;
   const known = values.filter(finite);
-  const judged = trend(values, { window, kind, better, weights });
+  const judged = compare ? trend(values, { window, kind, better, weights }) : { tone: 'info', start: 0, end: values.length };
   const daily = dateLabel === '日付';
   const unit = daily ? lastDays(judged, shortDate(days[judged.end - 1])) : { now: judged.late ? `取得済みの最後の${window}区間` : `直近${window}区間`, steady: '4回続けて' };
   const reading = trendText(judged, unit, kind, better);

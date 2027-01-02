@@ -82,12 +82,14 @@ class OfficialSignalsTest(unittest.TestCase):
                     self.assertNotIn(('citation', path), self.kinds(self.refresh()))
 
     def test_days_with_our_own_automatic_searches_are_never_used(self):
-        self.fill('overall', date(2026, 12, 1), date(2026, 12, 27), {'/services/': [900, 0]})
+        self.complete(date(2026, 12, 1), date(2026, 12, 27), {'/services/': [900, 0]})
         found = self.refresh(end=date(2026, 12, 25))
         self.assertEqual((found['days'], found['from']), (0, None))
         self.assertEqual({kind for kind, _ in self.kinds(found)}, {'rotation'})
         found = self.refresh(end=date(2026, 12, 27))
         self.assertEqual((found['days'], found['from']), (2, '2026-12-26'))
+        self.complete(date(2026, 12, 28), date(2026, 12, 28), {})
+        self.assertEqual(self.refresh(end=date(2026, 12, 28))['days'], 2)
         with patch.object(official, 'search_comparison_start', return_value=None):
             self.assertEqual(len(official.usable_days(self.history, ORIGIN, date(2026, 12, 1), date(2026, 12, 3))), 3)
 
@@ -393,6 +395,9 @@ class OfficialSignalsTest(unittest.TestCase):
         # 直近3日の空は数えない。それより前の空と、3日たった後の空は0回として数える。
         self.assertEqual((days(end), days(end + timedelta(days=3))), (25, 28))
         self.fill('generativeAi', end, end, {'/services/': [1, 0]})
+        # 生成AI面の表示だけがあり検索全体が空の日も未確定。
+        self.assertEqual((days(end), days(end + timedelta(days=3))), (25, 27))
+        self.fill('overall', end, end, {'/services/': [1, 0]})
         self.assertEqual(days(end), 26)
 
     def test_partial_empty_day_cannot_complete_a_comparison(self):

@@ -20,7 +20,7 @@ from knowledge import HISTORY
 import free_rank
 import regional_discovery
 from ai_review import launcher as ai_launch
-from aio_quality import BRAND, URL, official_hosts, urls_in
+from aio_quality import BRAND, official_hosts, urls_in, without_urls
 from monitor_common import JST, atomic_write, write_json
 
 PROVIDERS = {'codex-cli': 'Codex（ウェブ検索）', 'claude-cli': 'Claude Code（ウェブ検索）'}
@@ -71,7 +71,7 @@ def classify(answer, found):
         if PAGE.fullmatch(path):
             result['cited_path'] = path
         return result
-    return {'outcome': 'named' if BRAND.search(URL.sub('', answer)) else 'absent', 'found': found}
+    return {'outcome': 'named' if BRAND.search(without_urls(answer)) else 'absent', 'found': found}
 
 
 def codex_search(log):

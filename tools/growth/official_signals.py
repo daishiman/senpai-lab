@@ -383,8 +383,9 @@ def refresh(history, origin, day, end, pages, allowed, references=(), root=ROOT)
     found = [*query_signals(history, origin, days, pages, allowed, references, entries, routes), *page_signals(history, origin, days, allowed, entries)]
     found += citation_signals(history, origin, day, allowed, entries)
     found += rotation_signals(history, day, allowed, {row['path'] for row in found}, entries, root)
+    read = settled_search(history, origin, end)
     result = {'date': day.isoformat(), 'end': end.isoformat(), 'from': days[0].isoformat() if days else None,
-              'days': len(reports(history, origin, days, 'overall')), 'signals': found, 'regional_routes': routes}
+              'days': sum(bool(read(day)) for day in days), 'signals': found, 'regional_routes': routes}
     save(folder(history) / f'{day.isoformat()}.json', result)
     return result
 
@@ -434,6 +435,11 @@ def change_day(verified_at, zone=PACIFIC):
     if len(verified_at) == 10:
         return date.fromisoformat(verified_at)
     return datetime.fromisoformat(verified_at).astimezone(zone).date()
+
+
+def evaluation_date(verified_at):
+    # 確定は太平洋時間の3日後。日本の朝の収集では翌日になる。
+    return (change_day(verified_at) + timedelta(days=WINDOW + SETTLING_DAYS + 1)).isoformat()
 
 
 def compare(history, origin, path, verified_at, end, *, periods=None):

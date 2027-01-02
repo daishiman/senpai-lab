@@ -144,7 +144,12 @@ class MeasurementsTest(unittest.TestCase):
             self.report('2026-12-15', scope)
         self.assertEqual(plan(), [(end, 'search'), (date(2026, 12, 15), 'search')])
         self.report('2026-12-17', 'queries', rows={'/': {'語': [1, 0]}})
+        # 検索語に表示があるのに全体が空なら、3日たっても補完を続ける。
+        self.assertEqual(plan(), [(end, 'search'), (date(2026, 12, 15), 'search')])
+        self.report('2026-12-17', 'overall', rows={'/': [1, 0]})
         self.assertEqual(plan(), [(date(2026, 12, 15), 'search')])
+        self.report('2026-12-14', 'queries', rows={'/': {'語': [30, 3]}})
+        self.assertEqual(plan(), [(date(2026, 12, 15), 'search'), (date(2026, 12, 14), 'search')])
 
     def test_diagnosis_checks_api_identity_and_keeps_aggregate_rows_only(self):
         import sys

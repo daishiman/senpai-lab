@@ -137,7 +137,8 @@ test('県名と市名の当日の取得状況を分け、前日・追加枠を�
   const report={day,daily,cities:['明石','東京'],related:['明石 AI 追加'],rows,issues};
   const text=rankProgress({organic_check:report}).body.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
   assert.match(text,/「兵庫」は県名を入れた検索語/);
-  assert.match(text,/県名・市名ごとの確認状況[^]*明石市 3 1 1 1 0 3[^]*兵庫県 1 0 1 0 1 0[^]*伊丹市 1 0 0 1 0 2/);
+  // 伊丹は両地点とも未送信。判定済みで保留のない明石とは分ける。
+  assert.match(text,/県名・市名ごとの確認状況[^]*明石市 3 1 1 1 0 3[^]*兵庫県 1 0 1 0 1 0[^]*伊丹市 1 0 0 1 未確認 2/);
 });
 
 test('保留の診断を同じ条件の分母で確認し、未取得や過去分を誤読しない',()=>{
@@ -180,11 +181,14 @@ test('読めない順位履歴を除き、深度のない旧順位と確認で�
 });
 
 test('取得中は応答待ちを送信数から保留に足さない', () => {
-  const report={status:'running',used:1,checked:0,quota:5,rows:[]};
+  const report={status:'running',used:1,checked:0,quota:5,rows:[],day:'2027-01-01',daily:['明石 AI'],related:[],cities:['明石','東京'],
+    health:{days:[{day:'2027-01-01',decided:0,held:0,sent:0,goal:2,notices:0,adjacent:0,order:'2語ずつ'}]}};
   assert.match(rankProgress({organic_check:report}).body,/判定保留 未確認/);
   const held = data => rankProgress({organic_check:{...report,unconfirmed:0,...data}}).body;
-  assert.match(held({status:'blocked',used:0}),/判定保留 未確認/);
-  assert.match(held({}),/判定保留 未確認/);
+  for (const data of [{status:'blocked',used:0},{}]) {
+    const text=held(data).replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+    assert.match(text,/判定保留 未確認[^]*0 \/ 2 未確認[^]*明石市 1 0 0 1 未確認 2/);
+  }
   assert.match(held({checked:1}),/判定保留 0件/);
   assert.match(rankProgress({organic_check:{...report,used:2,rechecks:1,unconfirmed:1}}).body,/判定保留 1件/);
 });

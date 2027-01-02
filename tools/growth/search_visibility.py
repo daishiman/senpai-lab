@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / 'tools/deployment'))
 from cloudflare import PROJECT_NAME
 
 VERDICTS = {'PASS', 'FAIL', 'NEUTRAL'}
+INSPECTION_ERRORS = (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError)
 WAITING_COVERAGE = {
     'URL が Google に認識されていません', '検出 - インデックス未登録', 'クロール済み - インデックス未登録',
     'URL is unknown to Google', 'Discovered - currently not indexed', 'Crawled - currently not indexed',
@@ -240,14 +241,14 @@ def inspect_index(origin, property_url, routes, request, list_sitemaps):
                     'user_canonical': result.get('userCanonical'), 'last_crawl': result.get('lastCrawlTime'),
                     'indexing_state': result.get('indexingState'), 'robots_txt_state': result.get('robotsTxtState'),
                     'page_fetch_state': result.get('pageFetchState')}
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        except INSPECTION_ERRORS:
             return {'url': url, 'verdict': None, 'coverage': 'URL検査を取得できません'}
     with ThreadPoolExecutor(max_workers=4) as pool:
         checks = list(pool.map(inspect, sorted(routes)))
     try:
         sitemaps = list_sitemaps()
         registered = any(row['path'] == origin + '/sitemap.xml' for row in sitemaps.get('sitemap', []))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except INSPECTION_ERRORS:
         registered = None
     return checks, registered
 

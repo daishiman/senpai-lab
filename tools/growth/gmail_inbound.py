@@ -7,6 +7,7 @@ from email.utils import getaddresses
 import fcntl
 import hashlib
 from html.parser import HTMLParser
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -345,6 +346,6 @@ def run(private, settings) -> int:
             now = int(time.time())
             sync(private, settings, secret, state_path, get_state(state_path, now), now)
         return 0
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+    except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError, OverflowError):
         print('Gmail受信同期に失敗しました。接続・認証と設定を確認し、次回に再試行します。', flush=True)
         return 1

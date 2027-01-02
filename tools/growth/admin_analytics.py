@@ -3,6 +3,7 @@
 import json
 from collections import Counter
 from copy import deepcopy
+from http.client import HTTPException
 import re
 import sqlite3
 from pathlib import Path
@@ -206,7 +207,7 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
         with urlopen(request, timeout=20) as result:
             if not json.load(result).get('success'):
                 raise ValueError('同期に失敗')
-    except (OSError, URLError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+    except (OSError, HTTPException, URLError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
         print('管理者画面への集計同期に失敗しました。既存の集計記録を保持します。', flush=True)
         return False
     print('管理者画面への集計を同期しました。', flush=True)

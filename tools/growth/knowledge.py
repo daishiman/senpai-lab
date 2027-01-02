@@ -321,6 +321,11 @@ def settled_search(history, origin, end):
     return read
 
 
+def ga_total(report, label):
+    day_key = label.replace('-', '')
+    return next((metrics for key, metrics in report.get('totals', []) if key[0] == day_key), None)
+
+
 def period(end, origin, scope, collection=None, search=None):
     """終了日を含む７日分。行制限・未取得の日を数値のゼロに変換しない。"""
     rows = []
@@ -338,7 +343,7 @@ def period(end, origin, scope, collection=None, search=None):
                 report = daily_report(HISTORY, day, origin, scope)
                 if collection is not None and report.get('destination_status') == 'available' and not report.get('destination_limited'):
                     collection['destination_api_days'] += 1
-                if not any(key and key[0] == day.strftime('%Y%m%d') for key, _ in report.get('totals', [])):
+                if not ga_total(report, day.isoformat()):
                     if collection is not None:
                         collection['empty_days'].append(day.isoformat())
                     raise ValueError('GA4の日別集計行がありません')
@@ -576,7 +581,7 @@ def excluded_ga_reference(origin, comparison_start, measured_since):
         day = start + timedelta(days=offset)
         try:
             report = daily_report(HISTORY, day, origin, 'ga4')
-            if any(key[0] == day.strftime('%Y%m%d') for key, _ in report['totals']):
+            if ga_total(report, day.isoformat()):
                 reports.append(report)
         except (OSError, ValueError, KeyError, TypeError):
             continue

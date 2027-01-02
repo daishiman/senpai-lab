@@ -78,15 +78,35 @@ class CitationTest(unittest.TestCase):
     def test_answers_use_exact_hosts_and_the_existing_brand(self):
         self.assertEqual(ai.classify('（HTTPS://WWW.SENPAI-LAB.COM/services/workflows/?a#b）', True),
                          {'outcome': 'cited', 'cited_path': '/services/workflows/', 'found': True})
-        for answer in ('https://senpai-lab.com。', '[公式](https://senpai-lab.com)です。',
-                       '[他社](https://other.invalid)[公式](https://senpai-lab.com)',
-                       '（https://senpai-lab.com）を参照、次へ。', 'https://senpai-lab.com（公式）です。'):
-            self.assertEqual(ai.classify(answer, None), {'outcome': 'cited', 'cited_path': '/', 'found': None}, answer)
+        origin = 'https://senpai-lab.com'
+        film = 'https://ja.wikipedia.org/wiki/作品_(映画_(日本))'
+        cited = {'outcome': 'cited', 'cited_path': '/', 'found': None}
+        absent = {'outcome': 'absent', 'found': True}
+        for answer, links, expected in (
+                (origin + '。', [origin], cited),
+                (f'[公式]({origin})です。', [origin], cited),
+                (f'[公式]({origin}): 一覧', [origin], cited),
+                (f'[公式]({origin}).', [origin], cited),
+                (f'**[公式]({origin})**、一覧', [origin], cited),
+                (f'**{origin}**, 次へ', [origin], cited),
+                (f'**{origin}**: 一覧', [origin], cited),
+                (f'**{origin}**：一覧', [origin], cited),
+                (f'[他社](https://other.invalid)[公式]({origin})', ['https://other.invalid', origin], cited),
+                (f'（{origin}）を参照、次へ。', [origin], cited),
+                (f'{origin}（公式）です。', [origin], cited),
+                (f'[作品]({film})：解説', [film], absent),
+                (f'[作品]({film}.html).', [film + '.html'], absent),
+                (f'{origin}).example/', [origin + ').example/'], absent),
+                (f'{origin}（公式）.例え.テスト/', [origin + '（公式）.例え.テスト/'], absent),
+                (f'{origin})user@other.invalid/', [origin + ')user@other.invalid/'], absent),
+                ('https://user@senpai-lab.com/', ['https://user@senpai-lab.com/'], absent)):
+            with self.subTest(answer=answer):
+                self.assertEqual(ai.urls_in(answer), links)
+                self.assertEqual(ai.classify(answer, expected['found']), expected)
         for value in ('https://senpai-lab.com.example/', 'https://example.org/?url=https://senpai-lab.com/',
                       'https://not-senpai-lab.com/', 'https://senpai-lab.com@other.invalid/',
                       'https://senpai-lab.com(foo)@other.invalid/', 'https://senpai-lab.com:', 'https://senpai-lab.com:fake.invalid/',
-                      'https://senpai-lab.com（公式）.example/', 'https://senpai-lab.com)user@other.invalid/',
-                      'https://blog.senpai-lab.com/', 'https://user@senpai-lab.com/',
+                      'https://senpai-lab.com（公式）.example/', 'https://blog.senpai-lab.com/',
                       'https://example.org/senpai-lab/', 'https://[壊れたURL'):
             self.assertEqual(ai.classify(value, True), {'outcome': 'absent', 'found': True}, value)
         self.assertEqual(ai.classify('SenpAI – Lab https://other.invalid/', False), {'outcome': 'named', 'found': False})

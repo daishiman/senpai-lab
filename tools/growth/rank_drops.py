@@ -77,5 +77,7 @@ def summary(report):
             item.update(path=path, check='ページが開き、検索に公開されているか確認する。' + content +
                         '同じ内容のページが重なっていないか確認する。')
         items.append(dict(item, term=term, city=city, device=device))
+    # 画面の「戻った」は新規も含め、地点をまたいで同じ語を一度だけ数える。
+    by_kind['returned_or_new'] = by_kind['returned'] | by_kind['new']
     return {'checked': len(checked), 'checked_by_kind': {k:len(v) for k,v in by_kind.items()},
             'total': len(terms), 'items': items}

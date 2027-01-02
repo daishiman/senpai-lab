@@ -2,6 +2,7 @@
 
 from base64 import urlsafe_b64encode
 from email.message import EmailMessage
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -94,6 +95,6 @@ def notify(private, day, detail, insights):
         write_json(marker, {'status': '送信済み', 'message_id': message_id})
         print('日次集計のGmail通知を送信しました。', flush=True)
         return 'sent'
-    except (OSError, ValueError, URLError, KeyError, TypeError, IndexError):
+    except (OSError, HTTPException, ValueError, URLError, KeyError, TypeError, IndexError):
         print('日次集計のGmail通知に失敗しました。送信状況と認証を確認してください。', flush=True)
         return 'pending' if claimed else 'failed'

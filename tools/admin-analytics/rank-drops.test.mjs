@@ -37,6 +37,8 @@ test('変化のない日と比較できない日にも確認できた数を添�
 test('判定できた語がない変化は0語にせず、まだ判定できないと示す', () => {
   const data = report([{...back,kind:'new',last_listed:null}],2);
   assert.match(body(data), /載らなくなった 0語・下がった 0語・戻った 1語（/);
+  data.drops.checked_by_kind.down = 1;
+  assert.match(body(data), /下がった 0語（1語を判定）・戻った 1語　2日以上確認した語 2／全 6/);
   data.drops.checked_by_kind = {lost:0,down:0,watch:2,returned:0,new:1};
   assert.match(body(data), /">戻った 1語（[^]*載らなくなった語・下がった語はまだ判定できません/);
   data.drops.items = [];

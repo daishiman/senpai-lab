@@ -7,9 +7,10 @@ from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 
 BRAND = re.compile(r'(?<![a-z0-9_-])senpai\s*[-‐–]?\s*lab(?![a-z0-9_.-])|万[壽寿]本(?:\s*大嗣)?', re.I)
-# 利用者情報は@まで残し、URL内の括弧とリンクの閉じ括弧を区別する。
-URL = re.compile(r'(?<![a-z0-9+.-])https?://(?:[^\s/?#<>"`「」、。】』]*@)?'
-                 r'(?:\([^\s()]*\)|[^\s<>"`「」、。，【】『』（）)]|(?:[)）]|（[^\s（）]*）)(?=[.:]))+', re.I)
+# 利用者情報は@まで残し、括弧の後に続くドメインやポートを切り離さない。
+URL_START = re.compile(r'(?<![a-z0-9+.-])https?://(?:[^\s/?#<>"`「」、。】』]*@)?', re.I)
+URL_BOUNDARY = re.compile(r'[\s<>"`「」、。，：【】『』()（）]|\*\*|$')
+HOST_CONTINUATION = re.compile(r'(?:[)）]|（[^\s（）]*）|\*\*)(?:\.[\w-]|:[a-z0-9-])', re.I)
 SOURCE_LABEL = r'(?:出典(?:一覧)?|参考(?:資料|文献|リンク|URL|情報|サイト)?|参照(?:元|リンク|URL|資料)?|引用(?:元|リンク|URL)?|情報源|Sources?|References?)'
 SOURCE_HEADER = re.compile(r'^\s*(?:#{1,6}\s*)?(?:[-*・]\s+)?(?:\*\*)?' + SOURCE_LABEL + r'(?:\s*\*\*)?\s*(?:[:：]|$|https?://|\[)', re.I)
 SOURCE_INLINE = re.compile(SOURCE_LABEL + r'\s*(?:[:：]|https?://|(?:\*\*)?\s*\[)', re.I)
@@ -30,11 +31,32 @@ EXCLUDED = re.compile(r'(?:順位|候補|比較対象|おすすめ)(?:から|に
 GLOBAL_PARTIAL = re.compile(r'検索(?:を|が)?(?:実行|完了)?(?:できなかった|できませんでした|できません|できない)|(?:回答|検索)の途中で(?:終了|中断)|回答が途切れ|検索結果を取得できなかった')
 
 
+def split_urls(text):
+    start = 0
+    while match := URL_START.search(text, start):
+        # パス内で開いた分だけ閉じ括弧を残す。
+        depth = 0
+        for mark in URL_BOUNDARY.finditer(text, match.end()):
+            if mark[0] == '(':
+                depth += 1
+            elif mark[0] == ')' and depth:
+                depth -= 1
+            elif not HOST_CONTINUATION.match(text, mark.start()):
+                end = mark.start()
+                yield text[start:match.start()], text[match.start():end].rstrip(".,;*]'")
+                start = end
+                break
+    yield text[start:], ''
+
+
+def without_urls(text):
+    return ''.join(body for body, _ in split_urls(text))
+
+
 def urls_in(text):
     """画面・回答に出現したURL。検索で実際に閲覧された事実は意味しない。"""
     result = []
-    for url in URL.findall(text):
-        url = url.rstrip(".,;：*]'")
+    for _, url in split_urls(text):
         try:
             if urlsplit(url).hostname and url not in result:
                 result.append(url)
@@ -102,8 +124,8 @@ def answer_parts(answer, query):
             # Markdownのリンクテキストは本文の一部。出典ラベル以降とURLを除去する。
             marker = SOURCE_INLINE.search(line)
             content = line[:marker.start()] if marker else line
-            cleaned = URL.sub('', content).replace(query, '') if query else URL.sub('', content)
-            body.append(cleaned)
+            cleaned = without_urls(content)
+            body.append(cleaned.replace(query, '') if query else cleaned)
     return body, source_urls
 
 

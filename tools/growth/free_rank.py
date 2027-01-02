@@ -189,6 +189,11 @@ def read_state(path):
     return state
 
 
+def depth_issue(depth, pos):
+    if depth < MIN_DEPTH and pos is None:
+        return 'few' if depth else 'missing'
+
+
 def extract(result, term):
     """広告等を含むglobal_rankと、自然検索の配列内での順位を区別する。"""
     items = result.get("organic")
@@ -212,8 +217,8 @@ def extract(result, term):
                 not re.fullmatch(r'[a-zA-Z0-9.-]+', site) or not isinstance(title, str)):
             raise notes.Issue('link', retryable=True)
         links.append({'host': site, 'page': (url.path or '/')[:240], 'title': title[:90]})
-    if len(links) < MIN_DEPTH and position(links) is None:
-        raise notes.Issue('few', retryable=True)
+    if cause := depth_issue(len(links), position(links)):
+        raise notes.Issue(cause, retryable=True)
     return links
 
 
@@ -748,6 +753,29 @@ def valid_sample(sample):
     return type(depth) is int and depth >= 0 and (pos is None or type(pos) is int and 1 <= pos <= depth)
 
 
+def restore_shallow(state, rows):
+    # 旧版で成功とした浅い応答は、原本と送信台帳を変えずに当日・過去とも保留にする。
+    shallow = {(s['day'],row['term'],row['city']):cause for row in rows for s in row['samples']
+               if (cause := depth_issue(s.get('depth',0), s['position']))}
+    if not shallow:
+        return
+    today = state['current']
+    for day, log in {**state['diagnostics'], today.get('day'):today}.items():
+        for seq, (term, city) in enumerate(log.get('sent', []), 1):
+            cause = shallow.get((day,term,city))
+            if not cause:
+                continue
+            issue = next((x for x in log['issues'] if (x['term'],x['city']) == (term,city)), None)
+            if issue:
+                issue['recheck'] = cause
+            else:
+                log['issues'].append(dict(seq=seq, term=term, city=city, cause=cause))
+            log['checked'] -= 1
+            log['unconfirmed'] = log.get('unconfirmed',0) + 1
+            if log.get('status') == 'ok':
+                log['status'] = 'partial'
+
+
 def summary(history):
     """検索先の応答全体と接続設定はローカルの履歴にも管理画面にも送らない。"""
     path = Path(history) / 'organic-ranks' / 'latest.json'
@@ -798,6 +826,7 @@ def summary(history):
                 restore_retries(today)
                 slot = datetime.now(JAPAN).replace(hour=reserve[0],minute=reserve[1],second=0,microsecond=0)
                 pending = {item['seq'] for item in due_rechecks(today, slot)}
+        restore_shallow(state, rows)
         plan['daily'] = focus_terms(today)
         plan['ai_overview'] = ai_overview.summary(state, TOPICS)
         plan['related'] = [q for q in plan['related'] if q not in plan['daily']]

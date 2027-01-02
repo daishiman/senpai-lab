@@ -107,8 +107,7 @@ def report(history, origin, root, improvements, end, today, records, effects_onl
         if effects_only:
             continue
         if result is None:
-            # 確定は太平洋時間の3日後。日本の朝の収集では翌日になる。
-            due = (changed + timedelta(days=official.WINDOW + 4)).isoformat()
+            due = official.evaluation_date(at)
             waiting.append(due)
             row.update(status='waiting', due=due)
         else:

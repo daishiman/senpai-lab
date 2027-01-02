@@ -273,7 +273,9 @@ class BrightDataTest(unittest.TestCase):
                                                   fetch=self.send,wait=lambda _:None))
             report=rank.summary(self.history)
             self.assertEqual(self.sent,[(t,rank.LOCATIONS[c]) for t,c in pairs[3:]+pairs[1:3]])
-            self.assertEqual((report['status'],report['checked'],report['unconfirmed'],report['left']),('ok',8,0,4990))
+            # 旧記録の先頭は自然検索が空。再送した2件が解消しても、この1件は保留。
+            self.assertEqual((report['status'],report['checked'],report['unconfirmed'],report['left']),('partial',7,1,4990))
+            self.assertEqual(report['issues'][0]['seq'],1)
             self.assertEqual((len(report['recovered']),report['used'],report['quota']),(2,10,10))
 
     def test_unbilled_retry_failures_keep_every_hold_and_cost_nothing(self):
@@ -536,6 +538,17 @@ class BrightDataTest(unittest.TestCase):
         report=self.daily(fetch=short)
         self.assertEqual((report['checked'],report['unconfirmed'],report['rechecks']),(164,0,1))
         self.assertEqual(self.sent[-1],self.sent[0])
+
+    def test_old_shallow_results_are_held_until_the_next_day_confirms_them(self):
+        # 旧版は空の応答と深さ不足を成功として保存した。少数でも自社があれば判定済み。
+        with patch.object(rank,'extract',side_effect=[[],rank.extract(organic('example.org'),'')[:3],
+                                                     rank.extract(organic(),'')[:2],rank.extract(organic(),'')]):
+            report=self.daily(fetch=self.send_from(100))
+        self.assertEqual((report['used'],report['left'],report['checked'],report['unconfirmed']),(4,96,2,2))
+        self.assertEqual([item['seq'] for item in report['issues']],[1,2])
+        self.assertEqual(report['health']['days'][0]['held'],2)
+        health=self.daily(NOW+timedelta(days=1),fetch=self.send_from(100))['health']
+        self.assertEqual((health['days'][1]['decided'],health['comparison']['recovered']),(2,2))
 
     def test_late_balance_display_is_not_a_renewal(self):
         before=dict(month='2026-12',left=2999,open=3000)

@@ -1,6 +1,7 @@
 """日次収集・検索の定期観測・手動診断で共有するGoogle計測の取得処理。"""
 
 from datetime import date, timedelta
+from http.client import HTTPException
 import json
 import hashlib
 import os
@@ -183,7 +184,7 @@ def diagnose(root, origin, settings, now):
     def check(name, action):
         try:
             checks[name] = {'status': 'ok', 'value': action()}
-        except (OSError, ValueError, KeyError, TypeError, ImportError, AttributeError) as error:
+        except (OSError, HTTPException, ValueError, KeyError, TypeError, ImportError, AttributeError) as error:
             checks[name] = {'status': 'unknown', 'reason': type(error).__name__, 'http_code': getattr(error, 'code', None)}
 
     if credentials := settings.get('credentials_file'):

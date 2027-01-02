@@ -131,7 +131,11 @@ class InsightsTest(unittest.TestCase):
         odd = (END - timedelta(days=4)).isoformat()
         write(self.history / 'daily' / odd / 'ga4.json', {'date': odd, 'origin': ORIGIN, 'totals': [], 'pages': None})
         write(self.history / 'daily' / odd / 'overall.json', 'not json')
+        knowledge.archive_ga(END - timedelta(days=2), ORIGIN, {
+            'totals': [(['20261210'], [3, 2, 1])], 'sources': [], 'entry': [], 'pages': [],
+            'events': [], 'limited': [], 'timezones': {'Asia/Tokyo'}})
         trend = insights.daily_trend(ORIGIN, END, ga_end, history=self.history)
+        self.assertIsNone(trend['views'][-5])
         self.assertEqual(len(trend['days']), 7)
         self.assertEqual(trend['days'][0], (END - timedelta(days=4)).isoformat())
         self.assertEqual(trend['days'][-1], ga_end.isoformat())
@@ -916,6 +920,18 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual(insights.improvement_history(self.history)[0]['publication'], {'state': 'withdrawn', 'label': '公開せずに終了'})
         write(folder / 'status.json', {'origin': ORIGIN, 'status': 'skipped', 'path': '/services/'})
         self.assertNotIn('publication', insights.improvement_history(self.history)[0])
+
+    def test_search_evaluation_follows_verified_publication_like_page_comparison(self):
+        day = '2027-02-01'
+        write(self.history / 'improvements' / day / 'status.json', {
+            'origin': ORIGIN, 'status': 'updated', 'path': '/', 'baseline': {'scope': 'overall'},
+            'next_evaluation': '2027-03-04', 'after': {'description': '公開した説明'}})
+        write(self.history / 'search-cycle/publication' / f'{day}.json', {
+            'origin': ORIGIN, 'path': '/', 'verified_at': '2027-02-06T20:30:00+09:00'})
+        items = insights.improvement_history(self.history)
+        report = insights.page_comparisons.build(self.history, ORIGIN, self.root, items, date(2027, 3, 1), date(2027, 3, 5))
+        self.assertEqual(report['next'], '2027-03-10')
+        self.assertEqual(items[0]['next_evaluation'], report['next'])
 
     def test_improvement_history_passes_recorded_change_fields_only_when_present(self):
         """T15: 変更前・記録日時・変更前の値・変更日・AI引用の観測結果を、記録にあるときだけ管理画面へ渡す。"""

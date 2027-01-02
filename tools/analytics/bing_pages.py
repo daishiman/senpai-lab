@@ -93,6 +93,20 @@ def observation(row, url, day, api_day):
 
 def refresh_pages(previous, origin, now, api_day, get_info, quota):
     day = now.astimezone(JST).date().isoformat()
+    attempts = previous['attempts'] if previous.get('day') == day else 0
+    sent = []
+    if quota.exists():
+        used = read_json(quota, {})
+        recorded = saved_day(used.get('day'))
+        if not recorded or recorded > day:
+            attempts = LIMIT
+        elif recorded == day:
+            sent = used.get('sent', [])
+            reserved = saved_attempts(used.get('attempts'))
+            # 最終結果より送信予約が新しければ、直前までの取得結果を引き継ぐ。
+            if reserved > attempts and used.get('pages'):
+                previous = saved_report(used)
+            attempts = max(attempts, reserved)
     prior = previous.get('pages', {})
     try:
         paths = sorted(published_paths(origin, fetch)) if get_info else None
@@ -110,15 +124,8 @@ def refresh_pages(previous, origin, now, api_day, get_info, quota):
     if resume in pending:
         start = pending.index(resume)
         pending = pending[start:] + pending[:start]
-    # 結果の保存に失敗した回も数えるため、送った回数は結果と別に残す。
-    attempts = previous['attempts'] if previous.get('day') == day else 0
-    if quota.exists():
-        used = read_json(quota, {})
-        recorded = saved_day(used.get('day'))
-        if not recorded or recorded > day:
-            attempts = LIMIT
-        elif recorded == day:
-            attempts = max(attempts, saved_attempts(used.get('attempts')))
+    # 同日は中断や応答不備で再試行するページを後に回す。
+    pending.sort(key=lambda path: path in sent)
     for resume in pending:
         if not paths or attempts >= LIMIT:
             break
@@ -129,7 +136,8 @@ def refresh_pages(previous, origin, now, api_day, get_info, quota):
         attempts += 1
         url = origin + resume
         try:
-            store_json(quota, {'day': day, 'attempts': attempts})
+            sent.append(resume)
+            store_json(quota, {'day': day, 'attempts': attempts, 'sent': sent, 'resume': resume, 'pages': pages})
             if datetime.now(JST).date().isoformat() != day:
                 break
             row = get_info(url)

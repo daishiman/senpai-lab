@@ -120,6 +120,7 @@ def _policy(entry, candidates, results):
 
 def build(history, day, runs, rows, *, rank):
     """新しい順に直近7日分を返す。1日1回の評価だった日は、その日の判断だけを返す。"""
+    from insights import next_evaluation
     from open_items import settled
     reports = []
     for offset in range(DAYS):
@@ -136,6 +137,7 @@ def build(history, day, runs, rows, *, rank):
             entry = settled(entry, improvement)
             entry = {**entry, 'scope': (improvement.get('baseline') or {}).get('scope'), 'release': {key: released.get(key) for key in ('status', 'detail')} if released else None,
                      'publication': publication(history, cycle_key(current, slot), entry)}
+            entry['next_evaluation'] = next_evaluation(entry['publication'], improvement.get('baseline'), entry.get('next_evaluation'))
             candidates = read_json(history / 'improvements' / cycle_key(current, slot) / 'candidates.json', {}) or {}
             results = _results(run, rows, rank) if run else []
             finished = entry.get('finished_at')

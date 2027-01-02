@@ -1133,3 +1133,23 @@ test('比較基準日の注記は各指標で除外がなくなった時点で�
   assert.match(html, /検索の表示・クリックの比較基準日 2026-12-26/);
   assert.doesNotMatch(html,/GA4の訪問・クリックの比較基準日/);
 });
+
+test('検索の推移は比較基準日前の記録を残し、増減とグラフの判定を保留する', () => {
+  const input = structuredClone(snapshotV2);
+  const days = Array.from({ length: 28 }, (_, i) => `2026-12-${String(i + 4).padStart(2, '0')}`);
+  input.scopes.overall.comparison_start = '2026-12-26';
+  const values = days.map(day => day < '2026-12-26' ? 200 : 100);
+  input.trend = { days, search_end: days.at(-1), ga_end: days.at(-1), impressions: values, sessions: values };
+  const render = (range, metric = 'impressions') => page(input, 'trend', {range, metric}).split('class="history-main"')[1];
+  for (const range of ['7', '28', 'all']) {
+    const html = render(range);
+    assert.doesNotMatch(html, /-600回|減っている/);
+    assert.match(html, /2026-12-26より前.*比較を保留/);
+    assert.match(html, /12\/25 検索表示の推移 200/);
+  }
+  assert.match(render('7', 'sessions'), /減っている.*-600回/);
+  input.scopes.overall.comparison_start = '2026-12-19';
+  assert.doesNotMatch(render('7'), /-600回/);
+  input.scopes.overall.comparison_start = '2026-12-18';
+  assert.match(render('7'), /減っている.*-600回/);
+});

@@ -7,8 +7,10 @@ SETTLING_DAYS = 3
 
 
 def unsettled(day, end, reports):
-    """直近の空応答は、3集計がそろい実績を確認できるまで0件としない。"""
-    return day > end - timedelta(days=SETTLING_DAYS) and not any(report['rows'] for report in reports.values())
+    """ほかの集計に実績があれば、直近の3日を過ぎても検索全体の空を0件としない。"""
+    if reports and reports['overall']['rows']:
+        return False
+    return day > end - timedelta(days=SETTLING_DAYS) or any(report['rows'] for report in reports.values())
 
 
 def _comparison_start(history, origin, name):

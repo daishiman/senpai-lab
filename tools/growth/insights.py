@@ -16,7 +16,7 @@ from tempfile import NamedTemporaryFile
 
 import sys
 
-from knowledge import HISTORY, ROOT, form_tracking_start, save, settled_search
+from knowledge import HISTORY, ROOT, form_tracking_start, ga_total, save, settled_search
 from monitor_common import JST, due_time, read_json
 import article_queue
 import daily_top_pages
@@ -91,21 +91,20 @@ def ga_day(report, label):
     """日別セッション・閲覧・アクティブ利用者・新規利用者。"""
     if report is None:
         return None, None, None, None
-    day_key = label.replace('-', '')
     limited = report.get('limited', [])
     if not isinstance(limited, (list, tuple, set)):
         limited = ['date', 'pagePath'] if limited else []
     sessions = active_users = new_users = views = None
     if 'date' not in limited:
         try:
-            total = next((metrics for key, metrics in report.get('totals', []) if key[0] == day_key), None)
+            total = ga_total(report, label)
             if total:
                 sessions = total[0]
                 active_users = total[1] if len(total) > 1 else None
                 new_users = total[2] if len(total) > 2 else None
         except (KeyError, TypeError, IndexError, AttributeError):
             pass
-    if 'pagePath' not in limited:
+    if 'pagePath' not in limited and (sessions is not None or report.get('pages')):
         try:
             views = sum(metrics[0] for _, metrics in report['pages'])
         except (KeyError, TypeError, IndexError, AttributeError):
@@ -323,6 +322,13 @@ def _changed_copy(status):
     return before, after
 
 
+def next_evaluation(proof, source, scheduled):
+    """検索の測定予定は、公開を確認できたらページ比較の集計日に合わせる。"""
+    if proof and proof.get('verified_at') and page_comparisons.searched(source):
+        return official_signals.evaluation_date(proof['verified_at'])
+    return scheduled
+
+
 def improvement_history(history, limit=None, records=None):
     result = []
     if records is None:
@@ -355,6 +361,7 @@ def improvement_history(history, limit=None, records=None):
             row['baseline'] = _baseline_record(row['baseline'])
         if state := publication(history, name, status):
             row['publication'] = state
+            row['next_evaluation'] = next_evaluation(state, row['effect'] or row.get('baseline'), row['next_evaluation'])
         result.append(row)
     return result
 

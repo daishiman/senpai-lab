@@ -1,6 +1,7 @@
 """Googleの読み取り認証から、自社ドメインの計測プロパティを発見して設定する。"""
 
 import argparse
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -123,7 +124,7 @@ def main():
             else:
                 settings['search_property'] = result
                 print('Search Consoleの自社ドメインのプロパティを確認しました。')
-        except (HTTPError, URLError, OSError, ValueError, ConnectionError) as error:
+        except (HTTPError, URLError, OSError, HTTPException, ValueError, ConnectionError) as error:
             issues.append(f'{name}の認証または照合に失敗（{type(error).__name__}）')
     if args.configure_ci and settings.get('measurement_id'):
         settings['ci_measurement'] = sync_measurement(origin, settings['measurement_id'])

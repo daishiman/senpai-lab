@@ -14,7 +14,7 @@ import unicodedata
 from knowledge import ROOT, HISTORY, save
 from ai_review import AIReviewUnavailable
 from insights import (EDITORIAL, EFFECT_REVIEW_DAYS, IMPROVABLE_PATHS, REREVIEW, SEARCH_LABELS,
-                      decided_signals, improvement_targets, rank)
+                      decided_signals, improvement_targets, next_evaluation, rank)
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
 sys.path.insert(0, str(ROOT / 'tools/aio'))
 from public_language import validate_public_copy
@@ -436,7 +436,7 @@ def settle_owner_changes(origin, end):
         if not published_change(item, origin, evidence) or not complete_supplement(HISTORY, item, origin, now):
             continue
         save(HISTORY / 'search-cycle/publication' / f'{name}.json', evidence)
-        save(file, {**item, 'status': 'updated', 'recorded_at': now, 'next_evaluation': evaluation_date(end),
+        save(file, {**item, 'status': 'updated', 'recorded_at': now, 'next_evaluation': next_evaluation(evidence, source, evaluation_date(end)),
                     'detail': '本人が承認した文を編集で反映し、公開ページに載ったことを確かめました。'})
 
 
